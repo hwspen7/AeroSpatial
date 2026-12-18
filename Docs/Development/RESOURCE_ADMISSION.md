@@ -35,7 +35,7 @@ Automatic dispatch can use CPU when no verified CUDA allocation can be
 admitted; a CUDA result whose post-execution measurement fails is rejected.
 The kernel process address-space option with a device reservation is
 rejected because the process limit has no authority over VRAM. Non-Linux
-hard enforcement, strict process-tree grouping, NPU driver memory and true
+hard enforcement, kernel job stress acceptance, NPU driver memory and true
 hardware device cap qualification require separate evidence.
 
 ```sh
@@ -44,3 +44,48 @@ PYTHONPATH=. OPENBLAS_NUM_THREADS=1 python -m unittest \
   ToolkitTests.Storage.test_process_memory_budget \
   ToolkitTests.Storage.test_geometry_dispatch -v
 ```
+
+## Linux jobs managed by an external allocator
+
+Production can select `ResourceBudget(..., hard_group_path=NAME,
+hard_group_memory_bytes=LIMIT)` instead of the kernel address-space
+option. This checks mounted cgroup-v2 kernel membership by device and inode,
+matches the worker process to the explicitly named non-root group, and
+requires a finite `memory.max` no greater than policy, zero
+`memory.swap.max`, and grouped OOM handling. It checks the same rule at
+admission and publication and charges pending host workspace against the
+kernel group counter. It never creates a cgroup, changes a limit, moves a
+process, or grabs resources from a neighboring group.
+
+Inspect a preconfigured worker from inside that exact job:
+
+```sh
+python -m aerospatial_tools.cgroup_budget /jobs/reconstruction.scope --max-mib 512
+```
+
+For acceptance on an isolated delegated machine, launch the integration
+test in a fresh capped job through its external supervisor. Set
+`AEROSPATIAL_TEST_CGROUP` and `AEROSPATIAL_TEST_CGROUP_CAP_BYTES` to the
+actual named job and policy. A separate supervisor outside the group must
+verify an over-limit allocation is refused or killed and record the
+job's real `memory.events`. Never run the pressure fixture in a shared
+production job. Ordinary checkouts verify that unsupported or unauthorized
+contexts fail closed; those tests do not simulate a successful kernel cap.
+
+[Linux kernel documentation](https://docs.kernel.org/admin-guide/cgroup-v2.html)
+defines `memory.max` as the cgroup bound but notes temporary usage
+overruns and OOM exclusions. The status describes cgroup-charged host
+memory, not a byte-by-byte RSS guarantee, protected HugeTLB regions, or
+device memory. The supervisor must create a dedicated domain, keep the
+worker inside it, and retain authority over its limits.
+
+[NVIDIA's MPS client control](https://docs.nvidia.com/deploy/mps/latest/appendix-environment-variables.html#cuda-mps-pinned-device-mem-limit)
+can constrain CUDA API allocations per cooperating client on supported
+hardware. Environment variables, observed occupancy, and system RAM
+caps are not substitutes for a verified device allocator limit. On
+supported Linux and driver combinations the
+[NVIDIA device-memory controller](https://docs.nvidia.com/dynamo/v1.6.1/many-model-serving/per-gpu-compute-and-memory-limits-with-mps)
+offers a per-device cgroup hard limit. It must be provisioned by the
+operator using NVIDIA's driver interface and verified against the
+physical GPU and the actual workload. The job verifier above deliberately
+does not claim this device capability or NPU limits.
