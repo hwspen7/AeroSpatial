@@ -70,7 +70,7 @@ class CameraTests(unittest.TestCase):
                 f.write(struct.pack('<8sQQQ',b'ASLUMA01',int(t)+500,160,120))
                 f.write(image.tobytes())
         return dict(receipt_ns=self.t+500,calibration='rig-v1',resolution_wh=[160,120],intrinsics=self.k,
-                    exposure_ns=self.t,uncertainty_ns=np.array([200]*3),imu_mount='aircraft-body',
+                    exposure_ns=self.t,clock_domain='host-monotonic',uncertainty_ns=np.array([200]*3),imu_mount='aircraft-body',
                     imu_ns=self.imu_ns,imu=self.imu,body_from_camera=self.ext,enu_from_body0=np.eye(4),
                     velocity0=np.zeros(3),bias0=np.zeros(6),depth_m=np.full((3,120,160),2.,np.float32))
 
@@ -81,6 +81,8 @@ class CameraTests(unittest.TestCase):
             replay(self.clip,dict(side,receipt_ns=self.t))
         with self.assertRaisesRegex(ValueError,'aircraft'):
             replay(self.clip,dict(side,imu_mount='phone'))
+        with self.assertRaisesRegex(ValueError,'clock'):
+            replay(self.clip,dict(side,exposure_ns=self.t+501))
         self.clip.write_bytes(self.clip.read_bytes()[:-1])
         with self.assertRaisesRegex(ValueError,'truncated'):
             read_clip(self.clip)

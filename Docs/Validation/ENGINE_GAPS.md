@@ -1,5 +1,7 @@
 # AeroSpatial Engine • P0–P2 acceptance register
 
+See the [P0 and P1 recheck](P0_P1_RECHECK.md) for the later 24 findings and their tests.
+
 This table covers all 18 engine workstreams and all eight findings from the
 application review. Two further findings came from running the new iOS tests and
 reviewing the Swift scenario build. The baseline is `cfd38a4`. Read the checks for the current
@@ -17,12 +19,12 @@ remaining boundary. No physical tests are inferred from software tests.
 | E07 | P0 | Plugin registration | Versioned in-process Module hooks, names, accelerator probes and rollback. test_engine | Trusted, linked plugins only. No untrusted binary loading |
 | E08 | P0 | Common data and time | Typed samples, per-source sequence, mapped and receipt timestamps, uncertainty and jump bounds. test_engine, test_clock_quality | Physical clock relationships and exposure timing require calibration |
 | E09 | P1 | CPU, GPU and NPU | Core ML policies for CPU, CPU/GPU, CPU/Neural Engine or automatic. Native accelerator probes reject unavailable plugins | CUDA XYZ transform and depth projection support CPU parity tests and a synchronized benchmark. Actual GPU and Neural Engine speed, placement and energy remain unmeasured |
-| E10 | P1 | Online fusion | Native ESKF plus calibrated visual position updates, extrinsic lever arm and delayed replay. VisualInertialTests | Needs a real calibrated IMU, ENU reference and sensor clock alignment. No inferred DJI IMU |
+| E10 | P1 | Online fusion | Native ESKF plus calibrated visual pose updates, extrinsic lever arm and delayed replay. VisualInertialTests | Needs a real calibrated IMU, ENU reference and sensor clock alignment. No inferred DJI IMU |
 | E11 | P1 | Coordinates and scene | Pose propagation, camera extrinsics, existing timed frame graph and metric scene. engine_sensor_fusion, geometry tests | Physical intrinsics, extrinsics and datum alignment pending |
 | E12 | P1 | AI runtime | Opt-in Vision classifier, trusted Core ML adapter, one retained frame, thermal and age limits, three-failure quarantine and explicit reset, perception bus, CPU ONNX tests | Physical video, custom model accuracy and Apple execution device pending |
 | E13 | P1 | Cross-platform SDK | Relocatable CMake package, external C++ consumer, C ABI 1.2 checks, Swift and Python cue clients, local ROS 2 reliable pose test | Swift and Python expose the cue graph, not the full C++ graph authoring API |
 | E14 | P1 | Profiler | Per-node and end-to-end counts, p95/p99 bounds, breaches, loss counters and memory high water. test_engine | Session CPU, process peak RSS, thermal distribution and sample gaps are exported and checked. Sustained real traces and power pending |
-| E15 | P2 | SLAM and reconstruction | RGB-D registration, bounded global 6-DoF loop refinement, voxel fusion and indexed PLY mesh. test_metric_map_p1 and test_surface_p1 | No automatic monocular scale, tightly coupled feature-level VIO, guaranteed watertight surfaces or field accuracy claim |
+| E15 | P2 | SLAM and reconstruction | RGB-D registration, bounded global 6-DoF loop refinement, voxel fusion and indexed PLY mesh. test_metric_map_p1 and test_surface_p1 | Feature and IMU replay needs independent calibration. No automatic monocular scale, guaranteed watertight surfaces or field accuracy claim |
 | E16 | P2 | Spatial memory | Transactional SQLite landmarks and poses, calibration check, camera-frame tracks, atomic pose and point refinement, read-only export. RefinementTests | Long-term changes and repeated natural scenes need field data |
 | E17 | P2 | Spatial interaction | Native 3D listener transform and explicit iOS HRTF headphone beacon. test_engine and cue bindings | Optional elevation uses time-limited, stationary listener height relative to takeoff. Head must stay level. Listening tests pending |
 | E18 | P2 | Developer editor | Offline orbit, timeline, layer controls, annotation editing, JSON round trip. Studio/check.py | Edits a map copy. Does not edit runtime code or rewrite source observations |

@@ -10,10 +10,15 @@
 namespace aerospatial {
 enum class Kind : uint32_t { imu = 1, position, pose, head, cue, features };
 enum class Backend { cpu, gpu, npu };
+// Body-to-local ENU rotation (unit wxyz) and local translation in meters.
+enum class PoseFrame { localENU, unspecified };
+enum class PositionUnit { meters, unspecified };
 struct Sample {
     Kind kind{};
     uint32_t size{};
     std::array<double, 16> values{};
+    PoseFrame frame = PoseFrame::localENU;
+    PositionUnit unit = PositionUnit::meters;
 };
 struct Stamp {
     uint32_t stream{}, domain{};

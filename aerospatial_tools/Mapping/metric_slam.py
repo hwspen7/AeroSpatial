@@ -6,7 +6,9 @@ One writer per database. A transaction commits an entire registration or none.
 """
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+import multiprocessing
+import __main__
 from dataclasses import dataclass
 import math
 import sqlite3
@@ -77,7 +79,13 @@ class MetricMap:
             raise ValueError('invalid calibration or bounds')
         self.loop_interval = loop_interval
         self._last_refinement = None
-        self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix='map-solver')
+        # A spawned worker avoids competing for the foreground interpreter.
+        # In-memory and embedded clients without importable main use a thread.
+        self._process = (bool(loop_interval) and str(path) != ':memory:' and
+                         not str(getattr(__main__, '__file__', None) or '<').startswith('<') and
+                         hasattr(sqlite3.Connection, 'serialize'))
+        self._executor = (ProcessPoolExecutor(max_workers=1, mp_context=multiprocessing.get_context('spawn'))
+                          if self._process else ThreadPoolExecutor(max_workers=1,thread_name_prefix='map-solver'))
         self._job = None
         self._dirty = False
         self.coalesced = 0
@@ -101,6 +109,8 @@ class MetricMap:
                     time_ns INTEGER, id TEXT, x REAL, y REAL, z REAL,
                     PRIMARY KEY(time_ns,id)) WITHOUT ROWID''')
                 _capacity(self.db, max_points, max_frames)
+                self.db.execute("CREATE TABLE IF NOT EXISTS track_features(time_ns INTEGER,id TEXT,descriptor BLOB,"
+                                "PRIMARY KEY(time_ns,id)) WITHOUT ROWID")
                 self.db.execute("CREATE TABLE IF NOT EXISTS visual_review(time_ns INTEGER PRIMARY KEY, status TEXT, x REAL,y REAL,z REAL,rotation BLOB)")
                 self.db.execute("CREATE TABLE IF NOT EXISTS confirmed_points AS SELECT * FROM metric_points WHERE 0")
                 self.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS confirmed_id ON confirmed_points(id)")
@@ -188,6 +198,8 @@ class MetricMap:
             self.db.executemany('INSERT INTO metric_tracks VALUES(?,?,?,?,?)',
                 ((time_ns, k, *map(float, v)) for k, v in zip(ids, xyz)
                  if k not in known or k in accepted))
+            self.db.executemany("INSERT INTO track_features VALUES(?,?,?)",
+                                ((time_ns,k,d) for k,d in descriptors.items() if k not in known or k in accepted))
             if reviewing:
                 self.db.execute("INSERT INTO visual_review(time_ns,status) VALUES(?,'candidate')", (time_ns,))
         if self.loop_interval and (count+1) % self.loop_interval == 0:
@@ -208,7 +220,15 @@ class MetricMap:
         snapshot = sqlite3.connect(':memory:', check_same_thread=False)
         try:
             self.db.backup(snapshot)
-            self._job = version, self._executor.submit(_solve, snapshot, self.tolerance)
+            if self._process:
+                data = snapshot.serialize()
+                # A self-contained backup has no external WAL pages.
+                if data[18:20] == b'\x02\x02':
+                    data = data[:18]+b'\x01\x01'+data[20:]
+                snapshot.close()
+                self._job = version, self._executor.submit(_solve_image, data, self.tolerance)
+            else:
+                self._job = version, self._executor.submit(_solve, snapshot, self.tolerance)
         except BaseException:
             snapshot.close()
             raise
@@ -286,6 +306,16 @@ class MetricMap:
     def scene(self):
         """Read a bounded snapshot. Timestamps are decimal strings for JavaScript."""
         return read_scene(self.db, self.max_points, self.max_frames)
+
+
+def _solve_image(data, tolerance):
+    db = sqlite3.connect(':memory:')
+    try:
+        db.deserialize(data)
+    except BaseException:
+        db.close()
+        raise
+    return _solve(db,tolerance)
 
 
 def _solve(db, tolerance):

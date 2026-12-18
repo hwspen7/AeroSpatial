@@ -1,0 +1,69 @@
+# Engine regression register
+
+This register uses the 24 issue IDs from the review of `1e7b02f`. The checks below cover software behavior. The device rows require independent observations before any physical qualification. Experimental pitch remains disabled in ordinary builds.
+
+| ID | Enforced behavior | Reproduction or regression |
+|---|---|---|
+| P0-01 | Each engine binds a new filter. Stopping one graph leaves another running. | native_engine_contracts, concurrent inputs and restart |
+| P0-02 | The route stages filter, clock, sequence and output. On failure a retry can reuse the same input identity. | native_engine_contracts, failed child after acceleration |
+| P0-03 | A fusion-reviewed map exports the corrected anchor and confirmed states. Rejected and pending tracks and descriptors cannot enter confirmed products. | VisualInertialTests, 50 m jump, ID reuse, SQLite abort and retry |
+| P0-04 | Native tests execute REQUIRE in all builds. A deliberately false check must exit unsuccessfully. | native_release_negative_control, Linux and Windows Release, Debug sanitizers, check-layout.py |
+| P0-05 | Sampled window IDs, counter order and deltas, interruption count, CPU, nonzero RSS, thermal coverage and fresh pairs are checked. | BenchReviewTests and DeviceAcceptanceTests |
+| P1-01 | The graph replays a delayed measurement and reports measurement and state epochs separately. | native_engine_contracts, native_fusion |
+| P1-02 | Mapped observations can split an IMU interval. Unbracketed or excessively uncertain observations fail. | native_fusion compares all 225 covariance entries with explicit integration, VisualInertialTests at 35 ms |
+| P1-03 | An expired route drops the result and retires the worker generation. The graph can stop without waiting for the blocked callback. | native_engine_contracts, blocked promise and verified teardown |
+| P1-04 | Current output, age-qualified output and historical success are separate queries. | native_engine and native_engine_contracts, interleaving and clock rejection |
+| P1-05 | Position and pose require local ENU meters, bounded translation and a unit rotation for poses. | native_engine_contracts, zero and non-unit quaternion, unit, frame and range checks |
+| P1-06 | Domain 1 is headphone motion, 2 is host time, 3 is aircraft time. Host receipt stays estimated. Clock alignment carries uncertainty and optional fit revision. | Swift + C++ bridge exports both sensor events and Python checks their packet round trip |
+| P1-07 | Each fourth accepted pair refreshes the rolling fit. Predictions outside the extrapolation bound expire. | RobustClockTests with 5, 47 and 48 samples and a drift change |
+| P1-08 | Control uses two actual nonfuture samples, validates individual ages and limits skew to 250 ms. Display alignment remains independent. | RobustClockTests, stale, skewed and future samples |
+| P1-09 | Opt-in protected grayscale clips are replayed with explicit clock, rig, IMU and depth evidence. | IntegrationTests for luma stride, CameraTests for CLI through PLY |
+| P1-10 | Native rotation and position pass separate innovation gates together. The offline solver jointly fits pixel tracks, inertial increments, velocities and biases. | native_fusion, CameraTests, rotation, bias, translation, outlier and timing cases |
+| P1-11 | Per-frame extrinsics and calibrated depth determine metric scale. Without depth the output contains only relative camera edges. | CameraTests, moving gimbal, low parallax, refusal of phone IMU |
+| P1-12 | Continuous visibility produces covisibility constraints. Revisit counts require disappearance, a verified return and a geometric departure. | RefinementTests and qualification-map.py |
+| P1-13 | One background job, coalesced requests and revision checks keep the solve outside the live write transaction. | RefinementTests, blocked worker, stale revision, SQL abort and 100-frame benchmark |
+| P1-14 | Opening and reading below stored capacity raises an error before export. | RefinementTests, 12 frames and 32 points |
+| P1-15 | Decimated faces require a valid native cell including its boundary and interior. | SurfaceTests, stride-two trench, step, infinity and zero |
+| P1-16 | Disconnect invalidates delivery immediately. Stale epochs, callback failures and queue drops have separate counters. | VideoPacketPublisherTests, IntegrationTests with no next packet and late failure |
+| P1-17 | An unresolved pitch command invalidates its ticket and requires a new connection and review. | IntegrationTests, old and new session tokens |
+| P1-18 | Isolated step review requires session, arm, independent head sample, command identity, callback and two fresh readbacks in either arrival order. | BenchReviewTests, missing or duplicated records and late ACK |
+| P1-19 | Direction is suppressed for tilt over 10 degrees or horizontal error above the smaller of 5 m and a quarter of target range. Height includes both fix errors in the 5 m movement bound. | IntegrationTests, uncertain fix and tilt |
+
+## Run the map checks
+
+From the project root, install the mapping extras and compile the shared SDK. For the native filter tests set AEROSPATIAL_SDK to its absolute path. The Foundation workflow also runs the GPU parity test separately under CUDA simulation.
+
+```sh
+python -m unittest discover -s ToolkitTests -p '*_p1.py' -v
+PYTHONPATH=. OPENBLAS_NUM_THREADS=1 python Scripts/qualification-map.py
+```
+
+The seeded check labels three return trajectories and six continuous or stationary trajectories. It checks precision, recall and absolute trajectory RMSE before and after refinement. The 100-frame run measures foreground registration, including submission and any ready publication. The final flush is separate. These short synthetic runs do not establish a field error rate or a hardware latency guarantee.
+
+## Calibrated camera replay
+
+Use the connected app's opt-in grayscale control. Stop capture before explicitly sharing a temporary protected clip. Keep the file private. It can identify people or places. A gap ends the clip. The writer admits at most two pending images and limits a clip to 256 MiB. Each record contains ASCII ASLUMA01, little-endian unsigned 64-bit host receipt nanoseconds, width and height, then width times height tightly packed luma bytes.
+
+```sh
+python -m aerospatial_tools.camera_replay capture.asluma rig.npz new-output
+```
+
+Provide an NPZ file of numerical or Unicode arrays. Object arrays are disabled. Inputs must describe the same recording and use undistorted images.
+
+| NPZ field | Meaning |
+|---|---|
+| calibration, resolution_wh, intrinsics | Nonempty version string, width and height, then fx, fy, cx, cy in pixels |
+| receipt_ns | Ordered integer vector matching all records exactly |
+| exposure_ns, uncertainty_ns, clock_domain | Externally mapped integer exposure times and bounds in ns, with clock_domain set to host-monotonic. Maximum error is 2 ms. Exposure must precede or coincide with receipt. |
+| body_from_camera | N by 4 by 4 rigid transforms including the gimbal and lever arm for each exposure |
+| imu_mount, imu_ns, imu | aircraft-body, ordered host ns, and M by 6 body specific force in m/s² followed by angular rates in rad/s. Right-end averages must cover every exposure. Maximum interval is 50 ms. |
+| enu_from_body0, velocity0, bias0 | Initial 4 by 4 body pose, 3-vector ENU velocity and six bias values in sensor order |
+| depth_m | N by H by W aligned floating optical-axis depth in meters |
+
+The metric path produces trajectory.json and surface.ply in first-camera coordinates. Windows of up to six views share a boundary state. Anchor depth fixes landmarks. The solver uses forward/backward optical flow, robust pixel residuals and bias-linearized IMU preintegration. It checks residuals, feature spread and inertial coverage. Without depth only the first two table rows are used. The relative output contains adjacent camera rotations and unit translation directions when observable. There is no metric mesh in that mode. The app cannot derive aircraft IMU, exposure timestamps, calibration or depth from the compressed feed.
+
+## Device review
+
+Profile checks require matching window identifiers, at least 30 accepted frames, advancing video in every sampled interval, consistent nondecreasing stage counts, at least 95% fresh pairs and gimbal samples, and nonzero peak RSS. Frame counters are ordered accepted, decoded, submitted, complete access units. A successful structural check reports a separate performance screen requiring zero critical thermal samples and at least 95% acceptance per submission. The digest check only binds file contents. Neither screen authenticates the recording or authorizes a command.
+
+A physical decision still needs operator review of original logs, sustained paired streams, timing calibration, controlled propeller-off measurements, independent ground truth and device-specific thermal and resource limits. Synthetic evidence is only for regressions.

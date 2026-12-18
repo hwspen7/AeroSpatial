@@ -28,9 +28,17 @@ extension SpatialIngressPublisherTests {
         let a = try XCTUnwrap(bus.subscribe(.telemetry))
         XCTAssertTrue(bus.publish(head: HeadSample(uptime: 1, pose: .init(yaw: 0, pitch: 0, roll: 0))))
         XCTAssertTrue(bus.publish(aircraft: .init(uptime: 1, source: .dji, connected: true, flying: false)))
-        XCTAssertEqual(try h.next()?.clockDomain, 1)
+        let motion = try XCTUnwrap(h.next())
+        XCTAssertEqual(motion.clockDomain, 1)
         let event = try XCTUnwrap(a.next())
         XCTAssertEqual(event.clockDomain, 2)
         XCTAssertTrue(event.quality.contains(.clockEstimated))
+        if let path = ProcessInfo.processInfo.environment["AS_CLOCK_EXPORT"] {
+            let records = [motion, event].map {
+                SpatialBusEnvelopeExtended($0, alignedNs: 1_000_000_000,
+                                           uncertaintyNs: 20_000, calibrationRevision: 7)
+            }
+            try JSONEncoder().encode(records).write(to: URL(fileURLWithPath: path))
+        }
     }
 }

@@ -117,7 +117,6 @@ class VisualInertial:
         body = _transform(enu_from_body)
         camera = _transform(body_from_camera)
         self._enu_from_map = body @ camera
-        self._camera_from_body = np.linalg.inv(camera)
         self._model = camera
         x, y, z, w = Rotation.from_matrix(body[:3, :3]).as_quat()
         pose = _Pose(_Vec(*body[:3, 3]), _Quat(w, x, y, z))
@@ -134,6 +133,8 @@ class VisualInertial:
     def _confirm(self, stamp, pose):
         db = self._map.db
         r, t = pose[:3,:3], pose[:3,3]
+        if not db.execute('SELECT 1 FROM metric_tracks WHERE time_ns=? LIMIT 1',(stamp,)).fetchone():
+            raise ValueError('camera observations required for confirmation')
         prior = db.execute("SELECT status,x,y,z,rotation FROM visual_review WHERE time_ns=?", (stamp,)).fetchone()
         if prior[0] == 'confirmed':
             if (not np.allclose(t,prior[1:4],rtol=0,atol=1e-8) or
@@ -145,7 +146,8 @@ class VisualInertial:
         db.execute("UPDATE visual_review SET status='confirmed',x=?,y=?,z=?,rotation=? WHERE time_ns=?",
                    (*map(float,t),r.astype('<f8').tobytes(),stamp))
         for k,x,y,z,desc in db.execute(
-                'SELECT t.id,t.x,t.y,t.z,m.descriptor FROM metric_tracks t JOIN metric_points m USING(id) '
+                'SELECT t.id,t.x,t.y,t.z,m.descriptor FROM metric_tracks t '
+                'LEFT JOIN track_features m USING(time_ns,id) '
                 'WHERE t.time_ns=?',(stamp,)):
             point = r @ [x,y,z]+t
             db.execute('''INSERT INTO confirmed_points VALUES(?,?,?,?,1,?,?,?)

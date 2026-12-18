@@ -94,6 +94,8 @@ def replay(clip, sidecar):
                     receipt_ns=list(map(str,receipts)),edges=edges),None
     depth = sidecar['depth_m']
     t = clock(sidecar['exposure_ns'],4096)
+    if str(sidecar['clock_domain']) != 'host-monotonic' or len(t) != len(images) or np.any(t > receipts):
+        raise ValueError('exposure must be mapped into the receipt clock and precede delivery')
     ext = np.array([_transform(m) for m in sidecar['body_from_camera']])
     errors = np.asarray(sidecar['uncertainty_ns'])
     if (len(t) != len(images) or len(ext) != len(t) or errors.shape != t.shape

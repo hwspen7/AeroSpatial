@@ -90,10 +90,11 @@ int main() {
         REQUIRE(e.report().busy==1 && e.report().failed==1);
     }
     {
-        auto* budget = as_resource_governor_create(1024);
+        constexpr auto bytes = 4*sizeof(Observation)+3*sizeof(Sample);
+        auto* budget = as_resource_governor_create(bytes);
         REQUIRE(budget);
         Engine e({},budget);
-        auto* lease = as_resource_permit_acquire(budget,AS_RESOURCE_VIDEO,900);
+        auto* lease = as_resource_permit_acquire(budget,AS_RESOURCE_VIDEO,1);
         REQUIRE(lease);
         as_resource_governor_destroy(budget);
         REQUIRE(e.attach(device()) && e.attach({2,1,Kind::features,{},{},{}}));
@@ -106,11 +107,13 @@ int main() {
         REQUIRE(!e.start());
         as_resource_permit_release(lease);
         REQUIRE(e.start());
+        REQUIRE(e.report().memory.live_bytes==bytes);
         Observation out{};
         REQUIRE(e.push(head()) == Result::ok && e.latest("direction",out));
         REQUIRE(!e.latest("features",out));
         REQUIRE(e.push({{2,1,1,1,1,1,1},{Kind::features,1,{1}}})==Result::ok);
         REQUIRE(e.latest("downstream",out) && !e.latest("direction",out));
+        REQUIRE(e.lastSuccess("direction",out) && out.stamp.stream==1);
         e.stop();
         REQUIRE(!e.report().memory.live_bytes);
     }

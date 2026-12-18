@@ -17,7 +17,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Test portable Swift package and native bridge
-        run: swift test
+        run: |
+          AS_CLOCK_EXPORT=/tmp/clock.json swift test
+          python3 - <<'PYTHON'
+          import json
+          from aerospatial_tools.bus_events import BusEnvelope, SensorClock
+          from aerospatial_tools.protocol import TransportPacket
+          records = json.load(open('/tmp/clock.json'))
+          parsed = [BusEnvelope.parse(TransportPacket.from_dict(r).as_dict()) for r in records]
+          if ([x.clock_domain for x in parsed] != [SensorClock.AIRPODS,SensorClock.IPHONE] or
+                  any(x.calibration_revision != 7 or x.uncertainty_ns != 20000 for x in parsed)):
+              raise ValueError('native/Swift/Python clock disagreement')
+          PYTHON
       - name: Replay legacy fixture
         run: swift run aerospatial-replay Docs/sample-session.jsonl
       - name: Replay schema v1 fixture
@@ -240,6 +251,7 @@ jobs:
           python -m unittest discover -s ToolkitTests -p '*_p1.py' -v
           python -m aerospatial_tools spatial-demo --seed 42
           python -m aerospatial_tools spatial-demo --seed 77
+          OPENBLAS_NUM_THREADS=1 python Scripts/qualification-map.py
 
       - name: Check CUDA kernels with Numba simulator against CPU reference
         env:

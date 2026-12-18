@@ -1,4 +1,6 @@
 import XCTest
+import CoreMedia
+import CoreVideo
 import AeroSpatialCore
 @testable import AeroSpatial
 
@@ -193,5 +195,41 @@ extension IntegrationTests {
         defer { try? FileManager.default.removeItem(at: path) }
         capture.interrupt()
         XCTAssertEqual(capture.stop(), 1)
+    }
+}
+
+extension IntegrationTests {
+    func testCallbackFailureAndLateCallbackDoNotCrossSessions() {
+        let pipeline = H264VideoDecodePipeline()
+        pipeline.deliver(nil, at: .invalid, epoch: 0, formatGeneration: 0)
+        XCTAssertEqual(pipeline.snapshot().callbackFailures, 1)
+        pipeline.markDiscontinuity()
+        pipeline.deliver(nil, at: .invalid, epoch: 0, formatGeneration: 0)
+        XCTAssertEqual(pipeline.snapshot().epoch, 2)
+        XCTAssertEqual(pipeline.snapshot().expired, 1)
+        XCTAssertEqual(pipeline.snapshot().callbackFailures, 1)
+        XCTAssertEqual(pipeline.snapshot().decoded, 0)
+    }
+
+    func testLumaPlaneRespectsStrideAndStopsOnGap() throws {
+        let writer = LumaCapture()
+        let url = try writer.start()
+        defer { try? FileManager.default.removeItem(at: url) }
+        var buffer: CVPixelBuffer?
+        XCTAssertEqual(CVPixelBufferCreate(nil, 34, 24, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+                                           nil, &buffer), kCVReturnSuccess)
+        let image = try XCTUnwrap(buffer)
+        XCTAssertEqual(CVPixelBufferLockBaseAddress(image, []), kCVReturnSuccess)
+        let base = try XCTUnwrap(CVPixelBufferGetBaseAddressOfPlane(image, 0))
+        let stride = CVPixelBufferGetBytesPerRowOfPlane(image, 0)
+        for y in 0..<24 { memset(base.advanced(by: y * stride), Int32(y), 34) }
+        CVPixelBufferUnlockBaseAddress(image, [])
+        writer.submit(image, stamp: 101)
+        writer.interrupt()
+        writer.submit(image, stamp: 202)
+        XCTAssertEqual(writer.stop(), 1)
+        let data = try Data(contentsOf: url)
+        XCTAssertEqual(data.count, 32 + 34*24)
+        XCTAssertEqual(data.suffix(34), Data(repeating: 23, count: 34))
     }
 }

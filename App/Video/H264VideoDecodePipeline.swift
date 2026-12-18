@@ -110,28 +110,7 @@ final class H264VideoDecodePipeline: @unchecked Sendable {
                     // VideoToolbox may invoke this callback on its own queue.
                     // Return to the serial worker and ignore previous sessions.
                     self?.queue.async { [weak self] in
-                        guard let self else { return }
-                        self.delivery.lock()
-                        defer { self.delivery.unlock() }
-                        guard self.current(ticket) else { return }
-                        guard self.generation == currentGeneration else {
-                            self.lock.lock()
-                            self.expired &+= 1
-                            self.lock.unlock()
-                            return
-                        }
-                        guard let pixels else {
-                            self.lock.lock()
-                            self.callbackFailures &+= 1
-                            self.rejected &+= 1
-                            self.lock.unlock()
-                            self.markDiscontinuity()
-                            return
-                        }
-                        self.lock.lock()
-                        self.decoded &+= 1
-                        self.lock.unlock()
-                        self.onDecodedFrame?(pixels, time)
+                        self?.deliver(pixels, at: time, epoch: ticket, formatGeneration: currentGeneration)
                     }
                 }
                 awaitingKeyframe = false
@@ -147,6 +126,32 @@ final class H264VideoDecodePipeline: @unchecked Sendable {
                 lock.unlock()
             }
         }
+    }
+
+    /// Called on the serial worker. A stale failure cannot reset a newer session.
+    func deliver(_ pixels: CVPixelBuffer?, at time: CMTime, epoch ticket: UInt64,
+                 formatGeneration: UInt64) {
+        delivery.lock()
+        defer { delivery.unlock() }
+        guard current(ticket) else { return }
+        guard generation == formatGeneration else {
+            lock.lock()
+            expired &+= 1
+            lock.unlock()
+            return
+        }
+        guard let pixels else {
+            lock.lock()
+            callbackFailures &+= 1
+            rejected &+= 1
+            lock.unlock()
+            markDiscontinuity()
+            return
+        }
+        lock.lock()
+        decoded &+= 1
+        lock.unlock()
+        onDecodedFrame?(pixels, time)
     }
 
     func snapshot() -> Counters {

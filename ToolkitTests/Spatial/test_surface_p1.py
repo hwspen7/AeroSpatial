@@ -260,17 +260,20 @@ class VisualInertialTests(unittest.TestCase):
         f = self.make()
         self.feed(f,1)
         t = self.origin + 5000000
-        self.m.observe(t,{**{k:v-[50,0,0] for k,v in cloud().items()},'bad':[0,1,2]})
+        self.m.observe(t,{**{k:v-[50,0,0] for k,v in cloud().items()},'bad':[0,1,2]},
+                       descriptors={'bad':b'x'*32})
         self.assertEqual(len(self.m.scene()['trajectory']),1)
         with self.assertRaisesRegex(ValueError,'outlier'):
             f.correct(t)
         self.assertEqual(self.m.db.execute("SELECT status FROM visual_review WHERE time_ns=?",(t,)).fetchone()[0],'rejected')
         self.assertEqual(len(self.m.scene()['trajectory']),1)
         self.assertNotIn('bad',[p['id'] for p in self.m.scene()['points']])
-        self.m.observe(t+5000000,cloud())
+        self.m.observe(t+5000000,{**cloud(),'bad':[1,2,3]},descriptors={'bad':b'y'*32})
         f.correct(t+5000000)
         self.assertEqual(len(self.m.scene()['trajectory']),2)
-        self.assertTrue(all(p['hits']==2 for p in self.m.scene()['points']))
+        self.assertTrue(all(p['hits']==2 for p in self.m.scene()['points'] if p['id']!='bad'))
+        row = self.m.db.execute("SELECT hits,descriptor FROM confirmed_points WHERE id='bad'").fetchone()
+        self.assertEqual(row,(1,b'y'*32))
 
     def test_database_rejection_rolls_back_filter_and_allows_35ms_retry(self):
         import sqlite3
