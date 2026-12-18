@@ -212,3 +212,87 @@ class ResidentMemoryTests(unittest.TestCase):
         current,evidence=instance.infer(data)
         np.testing.assert_array_equal(current,baseline)
         self.assertEqual(evidence.output_sha256,digest.output_sha256)
+
+    def test_real_descendant_pressure_is_visible_and_legacy_self_budget_is_not_a_tree(self):
+        from contextlib import closing
+        from textwrap import dedent
+        import subprocess
+        import sys
+
+        limit=current_rss_bytes()+64*1024**2
+        script=dedent("""
+            import mmap, sys
+            child=mmap.mmap(-1,128*1024**2)
+            for offset in range(0,len(child),4096):
+                child[offset]=1
+            print('ready',flush=True)
+            sys.stdin.readline()
+        """)
+        child=subprocess.Popen([sys.executable,'-c',script],stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
+        self.addCleanup(child.wait,10)
+        self.addCleanup(child.terminate)
+        with closing(child.stdin),closing(child.stdout):
+            self.assertEqual(child.stdout.readline().strip(),'ready')
+            self.assertLess(ResidentMemoryGuard(limit).check(),limit)
+            with self.assertRaisesRegex(ResidentMemoryLimit,'process-tree'):
+                ResidentMemoryGuard(limit,scope='tree').check()
+            child.stdin.write('\n');child.stdin.flush()
+        self.assertEqual(child.wait(timeout=10),0)
+        self.assertLess(ResidentMemoryGuard(limit,scope='tree').check(),limit)
+
+    def test_tree_policy_rejects_invalid_or_orphaned_configuration(self):
+        from aerospatial_tools.camera_stream import serve
+        with self.assertRaisesRegex(ValueError,'scope'):
+            ResidentMemoryGuard(42,scope='ignored')
+        with self.assertRaisesRegex(ValueError,'limit'):
+            serve(None,None,None,None,rss_scope='tree')
+
+    def test_camera_tree_pressure_rejects_then_retries_the_exact_batch(self):
+        import subprocess
+        import sys
+        from ToolkitTests.Spatial import test_p2_camera_checkpoint as fixtures
+        from aerospatial_tools.camera_checkpoint import CameraCheckpoint
+        from aerospatial_tools.camera_stream import serve
+
+        fixture=fixtures.CameraCheckpointTests()
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        process=None
+        threshold=current_rss_bytes()+64*1024**2
+        code=("import mmap,sys\n"
+              "m=mmap.mmap(-1,128*1024**2)\n"
+              "for i in range(0,len(m),4096): m[i]=1\n"
+              "print('ready',flush=True)\n"
+              "sys.stdin.readline()\n")
+        with CameraCheckpoint(fixture.state) as checkpoint:
+            parent=self
+            class Feed(io.StringIO):
+                calls=0
+                def readline(inner,*args):
+                    nonlocal process
+                    inner.calls+=1
+                    if inner.calls==1:
+                        process=subprocess.Popen([sys.executable,'-c',code],
+                                                 stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
+                        parent.assertEqual(process.stdout.readline().strip(),'ready')
+                    if inner.calls==2:
+                        parent.assertIsNone(checkpoint.load())
+                        process.stdin.write('\n')
+                        process.stdin.flush()
+                        parent.assertEqual(process.wait(timeout=10),0)
+                    return super().readline(*args)
+            output=io.StringIO()
+            try:
+                serve(fixture.initial,fixture.root,Feed('one.npz\none.npz\n'),output,
+                      checkpoint=checkpoint,max_rss_bytes=threshold,rss_scope='tree')
+            finally:
+                if process is not None:
+                    process.terminate()
+                    process.wait(timeout=10)
+                    process.stdin.close()
+                    process.stdout.close()
+            rejected,accepted=map(json.loads,output.getvalue().splitlines())
+            self.assertEqual(rejected['status'],'rejected')
+            self.assertIn('process-tree',rejected['reason'])
+            self.assertEqual(accepted['status'],'accepted')
+            self.assertEqual(checkpoint.load()[0],1)

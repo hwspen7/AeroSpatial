@@ -15,7 +15,7 @@ import sqlite3
 
 import numpy as np
 
-from aerospatial_tools.process_memory import ResidentMemoryGuard
+from aerospatial_tools.process_memory import ResidentMemoryGuard, resident_memory_guard
 
 
 @dataclass(frozen=True)
@@ -71,7 +71,7 @@ def _register(local, world, tolerance):
 
 class MetricMap:
     def __init__(self, path, calibration, *, tolerance_m=.08, max_points=20000, max_frames=2000,
-                 loop_interval=0, max_rss_bytes=None):
+                 loop_interval=0, max_rss_bytes=None, rss_scope='process'):
         if (not isinstance(calibration, str) or not 1 <= len(calibration) <= 128 or
                 type(max_points) is not int or not 4 <= max_points <= 100000 or
                 type(max_frames) is not int or not 1 <= max_frames <= 10000 or
@@ -79,7 +79,7 @@ class MetricMap:
                 (loop_interval and max_frames > 1000) or
                 not .0001 <= tolerance_m <= 2):
             raise ValueError('invalid calibration or bounds')
-        self._rss = None if max_rss_bytes is None else ResidentMemoryGuard(max_rss_bytes)
+        self._rss = resident_memory_guard(max_rss_bytes,rss_scope)
         self._check_rss()
         self.loop_interval = loop_interval
         self._last_refinement = None

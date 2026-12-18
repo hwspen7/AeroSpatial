@@ -17,7 +17,7 @@ from zlib import error as CompressionError
 import numpy as np
 
 from aerospatial_tools.camera_replay import tracks
-from aerospatial_tools.process_memory import ResidentMemoryGuard
+from aerospatial_tools.process_memory import ResidentMemoryGuard, resident_memory_guard
 from aerospatial_tools.incremental_vio import CalibratedFrame, IncrementalVIO, StereoObservation
 
 
@@ -207,7 +207,7 @@ def _locate_candidate(path, catalog_path, calibration, segment, last_exposure, m
 
 def serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_ns=None,
           max_precommit_ns=None, ready_event=False, allow_reset=False, checkpoint=None,
-          expected_checkpoint=None, max_rss_bytes=None, relocalization_catalog=None,
+          expected_checkpoint=None, max_rss_bytes=None, rss_scope='process', relocalization_catalog=None,
           relocalization_max_age_ns=2_000_000_000):
     """Consume one local filename per line; emit one result before reading the next."""
     if max_service_ns is not None and (type(max_service_ns) is not int or not 0 < max_service_ns <= 60_000_000_000):
@@ -223,7 +223,7 @@ def serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_ns
             type(relocalization_max_age_ns) is not int or not 0<relocalization_max_age_ns<=60_000_000_000):
         raise ValueError('invalid relocalization age budget')
     budget = max_precommit_ns if checkpoint is not None else max_service_ns
-    guard = None if max_rss_bytes is None else ResidentMemoryGuard(max_rss_bytes)
+    guard = resident_memory_guard(max_rss_bytes,rss_scope)
     check_rss = None if guard is None else guard.check
     storage_checks = {} if check_rss is None else {'precommit_check':check_rss}
     if check_rss is not None:
@@ -356,7 +356,8 @@ def main():
                         help='opt in to local durable recovery; stores the last frame and pose')
     parser.add_argument('--checkpoint-key-file', type=Path, help='encrypt a new checkpoint with a private raw key')
     parser.add_argument('--expected-checkpoint', help='resume only the exact inspected generation and digest')
-    parser.add_argument('--max-rss-mib',type=int,help='cooperative current process RSS admission in MiB')
+    parser.add_argument('--max-rss-mib',type=int,help='cooperative current RSS admission in MiB')
+    parser.add_argument('--rss-scope',choices=('process','tree'),default='process',help='admit on this process or conservative RSS including descendants')
     parser.add_argument('--relocalization-catalog',type=Path,help='opt in to read-only locate: candidate requests')
     parser.add_argument('--relocalization-max-age-ms',type=int,default=2000)
     parser.add_argument('--opencv-threads', type=int, default=1)
@@ -370,6 +371,8 @@ def main():
             parser.error('--max-precommit-ms requires --checkpoint and must be between 1 and 60000')
     if args.checkpoint is None and (args.expected_checkpoint is not None or args.checkpoint_key_file is not None):
         parser.error('checkpoint snapshot and key options require --checkpoint')
+    if args.rss_scope=='tree' and args.max_rss_mib is None:
+        parser.error('process-tree RSS scope requires --max-rss-mib')
     if args.max_rss_mib is not None and not 1 <= args.max_rss_mib <= 65536:
         parser.error('RSS admission limit must be between 1 and 65536 MiB')
     if not 1<=args.relocalization_max_age_ms<=60000:
@@ -382,6 +385,7 @@ def main():
     cv2.setNumThreads(args.opencv_threads)
     max_rss = None if args.max_rss_mib is None else args.max_rss_mib*1024**2
     options = dict(ready_event=args.ready_event, allow_reset=args.allow_explicit_reset, max_rss_bytes=max_rss,
+                   rss_scope=args.rss_scope,
                    relocalization_catalog=args.relocalization_catalog,
                    relocalization_max_age_ns=args.relocalization_max_age_ms*1_000_000,
                    max_compute_ns=None if args.max_compute_ms is None else args.max_compute_ms*1_000_000,
@@ -391,7 +395,7 @@ def main():
         parser.error('--checkpoint cannot guarantee a bounded service deadline')
     try:
         if max_rss is not None:
-            ResidentMemoryGuard(max_rss).check()  # Fail before creating/opening a checkpoint.
+            ResidentMemoryGuard(max_rss,scope=args.rss_scope).check()  # Fail before creating/opening a checkpoint.
         if args.checkpoint is None:
             serve(args.initial, args.inbox, sys.stdin, sys.stdout, **options)
         else:
