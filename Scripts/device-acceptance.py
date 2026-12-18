@@ -10,6 +10,7 @@ import argparse
 import hashlib
 import json
 import math
+import re
 import sys
 from pathlib import Path
 
@@ -69,10 +70,54 @@ def audit(record: object) -> list[str]:
     return problems
 
 
+RECONNECT_TIMES = ('link_lost_ns','cleared_ns','link_restored_ns','keyframe_ns',
+                   'fresh_video_ns','fresh_telemetry_ns')
+
+
+def audit_reconnect(record: object) -> list[str]:
+    """Numerical and provenance-field checks only; no device attestation."""
+    if not isinstance(record,dict) or record.get('reconnect_schema')!='aerospatial.video-reconnect/1':
+        return ['Missing or unsupported reconnect evidence schema']
+    trials=record.get('reconnect_trials')
+    if not isinstance(trials,list) or not 3<=len(trials)<=12:
+        return ['Require 3–12 distinct physical reconnect trials']
+    result=[]
+    previous=0
+    for number,trial in enumerate(trials,1):
+        problems=[]
+        if not isinstance(trial,dict):
+            result.append(f'Trial {number}: invalid record')
+            continue
+        raw=[trial.get(k) for k in RECONNECT_TIMES]
+        if any(type(v) is not str or re.fullmatch(r'[1-9][0-9]{0,18}',v) is None for v in raw):
+            result.append(f'Trial {number}: require monotonic decimal-string host timestamps')
+            continue
+        lost,cleared,restored,keyframe,video,telemetry=map(int,raw)
+        if (max(lost,cleared,restored,keyframe,video,telemetry)>=2**63 or
+                not previous<lost<=cleared<restored<=keyframe<=video or telemetry<restored):
+            problems.append('invalid event order, bounds or overlapping trial')
+        if not 0<=cleared-lost<=2_000_000_000:
+            problems.append('clearing stale state exceeded 2 s')
+        if restored-cleared<1_000_000_000:
+            problems.append('observe the cleared state for at least 1 s before reconnect')
+        if not 0<=video-restored<=10_000_000_000 or not 0<=telemetry-restored<=10_000_000_000:
+            problems.append('fresh video and telemetry required within 10 s of reconnect')
+        for key in ('stale_video_published','stale_telemetry_published'):
+            if type(trial.get(key)) is not int or trial[key]!=0:
+                problems.append(f'{key} must be measured zero')
+        for key in ('video_from_new_keyframe','telemetry_from_new_observation'):
+            if trial.get(key) is not True:
+                problems.append(f'{key} not established by the reviewed log')
+        previous=max(previous,video,telemetry)
+        result.extend(f'Trial {number}: {problem}' for problem in problems)
+    return result
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Validate collected Mavic Air 2 bench evidence")
     parser.add_argument("evidence", type=Path)
     parser.add_argument("--log", type=Path, help="Match the raw evidence log against its declared SHA-256")
+    parser.add_argument("--require-reconnect",action="store_true",help="Check three or more ordered reconnect trials and require the raw log")
     args = parser.parse_args()
     try:
         record = json.loads(args.evidence.read_text(encoding="utf-8"))
@@ -80,6 +125,10 @@ def main() -> int:
         print(f"BLOCKED: unable to read evidence: {error}")
         return 2
     problems = audit(record)
+    if args.require_reconnect:
+        problems.extend(audit_reconnect(record))
+        if not args.log:
+            problems.append('Strict reconnect evidence requires --log')
     if args.log:
         digest = hashlib.sha256()
         try:
@@ -98,7 +147,10 @@ def main() -> int:
         return 2
     if not args.log:
         print("Structural check only. Raw log digest was not verified.")
-    print(json.dumps(dict(structure=True, digest_matched=bool(args.log), performance=None, attestation=False)))
+    report=dict(structure=True,digest_matched=bool(args.log),performance=None,attestation=False)
+    if args.require_reconnect:
+        report['reconnect_trials_checked']=len(record['reconnect_trials'])
+    print(json.dumps(report))
     print("This is not proof of measurement authenticity, flightworthiness, or calibrated SLAM.")
     return 0
 
