@@ -9,18 +9,18 @@ where applicable. A prior run is not the required clean-candidate rerun.
 
 | Item | State | Evidence or external input |
 |---|---:|---|
-| Original engine and runtime regression | 1 | Exact clean native 41/41, Swift 158/158, Python 422/422; Foundation 16/16, iPhone 19/19. |
-| Session retention and recovery | 1 | 38/38; explicit retirement, verified encrypted restore, old source migration, damaged source and denied-write/reader paths. |
-| Production capture synchronization | 1 | Native timing and installed engine passed; calibrated production worker 4/4 under deterministic jitter, reconnect and independent holdout. Physical capture is separate. |
-| Typed host modules and graph authoring | 1 | Native graph and relocated installed C graph passed; graph SDK 11/11, Swift contracts and real browser drag/drop passed. |
-| Unified hard resource budget | 0 | 21/21 software cases and 100 real decode/inference pressure rounds; no verified hard NPU memory authority or physical device allocation trace. |
-| Accelerator scheduling and observation | 0 | 20/20 software cases; current observed-deadline guard rejects late results but does not terminate a blocked native provider. Physical qualification is separate. |
-| Online relocalization and map merging | 1 | 28/28, including independently validated tracking handoff, durable online map merge/reopen and rollback. |
-| Distributed SDK binary compatibility | 0 | Three packaged platforms and both older-client ABIs passed; the authorized publication request returned HTTP 403. Public-download jobs did not run. |
-| Studio and independent trajectory alignment | 1 | 10/10 alignment/ingress, seven live browser cases and separate map/graph browser commands passed. |
-| Device software and binary gate interface | 1 | 26/26 software fixture tests; each command printed 0 and exited 1 with empty evidence. Six independent physical rows remain unchanged. |
-| Descriptive naming | 1 | Clean scanner emitted zero disallowed names; standalone rename commit f179b41 preserved wire/API versions. |
-| Clean checkout and CI | 1 | Exact clean d109d32 software gates passed; Foundation 16/16, iPhone 19/19 and DJI-linked application compile all succeeded. |
+| Original engine and runtime regression | 1 | Exact clean native 41/41, Swift 158/158, Python 431/431; Foundation 16/16, iPhone 19/19. |
+| Session retention and recovery | 1 | Exact 38/38, including confirmed deletion, encrypted backup and restore, old source migration and damaged-source rejection. |
+| Production capture synchronization | 1 | Native and installed-engine acceptance; actual production worker 4/4 with calibrated jitter, reconnect and holdout fixtures. |
+| Typed host modules and graph authoring | 1 | Native graph plus relocated C graph, installed graph SDK 11/11 and browser drag/drop verified. |
+| Unified hard resource budget | 0 | All 21 resource tests pass. Real Linux hard host limit verified in contained inference; hard NPU device allocation authority and physical pressure evidence are missing. |
+| Accelerator scheduling and observation | 1 | 21/21 software scheduling and evidence checks; actual watchdog and ONNX retry 18/18 each on Linux, Windows and macOS. Physical accelerator gate separate. |
+| Online relocalization and map merging | 1 | 28/28, including durable independent handoff, online map merge, reopen and rollback. |
+| Distributed SDK binary compatibility | 0 | Exact packaging 3/3 with old client against both ABIs. Publication tag creation returned HTTP 403; required public download jobs did not execute. |
+| Studio and independent trajectory alignment | 1 | Exact 10/10 alignment/ingress, seven live Chromium cases, and separate map/graph browser commands. |
+| Device software and binary gate interface | 1 | Exact 26/26 fixture tests. Six physical gates remain separate and reject empty input with code 0. |
+| Descriptive naming | 1 | Exact clean scanner zero; isolated rename commit f179b41. |
+| Clean checkout and CI | 1 | Exact clean source 33c3896; Foundation 16/16, iPhone 19/19 and actual DJI-linked build succeeded. |
 | DJI encoded video and passive telemetry | 0 | Connect stationary device and record three real reconnects. |
 | Independent trajectory truth | 0 | Connect real capture device and independent survey instrument. |
 | NVIDIA and Apple accelerators | 0 | Connect physical devices; collect real accelerator, power and thermal traces. |
@@ -535,3 +535,67 @@ also covers preservation of writable result arrays. The exact hosted
 Linux/macOS/Windows containment step and complete clean gates must pass
 before changing the accelerator scheduling state. No physical driver
 termination or return-to-service result is claimed.
+
+## Exact qualification of contained inference
+
+Tested source: `33c3896577fc5983a6660a63bbd92c73cfa73182`. This
+evidence-only update changes no executable source. The detached clone
+used fresh build directories, a Python environment and clean caches.
+
+```text
+bash Scripts/run-checks.sh
+Stage naming matches: 0
+100% tests passed out of 41
+Executed 158 tests, with 0 failures (0 unexpected)
+Ran 431 tests in 97.007s
+OK
+
+PYTHONPATH=. python Scripts/Validation/run-regression-suite.py all
+Ran 431 tests in 93.056s
+OK
+
+ctest --test-dir consumer --output-on-failure --no-tests=error
+100% tests passed out of 2
+```
+
+Both strict Python runs had zero skips. Chromium map and graph commands
+exited zero; all six live Studio cases and one device-ingress browser case
+passed. Named retention, production synchronization, graph, resource,
+scheduling, online map merge, installed SDK, Studio and device interface
+suites returned `OK` with 38, 4, 11, 21, 21, 28, 13, 10 and 26 cases.
+The installed engine and C graph used the separate relocated SDK consumer
+directory reported above.
+
+[Foundation CI](https://github.com/hwspen7/AeroSpatial/actions/runs/50396965956)
+completed 16/16 jobs. The containment step reported `OK` with
+`Ran 18 tests in 5.057s` on [Linux](https://github.com/hwspen7/AeroSpatial/actions/runs/50396965956/job/155489336232),
+`Ran 18 tests in 6.439s` on [Windows](https://github.com/hwspen7/AeroSpatial/actions/runs/50396965956/job/155489336574),
+and `Ran 18 tests in 8.032s` on [macOS](https://github.com/hwspen7/AeroSpatial/actions/runs/50396965956/job/155489336323).
+The [iPhone simulator](https://github.com/hwspen7/AeroSpatial/actions/runs/50396965889/job/155489335163)
+reported `Executed 19 tests, with 0 failures (0 unexpected)` and
+`** TEST SUCCEEDED **`.
+
+Ten independent repeats of actual stalled inference termination plus
+real ONNX retry completed in 18.022 seconds with no failures. The
+Linux process open-descriptor count stayed `4 -> 4`. A real CPU ONNX
+worker in a disposable process also inherited a 1610612736-byte
+`RLIMIT_AS`; a request falsely declaring the limit one MiB lower
+was refused. The valid run returned the expected numeric output and
+reservation counters `[0, 0]`.
+
+The published SDK download matrix remains blocked at tag authorization.
+A physical NPU allocator cap remains unverified. The upstream
+[Qualcomm provider options](https://github.com/onnxruntime/onnxruntime-qnn/blob/main/docs/execution_providers/QNN-ExecutionProvider.md)
+document VTCM sizing and I/O estimation for placement; these settings
+are not treated as total device allocation authority. Physical
+qualification still requires independent target-device measurements.
+
+[DJI integration](https://github.com/hwspen7/AeroSpatial/actions/runs/50396965864/job/155497956615)
+compiled the actual DJI-linked iOS application and reported
+`** BUILD SUCCEEDED **`. The original DJI job and original macOS package
+job were cancelled before any step executed; each was individually rerun.
+The [SDK package run](https://github.com/hwspen7/AeroSpatial/actions/runs/50396965914)
+completed Linux, Windows and macOS, with the real old-header consumer
+passing both ABI generations on all three. These are unpublished
+artifacts; the prior publication gate returned `HTTP 403` when creating
+tags, and no release-based download test was recorded.
