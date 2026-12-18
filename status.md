@@ -27,3 +27,47 @@ where applicable. A prior run is not the required clean-candidate rerun.
 | AirPods attitude and reconnect | 0 | Connect physical headset; supply independent attitude and listening evidence. |
 | Passive stationary camera orientation | 0 | Connect stationary passive camera and independent angle reference. |
 | iPhone endurance and durable recovery | 0 | Connect test iPhone; run battery-powered endurance and test-record recovery. |
+
+## Session retention and recovery evidence
+
+Commit: `c01c28366e7aff98dbf9f1cfac986a2f620dac1b`.
+The acceptance state is 0 pending exact cross-platform and simulator results.
+The default preview left the source untouched. All removals in tests were
+performed on disposable fixtures and required an explicit session, proof of
+the exact committed snapshot, and a newly created encrypted backup.
+
+Before implementation, `python -m unittest ToolkitTests.DeveloperContracts.test_camera_retirement -v`
+reported:
+
+```text
+Ran 4 tests in 8.372s
+FAILED (failures=4)
+error: unrecognized arguments: --delete-session state --confirm-delete
+```
+
+After implementation, the six retirement tests and combined retention,
+checkpoint and migration/recovery regressions produced:
+
+```text
+Ran 6 tests in 16.023s
+OK
+Ran 38 tests in 57.868s
+OK
+```
+
+The full Python suite, native CTest, Swift, independent regression audit and
+Studio browser checks produced:
+
+```text
+Ran 338 tests in 90.127s
+OK
+100% tests passed out of 41
+Executed 153 tests, with 0 failures (0 unexpected)
+{"passed": 50, "failed": 0}
+Ran 5 tests in 20.473s
+OK
+```
+
+Exact remote executions: [Foundation](https://github.com/hwspen7/AeroSpatial/actions/runs/50381996214),
+[iPhone simulator](https://github.com/hwspen7/AeroSpatial/actions/runs/50381996202),
+[DJI compilation](https://github.com/hwspen7/AeroSpatial/actions/runs/50381996217).
