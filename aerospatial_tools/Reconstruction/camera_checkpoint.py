@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+from time import perf_counter_ns
 
 
 _MAX_STATE = 96 * 1024**2   # One maximal float64 depth frame and 8-bit luma.
@@ -101,7 +102,18 @@ class CameraCheckpoint:
         except sqlite3.Error as exc:
             raise OSError('camera checkpoint read failed') from exc
 
-    def commit(self, expected, payload, response):
+    def commit(self, expected, payload, response, *, deadline_ns=None):
+        def set_busy_timeout():
+            # SQLite's busy timer is millisecond-based and cooperative. This
+            # avoids the default 250 ms lock wait on a short admission budget.
+            remaining = 250 if deadline_ns is None else (deadline_ns-perf_counter_ns())//1_000_000
+            if remaining < 0:
+                raise ValueError('camera checkpoint exceeded precommit budget')
+            self._db.execute(f'PRAGMA busy_timeout={min(250, remaining)}')
+
+        if deadline_ns is not None and (type(deadline_ns) is not int or deadline_ns < 0):
+            raise ValueError('invalid checkpoint deadline')
+
         ack = json.dumps(response, allow_nan=False, separators=(',',':'))
         if not 0 < len(payload) <= _MAX_STATE or len(ack.encode('utf-8')) > _MAX_ACK:
             raise ValueError('camera checkpoint exceeds capacity')
@@ -110,6 +122,7 @@ class CameraCheckpoint:
             raise ValueError('camera checkpoint generation overflow')
         digest = self._digest(generation,payload,ack)
         try:
+            set_busy_timeout()
             with self._db:
                 self._db.execute('BEGIN IMMEDIATE')
                 old = self._db.execute('SELECT generation FROM camera_state WHERE id=1').fetchone()
@@ -117,6 +130,12 @@ class CameraCheckpoint:
                     raise ValueError('stale camera checkpoint writer; restart to recover')
                 self._db.execute('INSERT OR REPLACE INTO camera_state VALUES (1,?,?,?,?,?)',
                                  (_FORMAT,generation,payload,ack,digest))
+                # Still reversible here. Once SQLite starts the final commit,
+                # do not reinterpret a durable success as a rejected request.
+                if deadline_ns is not None:
+                    set_busy_timeout()
+                    if perf_counter_ns() > deadline_ns:
+                        raise ValueError('camera checkpoint exceeded precommit budget')
         except sqlite3.Error as exc:
             raise OSError('camera checkpoint commit failed') from exc
         return generation

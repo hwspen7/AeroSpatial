@@ -9,8 +9,8 @@ hardware acceptance or show that every P2 requirement is complete.
 | P2-02 | Opt-in typed source and parent/output edges: kind, component count, units, frame ID, and version. Startup rejects mismatches; runtime rejects a broken producer. A versioned graph manifest canonicalizes source/route order and resolves typed modules by host registry name and version. Test covers real push/poll, startup rollback, maximum-size DAG and invalid configuration. | The C/Python/Swift relay registry supports portable authoring; arbitrary native factories and graphical authoring remain host-side or open. No implicit unit conversion. |
 | P2-03 | Join buffers can reserve their fixed numeric observation payload from the same resource governor used by the core. Full queues apply explicit backpressure; tests cover release. | One budget for process RSS, GPU, device driver pools, third-party decoders and mapping. |
 | P2-04 | Host startup backend selection can explicitly fall back to an interface-compatible CPU implementation when a GPU/NPU probe is unavailable. Tests cover failure, thrown probes, incompatible contracts and unavailable CPU. The engine does not switch an already-running task silently. | Real backend scheduling, device-specific profiling and mobile power/thermal qualification. |
-| P2-05 | A reopened map supports known-landmark recovery and automatic read-only RGB-D search. A durable catalog partitions verified maps into overlapping cells, preserves independent session frames, and refuses ambiguous cross-session results. | Automatic live provisioning/alignment, field accuracy, and wiring candidate recovery into live acquisition. |
-| P2-06 | Camera worker supports explicit segment reset and opt-in single-session durable restoration, including an acknowledgement committed before transmission. Separate tests cover process kill, uncommitted journal, failed writes, and equivalence of recovered depth/stereo poses. | Session discovery, encrypted retention controls and recovery from a damaged volume or physically lost device. |
+| P2-05 | A reopened map supports known-landmark recovery and automatic read-only RGB-D search. A durable catalog partitions verified maps into overlapping cells, preserves independent session frames, and refuses ambiguous cross-session results. | Automatic live provisioning/alignment, candidate integration with live acquisition, incremental map updates, environmental change detection, and field accuracy. |
+| P2-06 | Camera worker supports explicit segment reset and opt-in single-session durable restoration, including an acknowledgement committed before transmission. A precommit admission budget rolls back expired staged writes and resets without losing an acknowledgement after a durable commit. Tests cover process kill, write contention and failures, lost replies, and depth/stereo recovery parity. | Session discovery, encrypted retention controls and recovery from a damaged volume or physically lost device. |
 | P2-07 | Relocatable CMake consumer loads a manifest using the installed typed graph and join API. Additive C ABI 1.3 graph feature, an installed pure-C consumer, Python ctypes wrapper and a Swift facade; older C entry points are unchanged. | Exposing interpolation and custom registry factories across languages, plus distribution and a released-binary compatibility matrix. |
 | P2-08 | The versioned trajectory report supplies coverage, first divergence, error and sample latency; Studio imports the report locally and lets users scrub unmatched/matched rows and jump to first divergence. | Live profiler, map/trajectory synchronization based on independent registration, and graph editor. |
 
@@ -179,7 +179,17 @@ local file, not encrypted by this tool. Keep it in an access-controlled
 directory and apply your usual retention policy. The database is not an
 archive of all images. Do not enable it on network filesystems. Filesystem
 flush latency is not bounded, so the CLI rejects combining this option
-with `--max-service-ms`; compute budgeting can still be enabled.
+with `--max-service-ms`. For durable operation, add `--max-precommit-ms 250`
+to bound admission from request dispatch through archive loading, estimation,
+checkpoint encoding and writes staged in SQLite. If the budget is exhausted
+while the write is still reversible, the write rolls back and the estimator,
+anchor, generation and segment remain unchanged. The budget is cooperative:
+it does not interrupt an in-progress operation or bound the final filesystem
+sync or the pipe write. Once the final commit succeeds, report acceptance
+regardless of elapsed time; after a lost reply, trust `last_committed`. The
+same admission rule applies to explicit anchor resets. Automatic application
+of catalog candidates and cross-session coordinate alignment are separate
+work; an explicit reset is not evidence of coordinate continuity.
 
 For already-aligned metric poses, put the independently established common
 physical frame ID in each JSON's `shared_frame_id`, then run:
