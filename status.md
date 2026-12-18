@@ -293,3 +293,47 @@ OK
 
 Zero skips. Its exact hosted packages and independent download execution
 must replace the pre-repair Linux artifacts before publication.
+
+Ubuntu 22.04 reported `glibc 2.35` with GCC 11.4.0 but its first packaging
+pass rejected the old library with:
+
+```text
+SDK release gate: Linux SDK requires symbols above the supported runtime baseline: GLIBCXX_3.4.30
+```
+
+The corrected shared C ABI embeds the matching GCC C++ runtime, hides
+internal symbols, retains the shared unwinder and does not raise any
+supported ELF version ceiling. The Linux package carries the unmodified
+upstream GCC runtime license texts and toolchain notices. The checker
+independently refuses external libstdc++ linkage and non-C ABI exports.
+
+```text
+Ran 13 tests in 0.911s
+OK
+```
+
+These include actual ELF objects with excessive dependencies, an otherwise
+allowed version with unwanted external runtime linkage, and GNU export
+isolation. Current and historical libraries remained compatible with one
+compiled old-header C client in the separate Linux LINK/ABI test. The final
+hosted archive and public-download gates remain separate.
+
+Independent Ubuntu 22.04/GCC 11.4/glibc 2.35 builds reproduced the dynamic
+failure and verified the static-runtime correction with the real legacy
+and current SDK source trees. Both passed the unchanged ELF version floor;
+neither requires dynamic GLIBCXX or CXXABI symbols. The shared system
+unwinder remains linked. Comparing the public C export sets found exactly
+136 legacy and 138 current symbols with no removed or added exports
+relative to their corresponding original builds, and no exported C++
+templates. The same old-header client and real Python ABI probes passed
+against freshly extracted local release-shaped archives. These are
+unpublished verification artifacts.
+
+The fully integrated strict software command returned:
+
+```text
+Ran 418 tests in 97.759s
+OK
+```
+
+No modules or cases were skipped.

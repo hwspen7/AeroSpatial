@@ -87,7 +87,7 @@ class SDKReleaseAssets(unittest.TestCase):
             root=Path(tmp)
             compiler=['cc','-fPIC','-shared']
             good=root/'good.c'
-            good.write_text('#include <stdio.h>\nint test(void){return puts("abi");}\n')
+            good.write_text('#include <stdio.h>\nint as_test(void){return puts("abi");}\n')
             subprocess.run([*compiler,str(good),'-o',str(root/'good.so')],check=True,capture_output=True)
             self.assertEqual(check(root/'good.so')['glibc'],'2.35')
             (root/'provider.c').write_text('int gated(void){return 1;}\n')
@@ -102,3 +102,43 @@ class SDKReleaseAssets(unittest.TestCase):
                                    check=True,capture_output=True)
                     with self.assertRaisesRegex(ValueError,re.escape(version)):
                         check(target)
+
+    def test_real_linux_sdk_rejects_dynamic_cpp_runtime_even_below_symbol_cap(self):
+        import platform
+        import runpy
+        check=runpy.run_path(str(SCRIPT))['check_linux_runtime']
+        if platform.system()!='Linux':
+            self.assertIsNone(check(Path('not-a-linux-artifact')))
+            return
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            (root/'provider.c').write_text('int sdkdep(void){return 1;}\n')
+            (root/'provider.map').write_text('GLIBCXX_3.4.29 { global: sdkdep; };\n')
+            (root/'client.c').write_text('#include <stdio.h>\nextern int sdkdep(void); int x(void){return sdkdep()+puts("x");}\n')
+            cc=['cc','-fPIC','-shared']
+            subprocess.run([*cc,'-Wl,-soname,libstdc++.so.6','-Wl,--version-script='+str(root/'provider.map'),
+                            str(root/'provider.c'),'-o',str(root/'libstdc++.so.6')],check=True,capture_output=True)
+            subprocess.run([*cc,str(root/'client.c'),'-L'+str(root),'-l:libstdc++.so.6',
+                            '-o',str(root/'sdk.so')],check=True,capture_output=True)
+            with self.assertRaisesRegex(ValueError,'external libstdc\+\+'):
+                check(root/'sdk.so')
+
+
+    def test_real_linux_sdk_separates_c_exports_from_internal_symbols(self):
+        import platform
+        import runpy
+        if platform.system()!='Linux':
+            self.assertIsNone(runpy.run_path(str(SCRIPT))['check_linux_runtime'](Path('non-linux')))
+            return
+        check=runpy.run_path(str(SCRIPT))['check_linux_runtime']
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            (root/'sdk.c').write_text('#include <stdio.h>\nint as_probe(void){return puts("abi");}\nint helper(void){return 7;}\n')
+            target=root/'sdk.so'
+            cc=['cc','-fPIC','-shared',str(root/'sdk.c'),'-o',str(target)]
+            subprocess.run(cc,check=True,capture_output=True)
+            with self.assertRaisesRegex(ValueError,'non-C ABI symbol'):
+                check(target)
+            script=ROOT/'Scripts'/'Validation'/'linux-sdk.exports'
+            subprocess.run([*cc,'-Wl,--version-script='+str(script)],check=True,capture_output=True)
+            self.assertEqual(check(target)['glibc'],'2.35')

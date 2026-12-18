@@ -59,3 +59,14 @@ extracting downloads. It rejects requirements above glibc 2.35,
 GLIBCXX 3.4.29 or CXXABI 1.3.13. Linux verification requires binutils.
 This baseline states the runtime requirement; it does not claim that
 unrelated distributions, architectures or SDK features were tested.
+
+Linux C-facing shared libraries carry a statically linked GNU C++ runtime
+and export only the SDK's C symbols. This removes the host libstdc++
+dependency without relaxing the existing version checks. The standard
+shared unwinder remains in use. Each archive includes the [GCC runtime
+notices](../Legal/GCC_RUNTIME_EXCEPTION.txt) and the toolchain copyright,
+and the public-download gate checks those notices and the actual ELF.
+
+Track GNU runtime fixes when refreshing the compiler image: because the
+runtime is embedded, adjusting the host's dynamic libstdc++ does not update
+an already built SDK package.
