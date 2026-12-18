@@ -133,7 +133,7 @@ print(json.dumps([dict(auto.backend_frames),dict(auto.dispatch_reasons),len(auto
         self.assertNotIn('maximum_sampled_cuda_used_bytes',json.loads(simulator.stdout))
 
     def test_mesh_cli_report_is_opt_in_and_tracks_actual_backend(self):
-        from ToolkitTests.Spatial import test_surface_p1 as fixtures
+        from ToolkitTests.Spatial import test_surface as fixtures
 
         fixture=fixtures.SurfaceTests()
         self.addCleanup(fixture.doCleanups)

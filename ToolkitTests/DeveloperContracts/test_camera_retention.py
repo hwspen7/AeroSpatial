@@ -8,7 +8,7 @@ import sys
 import unittest
 from unittest.mock import patch
 
-from ToolkitTests.Spatial import test_p2_camera_checkpoint as camera_tests
+from ToolkitTests.Spatial import test_camera_checkpoint as camera_tests
 from aerospatial_tools.camera_checkpoint import CameraCheckpoint
 from aerospatial_tools.camera_retention import _DAY, _time, preview
 from aerospatial_tools.camera_sessions import discover, restore_record

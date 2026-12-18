@@ -8,7 +8,7 @@ import unittest
 from aerospatial_tools.cli import main
 
 
-class P2CliTests(unittest.TestCase):
+class DeveloperCliTests(unittest.TestCase):
     def run_cli(self, arguments):
         stream = io.StringIO()
         with contextlib.redirect_stdout(stream):

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Numerical H-02 gate for pre-registered, independently measured field tracks."""
+"""Numerical Independent trajectory truth gate for pre-registered, independently measured field tracks."""
 import argparse
 from hashlib import sha256
 import json

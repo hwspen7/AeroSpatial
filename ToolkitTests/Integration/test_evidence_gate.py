@@ -1,4 +1,4 @@
-"""A P3 acceptance gate must not pass missing or fabricated metric evidence."""
+"""A offline integration acceptance gate must not pass missing or fabricated metric evidence."""
 import tempfile
 import unittest
 from pathlib import Path

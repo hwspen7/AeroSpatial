@@ -1,4 +1,4 @@
-# P0 acceptance and outstanding physical gates
+# runtime acceptance and outstanding physical gates
 
 This document is an **evidence register**, not a declaration of aircraft readiness.
 An in-memory event is not a decoded video frame. A successful SDK registration
@@ -6,7 +6,7 @@ is not proof of hardware compatibility. Do not substitute a simulator for a dron
 
 ## Portable source capabilities
 
-| P0 requirement | Portable implementation | Current software evidence | Physical closure gate |
+| Runtime requirement | Portable implementation | Current software evidence | Physical closure gate |
 | --- | --- | --- | --- |
 | Real-time ingress | Bounded Swift queues, native pub/sub, fail-visible counters | Swift ingress tests | iPhone p95/p99 age and queue drops under load |
 | Video input | DJI V4 listener behind SDK guard, serial callback queue, bounded chunks, single-pass C++ NAL/access-unit assembly, AVCC VideoToolbox bridge | CTest native_h264, Swift NAL and packet tests | DJI SDK compile and true Mavic Air 2 encoded feed; decoder access-unit/frame tests |
@@ -53,4 +53,4 @@ latencies, deliberate fault injections, and a reproducible diagnostic log.
 
 Never mark a physical gate passed without collected physical evidence. In
 particular: remove propellers and use a stationary bench for authorized gimbal
-experiments. Flight commands and autonomous control are not part of P0.
+experiments. Flight commands and autonomous control are not part of this runtime scope.

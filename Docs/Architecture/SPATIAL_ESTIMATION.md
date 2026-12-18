@@ -1,6 +1,6 @@
 # Spatial estimation foundation
 
-The P1 library introduces reusable mathematical estimation components that are
+The spatial estimation library introduces reusable mathematical estimation components that are
 **independent of DJI**. Only tested source code and synthetic/known-truth reference
 experiments are delivered here. Neither aircraft inertial data availability nor
 live video decoding is inferred from a successful portable unit test.
@@ -109,12 +109,12 @@ ctest --test-dir build-native --output-on-failure
 
 # Offline visual/optimization references with real NumPy/SciPy/OpenCV
 python -m pip install -e '.[mapping]'
-PYTHONPATH=. python -m unittest discover -s ToolkitTests -p '*_p1.py' -v
+PYTHONPATH=. python Scripts/Validation/run-regression-suite.py spatial
 PYTHONPATH=. python -m aerospatial_tools spatial-demo --seed 42
 ```
 
 Do not treat an optional-dependency skip as evidence the corresponding solver
-ran. The spatial P1 CI job installs the mapping dependencies and executes all
+ran. The spatial regression CI job installs the mapping dependencies and executes all
 spatial tests and the seeded fixture.
 
 ## Device closure gates

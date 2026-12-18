@@ -1,4 +1,4 @@
-"""Adversarial fixture tests of the H-02 offline evidence checker, not device evidence."""
+"""Adversarial fixture tests of the Independent trajectory truth offline evidence checker, not device evidence."""
 import copy
 import importlib.util
 from pathlib import Path

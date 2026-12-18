@@ -67,7 +67,7 @@ class ResidentMemoryTests(unittest.TestCase):
         child=subprocess.run([sys.executable,'-c',dedent(r"""
             import io, json, mmap, sys
             from pathlib import Path
-            from ToolkitTests.Spatial.test_p2_camera_checkpoint import CameraCheckpointTests
+            from ToolkitTests.Spatial.test_camera_checkpoint import CameraCheckpointTests
             from aerospatial_tools.camera_checkpoint import CameraCheckpoint
             from aerospatial_tools.camera_stream import serve
             from aerospatial_tools.process_memory import current_rss_bytes,ResidentMemoryGuard
@@ -137,7 +137,7 @@ class ResidentMemoryTests(unittest.TestCase):
         return buffer
 
     def test_camera_rejects_staged_write_under_real_pressure_and_retries_same_batch(self):
-        from ToolkitTests.Spatial import test_p2_camera_checkpoint as fixtures
+        from ToolkitTests.Spatial import test_camera_checkpoint as fixtures
         from aerospatial_tools.camera_checkpoint import CameraCheckpoint
         from aerospatial_tools.camera_stream import serve
 
@@ -178,7 +178,7 @@ class ResidentMemoryTests(unittest.TestCase):
             self.assertEqual(state.load()[0],1)
 
     def test_pressure_after_commit_decision_keeps_durable_reply_and_rejects_next_request(self):
-        from ToolkitTests.Spatial import test_p2_camera_checkpoint as fixtures
+        from ToolkitTests.Spatial import test_camera_checkpoint as fixtures
         from aerospatial_tools.camera_checkpoint import CameraCheckpoint
         from aerospatial_tools.camera_stream import serve
 
@@ -216,7 +216,7 @@ class ResidentMemoryTests(unittest.TestCase):
             self.assertEqual(state.load()[2],accepted)
 
     def test_cli_startup_over_budget_never_creates_checkpoint(self):
-        from ToolkitTests.Spatial import test_p2_camera_checkpoint as fixtures
+        from ToolkitTests.Spatial import test_camera_checkpoint as fixtures
 
         fixture=fixtures.CameraCheckpointTests()
         self.addCleanup(fixture.doCleanups)
@@ -296,7 +296,7 @@ class ResidentMemoryTests(unittest.TestCase):
 
     def test_real_cpu_inference_retries_without_publish_under_pressure(self):
         import numpy as np
-        from ToolkitTests.Integration import test_p3_onnx_inference as fixtures
+        from ToolkitTests.Integration import test_onnx_inference as fixtures
         from aerospatial_tools.onnx_inference import VerifiedONNXRunner
 
         fixture=fixtures.ONNXIntegrationTests()
@@ -351,7 +351,7 @@ class ResidentMemoryTests(unittest.TestCase):
     def test_camera_tree_pressure_rejects_then_retries_the_exact_batch(self):
         import subprocess
         import sys
-        from ToolkitTests.Spatial import test_p2_camera_checkpoint as fixtures
+        from ToolkitTests.Spatial import test_camera_checkpoint as fixtures
         from aerospatial_tools.camera_checkpoint import CameraCheckpoint
         from aerospatial_tools.camera_stream import serve
 

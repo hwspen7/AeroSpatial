@@ -11,7 +11,7 @@ except ImportError as missing:
 from aerospatial_tools.spatial_demo import run
 
 
-class SpatialCliP1Tests(unittest.TestCase):
+class SpatialCliTests(unittest.TestCase):
     def test_fixed_seed_is_reproducible(self):
         result = run(seed=42)
         self.assertEqual(result['status'], 'passed')

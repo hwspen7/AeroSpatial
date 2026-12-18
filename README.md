@@ -2,7 +2,7 @@
 
 **A real-time spatial intelligence engine with a portable C++ runtime, Swift reference app and local Python mapping tools.**
 
-[Build the engine and run the demo](Docs/Development/ENGINE.md) · [P0–P2 acceptance register](Docs/Validation/ENGINE_GAPS.md) · [Offline map editor](Studio/index.html)
+[Build the engine and run the demo](Docs/Development/ENGINE.md) · [Engine acceptance register](Docs/Validation/ENGINE_GAPS.md) · [Offline map editor](Studio/index.html)
 
 
 ![Swift](https://img.shields.io/badge/Swift-6%20%2F%205.9%2B-F05138?logo=swift&logoColor=white)
@@ -60,7 +60,7 @@ PYTHONPATH=. python3 -m aerospatial_tools workload --samples 3000 --seed 42
 ```
 
 
-## P0 runtime and DJI encoded video
+## Runtime and DJI encoded video
 
 The current developer foundation keeps the C++/Swift/Python core aircraft-agnostic.
 DJI **Mavic Air 2** is the initial experimental MSDK V4 adapter; Air 2S and
@@ -69,10 +69,10 @@ SDK-conditional encoded H.264 callback receiver, fixed-capacity off-main
 transport, and a bounded native Annex-B NAL parser. **NAL units are not decoded
 frames**. SDK linking has a separate CI check. Hardware and capture timestamps require device tests.
 For portable tests and separate physical acceptance gates, see
-[P0 acceptance](Docs/Validation/P0_ACCEPTANCE.md).
+[runtime acceptance](Docs/Validation/RUNTIME_ACCEPTANCE.md).
 
 
-## Spatial estimation and metric geometry (P1)
+## Spatial estimation and metric geometry
 
 The device-independent mathematical layer includes a C++17 **15-error-state
 inertial estimator** (position, velocity, quaternion, sensor biases), SE(3)
@@ -87,15 +87,15 @@ These are **portable software components**, not a claimed flight-validated
 inertial navigation or live SLAM system. Monocular translation has unknown
 scale unless external metric evidence fixes it; raw inertial samples and
 real camera calibration have not been verified on Mavic Air 2. See
-[math and coordinate contracts](Docs/Architecture/P1_SPATIAL_ESTIMATION.md) and
-[the P1 acceptance matrix](Docs/Validation/P1_ACCEPTANCE.md).
+[math and coordinate contracts](Docs/Architecture/SPATIAL_ESTIMATION.md) and
+[the spatial acceptance matrix](Docs/Validation/SPATIAL_ACCEPTANCE.md).
 
 ```bash
 python -m pip install -e '.[mapping]'
 PYTHONPATH=. python -m aerospatial_tools spatial-demo --seed 42
 ```
 
-## P3 offline integration and safe sharing
+## Offline integration and safe sharing
 
 The latest integration track adds actual CPU ONNX inference of content-verified
 trusted models, a decoded-video-to-SQLite visual evidence pipeline, a
@@ -105,8 +105,8 @@ session export in the iOS app. The UI now exposes actual ingress/drop counters
 and device thermal state. These are portable/offline integrations, not
 live DJI/AirPods SLAM or a verified physical hardware deployment.
 
-See [P3 integration contract](Docs/Development/P3_INTEGRATION.md) and
-[P3 acceptance matrix](Docs/Validation/P3_ACCEPTANCE.md).
+See [offline integration contract](Docs/Development/OFFLINE_INTEGRATION.md) and
+[offline integration acceptance matrix](Docs/Validation/OFFLINE_INTEGRATION_ACCEPTANCE.md).
 
 ```sh
 PYTHONPATH=. python -m aerospatial_tools video-evidence --help
@@ -182,7 +182,7 @@ final record after restart, but rejects checksum damage or corruption in a prior
 segment. The generic core is aircraft-agnostic; the experimental DJI adapter
 currently targets **Mavic Air 2**, not **DJI Air 2S**. Device compatibility, video
 ingress and gimbal behavior still require real hardware verification. See
-[the P0 acceptance document](Docs/Architecture/RUNTIME_FOUNDATION.md).
+[the runtime acceptance document](Docs/Architecture/RUNTIME_FOUNDATION.md).
 
 ### Deliberately not claimed
 
@@ -406,11 +406,11 @@ See [Mathematical foundation](Docs/Architecture/MATHEMATICAL_FOUNDATION.md) and
 
 ## Portable runtime hardening
 
-The observation-only P0 building blocks add a bounded real-time mailbox, native atomic latency histogram, uncertainty-aware clock registry, device-evidence expiration, fail-closed safety assessment, encoded-frame routing, and asynchronous CRC-framed journal writes. See [runtime acceptance and remaining hardware gates](Docs/Architecture/RUNTIME_FOUNDATION.md). These are portable components, **not** a claim of completed DJI/iPhone hardware integration.
+The observation-only building blocks add a bounded real-time mailbox, native atomic latency histogram, uncertainty-aware clock registry, device-evidence expiration, fail-closed safety assessment, encoded-frame routing, and asynchronous CRC-framed journal writes. See [runtime acceptance and remaining hardware gates](Docs/Architecture/RUNTIME_FOUNDATION.md). These are portable components, **not** a claim of completed DJI/iPhone hardware integration.
 
 The application now forwards head and telemetry publications through `SpatialIngressPublisher` on a utility worker and writes its legacy JSONL sessions through a bounded asynchronous writer. This does not constitute a complete VideoToolbox/DJI hardware integration or a finished segment-journal UI migration.
 
-## P2 developer and spatial-intelligence extensions
+## Developer and spatial-intelligence extensions
 
 The next portable layer adds a **native optional-compute quality governor**,
 short-horizon head-look previews, time-scoped frame calibration, typed Swift
@@ -420,5 +420,5 @@ conservative derived-log retention and ROS2-compatible pose serialization.
 
 These are reusable implementation components, not a claim that Mavic Air 2
 hardware, live Core ML execution, ROS2 networking, georeferencing or flight
-safety has been certified. See [P2 architecture](Docs/Development/P2_PLATFORM.md) and
-[P2 acceptance](Docs/Validation/P2_ACCEPTANCE.md) for the precise boundaries and test gates.
+safety has been certified. See [developer platform architecture](Docs/Development/DEVELOPER_PLATFORM.md) and
+[portable platform acceptance](Docs/Validation/PORTABLE_PLATFORM_ACCEPTANCE.md) for the precise boundaries and test gates.

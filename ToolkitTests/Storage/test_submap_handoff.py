@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import cv2
 import numpy as np
-from ToolkitTests.Spatial import test_p2_camera_checkpoint as camera_tests
+from ToolkitTests.Spatial import test_camera_checkpoint as camera_tests
 from aerospatial_tools.camera_stream import serve
 from aerospatial_tools.camera_checkpoint import CameraCheckpoint
 from aerospatial_tools.landmark_search import rgbd_features

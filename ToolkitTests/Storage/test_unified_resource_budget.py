@@ -82,8 +82,8 @@ else:
         from pathlib import Path
         import cv2
         import numpy as np
-        from ToolkitTests.Integration import test_p3_onnx_inference as onnx_fixtures
-        from ToolkitTests.Spatial import test_p2_camera_checkpoint as camera_fixtures
+        from ToolkitTests.Integration import test_onnx_inference as onnx_fixtures
+        from ToolkitTests.Spatial import test_camera_checkpoint as camera_fixtures
         from aerospatial_tools.camera_stream import serve
         from aerospatial_tools.camera_checkpoint import CameraCheckpoint
         from aerospatial_tools.metric_slam import MetricMap

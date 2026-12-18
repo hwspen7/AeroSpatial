@@ -1,4 +1,4 @@
-"""H-03 checker contracts; these fixtures are not hardware measurements."""
+"""Accelerator efficiency checker contracts; these fixtures are not hardware measurements."""
 import importlib.util
 from pathlib import Path
 import unittest
