@@ -89,3 +89,29 @@ offers a per-device cgroup hard limit. It must be provisioned by the
 operator using NVIDIA's driver interface and verified against the
 physical GPU and the actual workload. The job verifier above deliberately
 does not claim this device capability or NPU limits.
+
+### Optional hosted-runner kernel pressure qualification
+
+In a trusted job **only** on a disposable GitHub-hosted Linux runner, an
+optional workflow step can run:
+
+```sh
+python -m aerospatial_tools.cgroup_pressure --hosted-ci
+```
+
+The command requires GitHub-hosted runner identity, the normal unified kernel
+mount and a working systemd supervisor. It starts a fresh temporary slice
+and two units under a randomly generated identity. Both units run under the
+unprivileged runner UID; the system service manager provisions only these
+test units. The pressure unit uses
+[MemoryMax and MemorySwapMax](https://www.freedesktop.org/software/systemd/man/latest/systemd.resource-control)
+and [OOMPolicy=kill](https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html#OOMPolicy=).
+The fixture first touches 144 MiB in one real worker and records that the
+kernel counted it below the 256 MiB cap. It then attempts to touch another
+144 MiB while that worker remains alive. An independent witness stays alive
+in the same private slice but outside the limited service. The supervisor
+requires a terminal `oom-kill` result, increasing hierarchical
+`memory.events` counters, and at least two kernel kill events. The command
+cleans up only its own timed units. Missing controller support, an ordinary
+timeout, or inconsistent evidence fails rather than substituting a simulated
+result. Do not enable this on a self-hosted or shared production machine.
