@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import OSLog
 import AeroSpatialCore
@@ -40,6 +41,41 @@ extension AppModel {
                 do { try await Task.sleep(for: .seconds(1)) }
                 catch { return }
             }
+        }
+    }
+
+    func togglePhoneClockCapture() {
+        if phoneClockCaptureActive || phoneClockCaptureRequest != nil {
+            finishPhoneClockCapture()
+            return
+        }
+        phoneClockCaptureURL = nil
+        phoneClockCaptureRequest = Task { [weak self] in
+            let permitted: Bool
+            switch AVCaptureDevice.authorizationStatus(for: .video) {
+            case .authorized: permitted = true
+            case .notDetermined: permitted = await AVCaptureDevice.requestAccess(for: .video)
+            default: permitted = false
+            }
+            guard let self, !Task.isCancelled else { return }
+            self.phoneClockCaptureRequest = nil
+            guard permitted else { self.show("iPhone camera permission is required."); return }
+            do {
+                try self.phoneClock.start()
+                self.phoneClockCaptureActive = true
+                self.show("Passive iPhone capture clock recording started.")
+            } catch { self.show("iPhone camera capture is unavailable on this device.") }
+        }
+    }
+
+    func finishPhoneClockCapture() {
+        phoneClockCaptureRequest?.cancel()
+        phoneClockCaptureRequest = nil
+        guard phoneClockCaptureActive else { return }
+        phoneClockCaptureActive = false
+        phoneClockCaptureURL = phoneClock.stop()
+        if phoneClockCaptureURL == nil {
+            show("Interrupted, incomplete or missing phone clock capture. Start a separate capture.")
         }
     }
 

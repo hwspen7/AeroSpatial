@@ -63,6 +63,10 @@ final class AppModel: ObservableObject {
     }
     let perception = LivePerception()
     let luma: LumaCapture
+    let phoneClock: PhoneClockCapture
+    @Published var phoneClockCaptureActive = false
+    @Published var phoneClockCaptureURL: URL?
+    var phoneClockCaptureRequest: Task<Void, Never>?
     @Published private(set) var clipURL: URL?
     @Published var captureLuma = false {
         didSet {
@@ -103,6 +107,7 @@ final class AppModel: ObservableObject {
     init() {
         let payloadBudget = NativeResourceBudget(limitBytes: 128 * 1024 * 1024)
         luma = LumaCapture(budget: payloadBudget)
+        phoneClock = PhoneClockCapture(budget: payloadBudget)
         spatialBus = payloadBudget.flatMap { try? SpatialBus(sharedBudget: $0) }
         // The model does not claim frames are georeferenced or carry camera PTS.
         // Its first live decoded-frame consumer is a bounded metadata monitor.
@@ -196,6 +201,7 @@ final class AppModel: ObservableObject {
         pilot.stop()
         audio.silence()
         beacon.stop()
+        finishPhoneClockCapture()
         captureLuma = false
         classifyVideo = false
         controlCadence?.stop()
@@ -215,6 +221,7 @@ final class AppModel: ObservableObject {
         motion.stop()
         adapter.disconnect()
         relativePosition = nil
+        finishPhoneClockCapture()
         captureLuma = false
         classifyVideo = false
         tracking.reset()

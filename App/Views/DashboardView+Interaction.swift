@@ -135,6 +135,15 @@ extension DashboardView {
             }
             Text("Device thermal level: \(ProcessInfo.processInfo.thermalState.rawValue)")
                 .font(.caption).foregroundStyle(.secondary)
+            Button(model.phoneClockCaptureActive ? "Stop iPhone capture clock" : "Record iPhone capture clock") {
+                model.togglePhoneClockCapture()
+            }
+            .buttonStyle(.bordered)
+            if let clip = model.phoneClockCaptureURL {
+                ShareLink(item: clip) {
+                    Label("Share protected iPhone clock clip", systemImage: "square.and.arrow.up")
+                }
+            }
             Button("Prepare device diagnostic summary") { model.prepareDeviceDiagnosticSummary() }
                 .buttonStyle(.bordered)
             Button(model.studioDiagnosticsEnabled ? "Stop Studio console diagnostics" : "Start Studio console diagnostics") {

@@ -14,6 +14,7 @@
     <key>UILaunchScreen</key><dict/>
     <key>UIRequiredDeviceCapabilities</key><array><string>arm64</string></array>
     <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string></array>
+    <key>NSCameraUsageDescription</key><string>Record the iPhone camera with its capture clock when you opt in to a passive timing test.</string>
     <key>NSMotionUsageDescription</key><string>Read supported AirPods head motion to provide optional calibrated camera gimbal assistance.</string>
     <key>NSLocationWhenInUseUsageDescription</key><string>Estimate the drone's direction and distance relative to the pilot for optional audio cues.</string>
     <key>DJISDKAppKey</key><string>REPLACE_WITH_DJI_DEVELOPER_APP_KEY</string>

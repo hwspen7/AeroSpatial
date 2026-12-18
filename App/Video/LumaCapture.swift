@@ -3,7 +3,8 @@ import CoreVideo
 import Foundation
 
 /// Explicit opt-in local capture. Each protected clip has one resolution and
-/// one source generation. Times are host receipt ns, never camera exposure.
+/// one source generation. Legacy clips contain host receipt only; phone
+/// clock capture uses a separate format and explicitly carries both clocks.
 final class LumaCapture: @unchecked Sendable {
     private let budget: NativeResourceBudget?
 
@@ -36,6 +37,7 @@ final class LumaCapture: @unchecked Sendable {
     private var shape: [Int] = []
     private var active = false
     private var losses = 0
+    private var withCaptureClock = false
 
     static func header(_ stamp: UInt64, width: Int, height: Int) -> Data {
         var data = Data("ASLUMA01".utf8)
@@ -46,10 +48,10 @@ final class LumaCapture: @unchecked Sendable {
         return data
     }
 
-    func start() throws -> URL {
+    func start(withCaptureClock: Bool = false) throws -> URL {
         guard budget != nil else { throw CocoaError(.fileWriteUnknown) }
         stop()
-        var url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".asluma")
+        var url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + (withCaptureClock ? ".clockcap" : ".asluma"))
         try Data().write(to: url, options: [.completeFileProtection, .withoutOverwriting])
         var flags = URLResourceValues()
         flags.isExcludedFromBackup = true
@@ -60,18 +62,30 @@ final class LumaCapture: @unchecked Sendable {
         shape = []
         lock.lock()
         losses = 0
+        self.withCaptureClock = withCaptureClock
         active = true
         lock.unlock()
         return url
     }
 
     func submit(_ pixels: CVPixelBuffer, stamp: UInt64) {
+        submit(pixels,receipt: stamp,captureClock: nil)
+    }
+
+    func submit(_ pixels: CVPixelBuffer, captureClock: PassiveCaptureClock.Stamp) {
+        submit(pixels,receipt: captureClock.receiptNanoseconds,captureClock: captureClock)
+    }
+
+    private func submit(_ pixels: CVPixelBuffer, receipt: UInt64, captureClock: PassiveCaptureClock.Stamp?) {
         lock.lock()
         defer { lock.unlock() }
         guard active else { return }
+        guard withCaptureClock == (captureClock != nil) else { losses += 1; active = false; return }
         guard slots.wait(timeout: .now()) == .success else { losses += 1; return }
         let w = CVPixelBufferGetWidth(pixels), h = CVPixelBufferGetHeight(pixels)
-        guard CVPixelBufferGetPixelFormatType(pixels) == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+        let format = CVPixelBufferGetPixelFormatType(pixels)
+        guard format == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange ||
+              withCaptureClock && format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
               CVPixelBufferGetPlaneCount(pixels) == 2,
               let permit = budget?.reserveLumaCapture(
                 width: w, height: h,
@@ -88,20 +102,21 @@ final class LumaCapture: @unchecked Sendable {
         worker.async { [self, pending] in
             defer { pending.recycle(); slots.signal() }
             if let pixels = pending.pixels {
-                write(pixels, stamp: stamp, width: w, height: h)
+                write(pixels, stamp: receipt, captureClock: captureClock, width: w, height: h)
             }
         }
     }
 
-    private func write(_ pixels: CVPixelBuffer, stamp: UInt64, width w: Int, height h: Int) {
+    private func write(_ pixels: CVPixelBuffer, stamp: UInt64, captureClock: PassiveCaptureClock.Stamp?,
+                       width w: Int, height h: Int) {
+        var data = captureClock?.header(width: UInt64(w), height: UInt64(h)) ?? Self.header(stamp, width: w, height: h)
         guard let file, stamp > previous,
-              remaining >= 32 + w*h, shape.isEmpty || shape == [w, h],
+              remaining >= data.count + w*h, shape.isEmpty || shape == [w, h],
               CVPixelBufferLockBaseAddress(pixels, .readOnly) == kCVReturnSuccess else { fail(); return }
         defer { CVPixelBufferUnlockBaseAddress(pixels, .readOnly) }
         let stride = CVPixelBufferGetBytesPerRowOfPlane(pixels, 0)
         guard let base = CVPixelBufferGetBaseAddressOfPlane(pixels, 0), stride >= w else { fail(); return }
-        var data = Self.header(stamp, width: w, height: h)
-        data.reserveCapacity(32 + w*h)
+        data.reserveCapacity(data.count + w*h)
         for y in 0..<h {
             data.append(base.advanced(by: y * stride).assumingMemoryBound(to: UInt8.self), count: w)
         }
