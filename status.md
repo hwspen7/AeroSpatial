@@ -124,3 +124,10 @@ of real device-wide memory limits, placement, power and temperature requires
 qualified devices and traces. A release intake command safely refuses missing,
 or differently digested, public downloads. Only hosted execution and measured
 physical records can change their separate binary outcomes.
+
+The initial fresh run of `bash Scripts/run-checks.sh` reported
+`Ran 291 tests` and `FAILED (failures=3, errors=19, skipped=56)`.
+The script reset the caller's Python dependency path and did not connect
+the fresh shared SDK or quality probe. The corrected command preserves the
+isolated dependency path, binds all probes, and fails if any required test
+skips. CUDA simulation here exercises software parity only.
