@@ -84,7 +84,7 @@ Every frame batch contains `receipt_ns`, `exposure_ns`, `uncertainty_ns`,
 the same calibration ID and bracketing `imu_ns` and `imu` arrays. The worker
 uses caller-provided aligned depth, not monocular scale guesses. The interface
 is local and intended for trusted calibrated producers, not arbitrary uploads.
-A rejection leaves the previous anchor available for retry.
+A rejection leaves the previous anchor available for retry. The worker validates the NPZ schema, expanded size (256 MiB per archive) and ndarray storage lengths before allocating arrays. A malformed batch or overlong request does not close the worker.
 
 For a rectified stereo recording, omit `depth_m` and provide all of:
 `right_luma` (N by H by W, uint8), `right_exposure_ns` and
@@ -104,6 +104,27 @@ after inertial rejection, provenance tagging, stereo skew rejection, and
 changing a known baseline. Real iOS streaming, device calibration and
 latency, and absolute scale from a single uncalibrated image stream are not
 established. A bare monocular stream still emits relative camera edges only.
+
+### Public synchronized stereo/IMU check
+
+For the [ETH Zurich EuRoC ASL dataset](https://projects.asl.ethz.ch/datasets/euroc-mav/),
+install the mapping extra plus PyYAML, then run:
+
+```sh
+PYTHONPATH=. OPENBLAS_NUM_THREADS=1 python Scripts/qualification-euroc.py /path/to/V1_01_easy/mav0 31 231 471 --max-rmse-m .03
+```
+
+The runner rectifies the original stereo pairs with their calibration,
+validates synchronous timestamps, and supplies IMU observations with
+approximated interval means. Truth initializes the first state of each
+snippet only; there is no trajectory fitting or scale alignment to truth
+after estimation. An incomplete snippet or excess position RMSE returns
+nonzero. In cloud CPU validation, the three 0.5 s snippets yielded all 30
+post-initialization poses with positional RMSEs of approximately 0.8, 6.8,
+and 11.0 mm. These short spans include one nearly stationary segment and
+are not a drift, speed, or accuracy guarantee for a full run. Timing is
+archived and rectified; no iPhone or DJI video transport was tested. CPU
+stereo depth by itself exceeded the archived 50 ms frame interval.
 
 ## Device review
 

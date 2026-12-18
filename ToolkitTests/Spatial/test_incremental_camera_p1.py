@@ -173,6 +173,19 @@ class IncrementalCameraTests(unittest.TestCase):
                          imu_ns=stamps, imu=imu)
 
             (folder/'damaged.npz').write_bytes(b'PK\x03\x04bad archive')
+            with (folder/'mislabeled.npz').open('wb') as f:
+                np.save(f, np.zeros(1))
+            np.savez_compressed(folder/'compressed.npz', **frames(1), calibration='worker-v1',
+                                imu_ns=self.samples, imu=self.imu)
+
+            from zipfile import ZipFile
+            from io import BytesIO
+            bogus = BytesIO()
+            np.lib.format.write_array_header_1_0(
+                bogus, dict(descr='<f8', fortran_order=False, shape=(1, 128, 192)))
+            with ZipFile(folder/'good.npz') as source, ZipFile(folder/'bad_shape.npz', 'w') as target:
+                for member in source.namelist():
+                    target.writestr(member, bogus.getvalue() if member == 'depth_m.npy' else source.read(member))
             with subprocess.Popen([sys.executable, '-m', 'aerospatial_tools.camera_stream',
                                    str(initial), str(folder)], text=True, stdin=subprocess.PIPE,
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
@@ -181,8 +194,9 @@ class IncrementalCameraTests(unittest.TestCase):
                                           daemon=True)
                 reader.start()
                 try:
-                    for name, state in [('damaged', 'rejected'), ('bad', 'rejected'),
-                                        ('good', 'accepted'), ('good', 'rejected')]:
+                    for name, state in [('damaged', 'rejected'), ('mislabeled', 'rejected'),
+                                        ('x'*4096, 'rejected'), ('bad_shape', 'rejected'),
+                                        ('bad', 'rejected'), ('compressed', 'accepted'), ('good', 'rejected')]:
                         child.stdin.write(name+'.npz\n')
                         child.stdin.flush()
                         message = json.loads(pending.get(timeout=15))
