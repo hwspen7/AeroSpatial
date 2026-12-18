@@ -151,7 +151,8 @@ class SubmapCatalog:
                                     landmarks INTEGER NOT NULL, reviewed INTEGER NOT NULL,
                                     window_count INTEGER NOT NULL, work INTEGER NOT NULL,
                                     payload BLOB NOT NULL, digest BLOB NOT NULL)''')
-                    self.db.execute(f'PRAGMA application_id={_APP}')
+                    if not app:
+                        self.db.execute(f'PRAGMA application_id={_APP}')
         except BaseException:
             self.db.close()
             raise
