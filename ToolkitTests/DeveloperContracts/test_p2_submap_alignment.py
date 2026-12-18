@@ -161,3 +161,60 @@ class SessionAlignmentTests(unittest.TestCase):
             align_sessions(store,'one','two')
             with self.assertRaises(AmbiguousSubmap):
                 store.query(30,self.xyz,self.features,calibration='rig-v4')
+
+    def test_verified_aligned_union_preserves_target_points_and_distinct_nearby_landmarks(self):
+        from aerospatial_tools.submap_alignment import aligned_map_view
+
+        r=Rotation.from_rotvec([.31,-.42,.17]).as_matrix()
+        t=np.array([2.,-.75,1.3])
+        # A nonmatching descriptor at almost the same position must not get collapsed.
+        self.populate('source',self.xyz,self.features)
+        near=(self.xyz[90]@r.T+t)+[.0003,0,0]
+        pts=np.vstack([self.xyz[:80]@r.T+t,near])
+        features=np.vstack([self.features[:80],self.rng.integers(0,256,(1,32),np.uint8)])
+        self.populate('target',pts,features)
+        raw=self.catalog.read_bytes()
+        with SubmapCatalog(self.catalog,read_only=True) as store:
+            aligned=align_sessions(store,'source','target')
+            out=aligned_map_view(store,'source','target',expected_source_snapshot=aligned.source_snapshot,
+                                 expected_target_snapshot=aligned.target_snapshot)
+        self.assertEqual(out['schema'],'aerospatial.aligned-map-view/1')
+        self.assertEqual(out['frame_id'],'frame-target')
+        self.assertFalse(out['tracking_authorized'])
+        self.assertEqual(out['source_snapshot'],aligned.source_snapshot)
+        self.assertEqual(out['target_snapshot'],aligned.target_snapshot)
+        original=[row for row in out['points'] if row['target_index'] is not None]
+        additions=[row for row in out['points'] if row['target_index'] is None]
+        self.assertEqual((len(original),len(additions),out['duplicate_pairs']),(81,16,80))
+        self.assertEqual(len({row['id'] for row in out['points']}),97)
+        all_coords=np.array([row['xyz'] for row in out['points']])
+        self.assertEqual(int((np.linalg.norm(all_coords-near,axis=1)<.001).sum()),2)
+        self.assertEqual(sum(row['source_index'] is not None for row in original),80)
+        command=[sys.executable,'-m','aerospatial_tools.submap_alignment',str(self.catalog),
+                 '--source','source','--target','target','--aligned-view',
+                 '--source-snapshot',aligned.source_snapshot,'--target-snapshot',aligned.target_snapshot]
+        result=json.loads(subprocess.check_output(command,text=True,timeout=20))
+        self.assertEqual(result['duplicate_pairs'],80)
+        self.assertFalse(result['tracking_authorized'])
+        rejected=subprocess.run([*command[:-1],'0'*64],capture_output=True,text=True,timeout=20)
+        self.assertNotEqual(rejected.returncode,0)
+        self.assertEqual(rejected.stdout,'')
+        self.assertEqual(self.catalog.read_bytes(),raw)
+
+    def test_aligned_map_view_rejects_stale_tokens_and_geometric_duplicate_conflicts(self):
+        from aerospatial_tools.submap_alignment import aligned_map_view
+        self.populate('source',self.xyz,self.features)
+        target=self.xyz+[2.,.4,-.4]
+        target[9]+=[.2,0,0]  # Reject a contradictory, mutually matching descriptor even when global fit succeeds.
+        self.populate('target',target,self.features)
+        raw=self.catalog.read_bytes()
+        with SubmapCatalog(self.catalog,read_only=True) as store:
+            out=align_sessions(store,'source','target')
+            self.assertEqual(out.inliers,95)
+            with self.assertRaisesRegex(ValueError,'snapshot changed'):
+                aligned_map_view(store,'source','target',expected_source_snapshot='0'*64,
+                                 expected_target_snapshot=out.target_snapshot)
+            with self.assertRaisesRegex(ValueError,'conflicting'):
+                aligned_map_view(store,'source','target',expected_source_snapshot=out.source_snapshot,
+                                 expected_target_snapshot=out.target_snapshot)
+        self.assertEqual(self.catalog.read_bytes(),raw)

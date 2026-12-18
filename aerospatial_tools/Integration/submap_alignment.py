@@ -4,6 +4,7 @@ from dataclasses import asdict, dataclass
 import json
 import math
 from pathlib import Path
+import re
 import sqlite3
 
 import numpy as np
@@ -133,17 +134,87 @@ def align_sessions(catalog, source, target, *, tolerance_m=.05):
     return SessionAlignment(source,a,da,target,b,db_hash,ca,*evidence)
 
 
+def aligned_map_view(catalog,source,target,*,expected_source_snapshot,expected_target_snapshot,
+                     tolerance_m=.05,duplicate_tolerance_m=.02):
+    """Build an inert, two-session view only; neither relocalize nor change map state.
+
+    Transform source-only coordinates into the verified target frame. Preserve
+    target geometry exactly, merging metadata only for a mutually unique
+    descriptor match independently consistent with the measured transform.
+    """
+    expected=(expected_source_snapshot,expected_target_snapshot)
+    if not all(type(value) is str and re.fullmatch('[0-9a-f]{64}',value) for value in expected):
+        raise ValueError('explicit source and target snapshot digests required')
+    if (type(duplicate_tolerance_m) not in (int,float) or type(tolerance_m) not in (int,float)
+            or not .001<=duplicate_tolerance_m<=min(.04,tolerance_m)):
+        raise ValueError('invalid duplicate tolerance for aligned map view')
+    alignment=align_sessions(catalog,source,target,tolerance_m=tolerance_m)
+    if (alignment.source_snapshot,alignment.target_snapshot)!=expected:
+        raise ValueError('source or target snapshot changed since alignment was inspected')
+    db=catalog.db
+    db.execute('BEGIN')
+    try:
+        current=_revision(db)
+        source_frame,source_calibration,source_hash,x,fx=_snapshot(db,alignment.source_session)
+        target_frame,target_calibration,target_hash,y,fy=_snapshot(db,alignment.target_session)
+    finally:
+        db.rollback()
+    if (source_hash,target_hash)!=expected or (source_frame,target_frame)!=(
+            alignment.source_frame,alignment.target_frame) or source_calibration!=target_calibration:
+        raise ValueError('source or target snapshot changed during aligned view preparation')
+
+    matrix=np.asarray(alignment.target_from_source)
+    transformed=x@matrix[:3,:3].T+matrix[:3,3]
+    if not np.isfinite(transformed).all() or np.abs(transformed).max()>1e7:
+        raise ValueError('transformed view exceeds supported metric bounds')
+    pairs,aliases=unique_matching(fx,fy,symmetric_aliases=True)
+    if aliases or len(pairs)!=alignment.matches:
+        raise AmbiguousSubmap('ambiguous landmark descriptors cannot define a merged map view')
+    source_indices,target_indices=np.asarray(pairs).T
+    residual=np.linalg.norm(transformed[source_indices]-y[target_indices],axis=1)
+    if not np.isfinite(residual).all() or np.any(residual>duplicate_tolerance_m):
+        raise NoFeatureMatch('conflicting corresponding landmarks; no merged view emitted')
+
+    source_index_by_target={int(j):int(i) for i,j in pairs}
+    matched_source=set(source_index_by_target.values())
+    points=[dict(id='target:'+str(i),xyz=xyz.tolist(),target_index=i,
+                 source_index=source_index_by_target.get(i)) for i,xyz in enumerate(y)]
+    points.extend(dict(id='source:'+str(i),xyz=xyz.tolist(),target_index=None,source_index=i)
+                  for i,xyz in enumerate(transformed) if i not in matched_source)
+    if _revision(db)!=current:
+        raise ValueError('catalog changed during aligned view; retry')
+    return dict(schema='aerospatial.aligned-map-view/1',frame_id=target_frame,source_frame_id=source_frame,
+                source_session=alignment.source_session,target_session=alignment.target_session,
+                calibration=alignment.calibration,source_snapshot=source_hash,target_snapshot=target_hash,
+                target_from_source=alignment.target_from_source,holdout_pairs=alignment.holdout_pairs,
+                holdout_inliers=alignment.holdout_inliers,holdout_rms_m=alignment.holdout_rms_m,
+                duplicate_pairs=len(pairs),maximum_duplicate_error_m=float(residual.max()),
+                tracking_authorized=False,points=points)
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('catalog',type=Path)
     parser.add_argument('--source',required=True)
     parser.add_argument('--target',required=True)
     parser.add_argument('--tolerance-m',type=float,default=.05)
+    parser.add_argument('--aligned-view',action='store_true',help='print inert verified map view instead of transform')
+    parser.add_argument('--source-snapshot')
+    parser.add_argument('--target-snapshot')
+    parser.add_argument('--duplicate-tolerance-m',type=float,default=.02)
     args=parser.parse_args()
+    if not args.aligned_view and (args.source_snapshot is not None or args.target_snapshot is not None):
+        parser.error('snapshot arguments require --aligned-view')
     try:
         with SubmapCatalog(args.catalog,read_only=True) as catalog:
-            result=align_sessions(catalog,args.source,args.target,tolerance_m=args.tolerance_m)
-        print(json.dumps(asdict(result),allow_nan=False))
+            if args.aligned_view:
+                result=aligned_map_view(catalog,args.source,args.target,
+                                        expected_source_snapshot=args.source_snapshot,
+                                        expected_target_snapshot=args.target_snapshot,
+                                        tolerance_m=args.tolerance_m,duplicate_tolerance_m=args.duplicate_tolerance_m)
+            else:
+                result=asdict(align_sessions(catalog,args.source,args.target,tolerance_m=args.tolerance_m))
+        print(json.dumps(result,allow_nan=False))
     except (ValueError,OSError,sqlite3.Error) as exc:
         parser.error(str(exc))
 
