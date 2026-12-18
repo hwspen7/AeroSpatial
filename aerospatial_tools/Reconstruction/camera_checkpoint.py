@@ -160,8 +160,9 @@ class CameraCheckpoint:
         except sqlite3.Error as exc:
             raise OSError('camera checkpoint read failed') from exc
 
-    def commit(self, expected, payload, response, *, deadline_ns=None):
-        return self._write(expected, expected+1, payload, response, deadline_ns=deadline_ns)
+    def commit(self, expected, payload, response, *, deadline_ns=None, precommit_check=None):
+        return self._write(expected, expected+1, payload, response, deadline_ns=deadline_ns,
+                           precommit_check=precommit_check)
 
     def seed_encrypted(self, generation, payload, response):
         """Import a verified snapshot only into an empty encrypted checkpoint."""
@@ -169,7 +170,7 @@ class CameraCheckpoint:
             raise ValueError('import requires an encrypted destination')
         return self._write(0,generation,payload,response)
 
-    def _write(self, expected, generation, payload, response, *, deadline_ns=None):
+    def _write(self, expected, generation, payload, response, *, deadline_ns=None, precommit_check=None):
         if self.read_only:
             raise ValueError('cannot commit to a read-only checkpoint')
 
@@ -192,6 +193,8 @@ class CameraCheckpoint:
         if self._cipher is not None:
             payload,ack=self._cipher.seal(generation,payload,ack),_SEALED_ACK
         digest = self._digest(generation,payload,ack,self._format)
+        if precommit_check is not None:
+            precommit_check()
         try:
             set_busy_timeout()
             with self._db:
@@ -203,6 +206,8 @@ class CameraCheckpoint:
                                  (self._format,generation,payload,ack,digest))
                 # Still reversible here. Once SQLite starts the final commit,
                 # do not reinterpret a durable success as a rejected request.
+                if precommit_check is not None:
+                    precommit_check()
                 if deadline_ns is not None:
                     set_busy_timeout()
                     if perf_counter_ns() > deadline_ns:

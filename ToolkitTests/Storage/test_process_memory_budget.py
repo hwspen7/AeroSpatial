@@ -1,0 +1,214 @@
+"""Real process RSS admission, not an inferred buffer total or peak."""
+import io
+import json
+import mmap
+import subprocess
+import unittest
+
+from aerospatial_tools.process_memory import ResidentMemoryGuard, ResidentMemoryLimit, current_rss_bytes
+
+
+class ResidentMemoryTests(unittest.TestCase):
+    def test_real_touched_pages_exceed_admission_limit(self):
+        base=current_rss_bytes()
+        self.assertGreater(base,0)
+        max_bytes=base + 8*1024**2
+        guard=ResidentMemoryGuard(max_bytes)
+        self.assertLessEqual(guard.check(),max_bytes)
+        data=bytearray(32*1024**2)
+        for i in range(0,len(data),4096):
+            data[i]=37
+        self.assertGreater(current_rss_bytes(),max_bytes)
+        with self.assertRaisesRegex(ResidentMemoryLimit,'resident'):
+            guard.check()
+        self.assertEqual(data[0],37)
+
+    def test_invalid_limit_is_never_treated_as_unbounded(self):
+        for value in (False,0,-1,1.5,2**64):
+            with self.assertRaises(ValueError):
+                ResidentMemoryGuard(value)
+
+    @staticmethod
+    def pressure():
+        buffer=mmap.mmap(-1,128*1024**2)
+        for offset in range(0,len(buffer),4096):
+            buffer[offset]=1
+        return buffer
+
+    def test_camera_rejects_staged_write_under_real_pressure_and_retries_same_batch(self):
+        from ToolkitTests.Spatial import test_p2_camera_checkpoint as fixtures
+        from aerospatial_tools.camera_checkpoint import CameraCheckpoint
+        from aerospatial_tools.camera_stream import serve
+
+        fixture=fixtures.CameraCheckpointTests()
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        limit=current_rss_bytes()+64*1024**2
+        pressure=[]
+        with CameraCheckpoint(fixture.state) as state:
+            def trigger(sql):
+                if sql.startswith('INSERT OR REPLACE') and not pressure:
+                    pressure.append(self.pressure())
+
+            outer=self
+            class Feed(io.StringIO):
+                calls=0
+                def readline(inner,*args):
+                    inner.calls+=1
+                    if inner.calls==2:
+                        outer.assertEqual(len(pressure),1)
+                        outer.assertGreater(current_rss_bytes(),limit)
+                        outer.assertIsNone(state.load())
+                        state._db.set_trace_callback(None)
+                        pressure.pop().close()
+                    return super().readline(*args)
+            state._db.set_trace_callback(trigger)
+            output=io.StringIO()
+            try:
+                serve(fixture.initial,fixture.root,Feed('one.npz\none.npz\n'),output,
+                      checkpoint=state,max_rss_bytes=limit)
+            finally:
+                for buffer in pressure:
+                    buffer.close()
+            rejected,accepted=map(json.loads,output.getvalue().splitlines())
+            self.assertEqual(rejected['status'],'rejected')
+            self.assertIn('resident memory',rejected['reason'])
+            self.assertEqual(accepted['status'],'accepted')
+            self.assertEqual(state.load()[0],1)
+
+    def test_pressure_after_commit_decision_keeps_durable_reply_and_rejects_next_request(self):
+        from ToolkitTests.Spatial import test_p2_camera_checkpoint as fixtures
+        from aerospatial_tools.camera_checkpoint import CameraCheckpoint
+        from aerospatial_tools.camera_stream import serve
+
+        fixture=fixtures.CameraCheckpointTests()
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        limit=current_rss_bytes()+64*1024**2
+        pressure=[]
+        with CameraCheckpoint(fixture.state) as state:
+            def trigger(sql):
+                if sql=='COMMIT' and not pressure and state._db.in_transaction:
+                    # load() also commits a read transaction; admit explicit
+                    # pressure only after the INSERT was observed.
+                    if marks:
+                        pressure.append(self.pressure())
+                if sql.startswith('INSERT OR REPLACE'):
+                    marks.append(sql)
+            marks=[]
+            state._db.set_trace_callback(trigger)
+            output=io.StringIO()
+            try:
+                serve(fixture.initial,fixture.root,io.StringIO('one.npz\ntwo.npz\n'),output,
+                      checkpoint=state,max_rss_bytes=limit)
+                self.assertEqual(len(pressure),1)
+                self.assertGreater(current_rss_bytes(),limit)
+            finally:
+                state._db.set_trace_callback(None)
+                for buffer in pressure:
+                    buffer.close()
+            accepted,rejected=map(json.loads,output.getvalue().splitlines())
+            self.assertEqual(accepted['status'],'accepted')
+            self.assertEqual(rejected['status'],'rejected')
+            self.assertIn('resident memory',rejected['reason'])
+            self.assertEqual(state.load()[0],1)
+            self.assertEqual(state.load()[2],accepted)
+
+    def test_cli_startup_over_budget_never_creates_checkpoint(self):
+        from ToolkitTests.Spatial import test_p2_camera_checkpoint as fixtures
+
+        fixture=fixtures.CameraCheckpointTests()
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        run=subprocess.run(fixture.cli('--checkpoint',fixture.state,'--max-rss-mib','1'),
+                           text=True,capture_output=True,input='',timeout=20)
+        self.assertNotEqual(run.returncode,0)
+        self.assertEqual(run.stdout,'')
+        self.assertIn('resident memory',run.stderr)
+        self.assertFalse(fixture.state.exists())
+
+    def test_metric_map_rolls_back_all_tables_and_retries_under_real_sql_pressure(self):
+        from aerospatial_tools.metric_slam import MetricMap
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        cloud={'a':[0,0,1], 'b':[1,0,1], 'c':[0,1,1], 'd':[0,0,2]}
+        with TemporaryDirectory() as folder:
+            path=Path(folder)/'map.sqlite3'
+            limit=current_rss_bytes()+64*1024**2
+            pressure=[]
+            with MetricMap(path,'rss-fixture',max_rss_bytes=limit) as store:
+                def trigger(sql):
+                    if sql.startswith('INSERT INTO metric_poses') and not pressure:
+                        pressure.append(self.pressure())
+                store.db.set_trace_callback(trigger)
+                try:
+                    with self.assertRaisesRegex(ResidentMemoryLimit,'resident memory'):
+                        store.observe(1,cloud,descriptors={'a':b'x'*32})
+                    self.assertEqual(len(pressure),1)
+                    self.assertGreater(current_rss_bytes(),limit)
+                    for table in ('metric_points','metric_poses','metric_tracks','track_features'):
+                        self.assertEqual(store.db.execute(f'SELECT count(*) FROM {table}').fetchone()[0],0)
+                finally:
+                    store.db.set_trace_callback(None)
+                    for buffer in pressure:
+                        buffer.close()
+                out=store.observe(1,cloud,descriptors={'a':b'x'*32})
+                self.assertEqual(out.timestamp_ns,1)
+                self.assertEqual(store.db.execute('SELECT count(*) FROM metric_poses').fetchone()[0],1)
+
+    def test_map_solve_worker_reports_real_rss_before_deserializing_snapshot(self):
+        import sys
+        result=subprocess.run([sys.executable,'-c',
+            "from aerospatial_tools.metric_slam import _solve_image; "
+            "_solve_image(b'invalid bytes that must not be opened',.08,max_rss_bytes=1)"],
+            capture_output=True,text=True,timeout=20)
+        self.assertNotEqual(result.returncode,0)
+        self.assertIn('resident memory',result.stderr)
+        self.assertNotIn('malformed',result.stderr)
+
+    def test_real_video_decoder_rejects_pressure_between_frames_and_reopens(self):
+        import cv2
+        import numpy as np
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from aerospatial_tools.video_source import VideoFileSource
+
+        cv2.setNumThreads(1)
+        with TemporaryDirectory() as folder:
+            clip=Path(folder)/'rss_mjpg.avi'
+            writer=cv2.VideoWriter(str(clip),cv2.VideoWriter_fourcc(*'MJPG'),10,(96,64))
+            self.assertTrue(writer.isOpened(),'real MJPEG writer is required')
+            for v in (32,65,128):
+                writer.write(np.full((64,96,3),v,dtype=np.uint8))
+            writer.release()
+            limit=current_rss_bytes()+64*1024**2
+            source=VideoFileSource(clip,max_rss_bytes=limit)
+            frames=source.frames()
+            self.assertEqual(next(frames).index,0)
+            with self.pressure():
+                with self.assertRaisesRegex(ResidentMemoryLimit,'resident memory'):
+                    next(frames)
+            retried=list(source.frames())
+            self.assertEqual([f.index for f in retried],[0,1,2])
+            self.assertTrue(all(f.estimated_clock for f in retried))
+
+    def test_real_cpu_inference_retries_without_publish_under_pressure(self):
+        import numpy as np
+        from ToolkitTests.Integration import test_p3_onnx_inference as fixtures
+        from aerospatial_tools.onnx_inference import VerifiedONNXRunner
+
+        fixture=fixtures.ONNXIntegrationTests()
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        limit=current_rss_bytes()+64*1024**2
+        instance=VerifiedONNXRunner(fixture.catalog,fixture.artifact,channels=1,width=2,height=2,
+                                    max_rss_bytes=limit)
+        data=np.array([[0,64],[128,255]],dtype=np.uint8)
+        baseline,digest=instance.infer(data)
+        with self.pressure():
+            with self.assertRaisesRegex(ResidentMemoryLimit,'resident memory'):
+                instance.infer(data)
+        current,evidence=instance.infer(data)
+        np.testing.assert_array_equal(current,baseline)
+        self.assertEqual(evidence.output_sha256,digest.output_sha256)

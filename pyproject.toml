@@ -12,9 +12,9 @@ license = {text = "MIT"}
 dependencies = []
 
 [project.optional-dependencies]
-vision = ["opencv-python-headless>=4.6", "numpy>=1.24"]
+vision = ["opencv-python-headless>=4.6", "numpy>=1.24", "psutil>=5.9"]
 privacy = ["cryptography>=41"]
-mapping = ["numpy>=1.24", "scipy>=1.10", "opencv-python-headless>=4.6"]
+mapping = ["numpy>=1.24", "scipy>=1.10", "opencv-python-headless>=4.6", "psutil>=5.9"]
 cuda = ["numpy>=1.24", "numba>=0.60", "numba-cuda>=0.4"]
 
 [project.scripts]
