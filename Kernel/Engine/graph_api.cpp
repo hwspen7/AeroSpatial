@@ -1,4 +1,4 @@
-#include "include/aerospatial_graph.h"
+#include "include/aerospatial_runtime.h"
 #include "graph_config.hpp"
 #include <algorithm>
 #include <map>

@@ -265,6 +265,12 @@ jobs:
           OPENBLAS_NUM_THREADS: '1'
         run: python -m unittest ToolkitTests.Spatial.test_p2_camera_checkpoint -v
 
+      - name: Test read-only RGB-D relocalization and reject false matches
+        env:
+          PYTHONPATH: .
+          OPENBLAS_NUM_THREADS: '1'
+        run: python -m unittest ToolkitTests.Spatial.test_p2_relocalization -v
+
       - name: Check CUDA kernels with Numba simulator against CPU reference
         env:
           NUMBA_ENABLE_CUDASIM: '1'
