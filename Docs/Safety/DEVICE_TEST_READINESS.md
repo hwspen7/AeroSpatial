@@ -178,3 +178,41 @@ This checks declared measurements and file consistency, not instrument
 authenticity or actual device placement on its own. No compatible physical
 hardware or instrumentation means pending; files and simulator output cannot
 establish acceptance.
+
+## H-04: stationary AirPods orientation and listening evidence
+
+Use the exact candidate app build and a compatible physical headset. Keep
+this a stationary, passive listening and orientation check, separate from
+flight or hardware outputs. Record a private raw trace and the actual device
+model. Obtain an independent orientation reference on the same host timeline
+without reading the app estimate as the reference. Use only the software's
+normal listening mode at a comfortable level; stop if uncomfortable.
+
+1. Hold a known orientation for at least 120 seconds. Record each reading
+   as `time_ns`, `yaw_deg`, `pitch_deg`, `roll_deg` with matching
+   `reference_yaw_deg`, `reference_pitch_deg`, `reference_roll_deg`
+   and `physical_sample`. Use actual monotonic timestamps encoded as decimal
+   strings. Require at least 61 observations, no gap over two seconds, and
+   no absolute orientation error over five degrees, including wraparound.
+2. For at least three interruption/reconnect trials, record `loss_ns`,
+   `mute_ns`, `reconnect_ns`, `fresh_orientation_ns`, `first_cue_ns`
+   and `stale_cues`. Require muting within two seconds, at least one
+   second muted, zero stale cues, and the first cue after actual fresh
+   orientation within ten seconds of reconnect. If the app cannot export
+   these events, leave the trial pending rather than infer them from UI.
+3. Use at least three blinded listener reports for each of left, right,
+   front, back, above, below. Log both `expected` and `reported`.
+   Require at least 80% correct per direction, not pooled accuracy. If the
+   build cannot emit verified vertical cues, record vertical acceptance as
+   pending; don't turn absence into a pass.
+
+Save the `airpods` object from `Fixtures/h04-h06-passive-templates.json`
+as a private evidence file and populate it only with measured results. Set
+the exact app commit and trace SHA-256; run from the root:
+
+```sh
+PYTHONPATH=. python Scripts/qualification-passive-device.py airpods observations.json raw-trace.jsonl
+```
+
+The checker verifies declared observations and the raw digest, not the
+authenticity or quality of a physical capture by itself.
