@@ -93,3 +93,82 @@ decides placement. Neither simulator compilation nor a selected policy proves
 Neural Engine use. For the one-shot headphone cue, align the head and phone
 and obtain fresh locations. The app deliberately avoids mixing height datums.
 Consult [the acceptance register](../Validation/ENGINE_GAPS.md) before hardware use.
+
+## Reconstruct a calibrated sequence
+
+The [acceptance register](../Validation/ENGINE_GAPS.md) tracks physical evidence separately.
+Use one stationary-start rig with fixed camera-to-body extrinsics. Depth is optical-axis
+Z in meters, registered to undistorted grayscale pixels. A moving gimbal changes
+the extrinsics. These examples require an independently measured transform and
+clock relationship. Do not feed uncalibrated aircraft video or phone IMU as substitutes.
+
+With the mapping extras and native SDK built, use this sequence inside your sensor reader.
+The example variable names refer to measured inputs. Camera timestamps are integer ns.
+The first IMU reading after initialization must be later than the first camera time
+plus the signed camera-to-IMU clock offset.
+
+```python
+from aerospatial_tools.metric_slam import MetricMap
+from aerospatial_tools.visual_inertial import VisualInertial
+
+with MetricMap("rig.db", rig_id, max_frames=500, loop_interval=25) as m:
+    m.rgbd(first_ns, gray, depth_m, intrinsics)
+    with VisualInertial(sdk_path, m, calibration=rig_id,
+            enu_from_body=initial_pose_4x4, body_from_camera=extrinsics_4x4,
+            initial_std=initial_std, noise=imu_noise, camera_offset_ns=offset_ns,
+            position_std_m=sigma_m, maximum_nis=gate) as fusion:
+        for event in synchronized_events:
+            if event.kind == "imu":
+                fusion.imu(event.ns, event.specific_force_mps2, event.gyro_rad_s)
+            elif event.kind == "rgbd":
+                m.rgbd(event.ns, event.gray, event.depth_m, intrinsics)
+                fusion.correct(event.ns)
+        estimate = fusion.snapshot()
+    report = m.optimize()
+```
+
+- Supply standard deviations in position, velocity, attitude, accelerometer bias
+  and gyro bias order. Noise contains accelerometer and gyro deviations, both
+  bias walks and maximum IMU step in seconds. See Kernel/include/aerospatial_estimation.h.
+- Corrections require increasing camera times at retained IMU checkpoints
+  (256 states, 1 microsecond tolerance). Inertial gaps require reinitialization.
+  The position gate can reject a valid visual registration. The independently
+  committed visual map is retained in that case. The online filter does not
+  retroactively consume old poses changed by a global adjustment. Replay IMU
+  and the final map into a new filter for a fully revised history.
+- The global graph uses up to 1,000 frames and an anchored 6-DoF solve.
+  Set loop_interval to zero to avoid synchronous optimization during acquisition.
+  The solver requires stored inlier tracks, a connected chain and an independent
+  view separated by at least three frames with six or more geometric inliers.
+  No suitable graph returns None. Errors roll back the transaction. Legacy maps
+  without camera-frame tracks remain readable but require replay to refine.
+  Per-frame RMS and inlier counts describe the original registration.
+- Save corresponding depth arrays as `depth/<timestamp_ns>.npy`, one per pose.
+  Generate the mesh after refinement to avoid baking earlier drift into the surface.
+  Example values below are illustrative. Match the actual rig calibration.
+
+```sh
+python -m aerospatial_tools.dense_mesh rig.db depth surface.ply --calibration rig-01 --intrinsics 610 620 320 240 --step 2 --voxel .025 --max-jump .12
+python -m aerospatial_tools.geometry_bench --backend cpu --repeats 100
+```
+
+The mesh averages samples inside metric voxels, keeps indexed triangles from the
+sensor grid, and rejects missing depth, depth jumps, duplicate and collapsed faces.
+It may contain holes and is not guaranteed watertight. Use a larger step if a frame
+exceeds 1,048,576 samples. Defaults cap the output at 500,000 vertices and 1,000,000 faces.
+
+## CUDA geometry
+
+On a machine with a matching NVIDIA driver and CUDA toolkit, install
+`python -m pip install -e '.[mapping,cuda]'`. Select `--backend cuda` explicitly
+for the mesh command. CUDA accelerates backprojection and rigid XYZ batches.
+Voxel aggregation, registration, meshing and graph optimization use the CPU.
+The following commands require physical CUDA execution and reject simulation.
+
+```sh
+AEROSPATIAL_TEST_CUDA=1 python -m unittest ToolkitTests.Spatial.test_surface_p1.CudaParity -v
+python -m aerospatial_tools.geometry_bench --backend cuda --repeats 100
+```
+
+The benchmark includes transfers and synchronization and omits first-call compilation.
+CI separately checks kernel indexing, invalid depths and parity using the Numba simulator.

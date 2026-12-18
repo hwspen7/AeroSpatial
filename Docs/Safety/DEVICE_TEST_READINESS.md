@@ -30,3 +30,36 @@ A successful report means the claimed measurements are structurally complete, **
 ## Non-negotiable boundary
 
 P0/P1 hardware acceptance cannot be signed off by simulation, software CI, or repository source inspection. The exact release can be called *software preflight-ready* once its own CI is green. It cannot be called *device-validated* until the actual evidence above is collected and reviewed.
+
+## Checking an exported profile and a recorded response
+
+The app samples process CPU time, Darwin lifetime peak RSS and thermal levels
+(nominal, fair, serious, critical) about once per second while the control loop
+runs. A new start or mode change resets sampling. Video counters can cover a
+different lifetime. For a fresh run restart the process and keep the mode fixed.
+Export Diagnostics while still connected. The export excludes ear height, images
+and location. Compare it with a separate Instruments trace for energy, execution
+placement and stalls. The following are example review limits, not hardware specifications.
+
+```sh
+python -m aerospatial_tools.bench_review profile diagnostics.json --seconds 1800
+python -m aerospatial_tools.bench_review response bench.jsonl --tolerance-deg 1 --deadline-s 1
+python Scripts/device-acceptance.py bench-evidence.json --log bench.jsonl
+```
+
+The profile check requires a maximum two-second sample gap, at least 95% fresh
+paired and gimbal samples each, plus video observations. Hot samples are reported
+for review. This does not certify continuous frame delivery or acceptable temperature.
+The response check consumes an existing versioned recording of isolated bench steps.
+It requires a distinct pre-command pitch, a matching callback and two distinct
+post-command gimbal timestamps within the supplied angular tolerance and deadline.
+Cached telemetry cannot be counted twice. Overlapping steps and simulator records
+are refused. These are observed host times, not independent measurements of the
+mechanical response. The SHA-256 comparison checks file consistency only.
+
+The standard build keeps physical gimbal output disabled. No review command
+enables it. Use independent observation to assess physical motion, AirPods
+direction, hearing comfort and stability. For optional elevated cues, the
+stationary listener must enter measured ear height relative to the takeoff plane
+and align while level. Recalibrate after movement, stale measurements, or 120 s.
+Leave the field empty for horizontal-only cues.
