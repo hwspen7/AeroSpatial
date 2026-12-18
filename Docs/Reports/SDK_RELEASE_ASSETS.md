@@ -66,6 +66,13 @@ dependency without relaxing the existing version checks. The standard
 shared unwinder remains in use. Each archive includes the [GCC runtime
 notices](../Legal/GCC_RUNTIME_EXCEPTION.txt) and the toolchain copyright,
 and the public-download gate checks those notices and the actual ELF.
+Every SDK archive on Linux, macOS, and Windows also includes
+`share/licenses/aerospatial/LICENSE`, copied from the exact packaged source
+revision as Git blob bytes. The release manifest records the notice path and
+SHA-256. Preparation, publication preflight and downloaded-asset verification
+reject missing notices and byte differences, even if the archive and manifest
+have been rehashed. The Linux compiler-runtime notices remain a separate check.
+
 
 Track GNU runtime fixes when refreshing the compiler image: because the
 runtime is embedded, adjusting the host's dynamic libstdc++ does not update

@@ -162,3 +162,55 @@ class SDKReleaseAssets(unittest.TestCase):
                     self.assertIn('linux-sdk.exports',output[1])
                 else:
                     self.assertEqual(output,['0'])
+
+    def test_project_license_must_exactly_match_the_pinned_source_blob(self):
+        import hashlib
+        import runpy
+        check=runpy.run_path(str(SCRIPT))['check_project_license']
+        revision=subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip()
+        original=subprocess.check_output(['git','show',f'{revision}:LICENSE'],cwd=ROOT)
+        target='share/licenses/aerospatial/LICENSE'
+        meta={'path':target,'sha256':hashlib.sha256(original).hexdigest()}
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            notice=root/target
+            notice.parent.mkdir(parents=True)
+            with self.assertRaisesRegex(ValueError,'project LICENSE'):
+                check(root,revision,meta)
+            notice.write_bytes(original+b'\n')
+            altered=dict(meta,sha256=hashlib.sha256(notice.read_bytes()).hexdigest())
+            with self.assertRaisesRegex(ValueError,'project LICENSE'):
+                check(root,revision,altered)
+            notice.write_bytes(original)
+            with self.assertRaisesRegex(ValueError,'project LICENSE'):
+                check(root,revision,None)
+            self.assertEqual(check(root,revision,meta),meta)
+
+    def test_release_verification_rejects_an_archive_missing_the_project_license(self):
+        import hashlib
+        import io
+        import json
+        import runpy
+        import tarfile
+        sdk=runpy.run_path(str(SCRIPT))
+        revision=subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip()
+        original=subprocess.check_output(['git','show',f'{revision}:LICENSE'],cwd=ROOT)
+        archive_name,manifest_name=sdk['names']()
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            archive=root/archive_name
+            with tarfile.open(archive,'w:gz') as packed:
+                member=tarfile.TarInfo('readme.txt')
+                member.size=4
+                packed.addfile(member,io.BytesIO(b'test'))
+            system,cpu=sdk['host']()
+            document=dict(schema=sdk['SCHEMA'],release_tag='native-sdk-release',revision=revision,
+                abi_minor=6,platform=system,architecture=cpu,archive=archive_name,
+                archive_sha256=hashlib.sha256(archive.read_bytes()).hexdigest(),library_sha256='c'*64,
+                project_license={'path':'share/licenses/aerospatial/LICENSE',
+                                 'sha256':hashlib.sha256(original).hexdigest()})
+            payload=json.dumps(document).encode()
+            (root/manifest_name).write_bytes(payload)
+            with self.assertRaisesRegex(ValueError,'project LICENSE'):
+                sdk['verify'](root,('native-sdk-release',revision,hashlib.sha256(payload).hexdigest(),6),
+                              root/'restored',root/'client')

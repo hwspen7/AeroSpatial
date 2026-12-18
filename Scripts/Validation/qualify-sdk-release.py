@@ -24,6 +24,8 @@ ARCHIVE_LIMIT=256*1024**2
 API_LIMIT=2*1024**2
 MANIFEST_LIMIT=16*1024
 LINUX_RUNTIME={'glibc':'2.35','glibcxx':'3.4.29','cxxabi':'1.3.13'}
+PROJECT_LICENSE='share/licenses/aerospatial/LICENSE'
+PROJECT_LICENSE_LIMIT=64*1024
 RUNTIME_NOTICES=('GCC_RUNTIME_EXCEPTION.txt','GCC_RUNTIME_GPL.txt','TOOLCHAIN_COPYRIGHT.txt')
 ALLOWED_REDIRECT_HOSTS={'api.github.com','github.com','release-assets.githubusercontent.com',
                         'objects.githubusercontent.com'}
@@ -77,6 +79,41 @@ def file_sha(path,limit):
         return hashlib.file_digest(stream,'sha256').hexdigest()
 
 
+def source_project_license(revision):
+    """Read canonical Git blob bytes, not checkout bytes affected by line endings."""
+    require(isinstance(revision,str) and re.fullmatch(r'[0-9a-f]{40}',revision),
+            'invalid project LICENSE source revision')
+    obj=f'{revision}:LICENSE'
+    for checkout in (ROOT,ROOT/'legacy-source'):
+        if not checkout.is_dir():
+            continue
+        size=subprocess.run(['git','-C',str(checkout),'cat-file','-s',obj],
+                            capture_output=True,timeout=15)
+        if size.returncode!=0:
+            continue
+        require(size.stdout.strip().isdigit() and 0<int(size.stdout)<=PROJECT_LICENSE_LIMIT,
+                'unexpected project LICENSE source size')
+        blob=subprocess.run(['git','-C',str(checkout),'cat-file','blob',obj],check=True,
+                            capture_output=True,timeout=15).stdout
+        require(len(blob)==int(size.stdout) and blob.startswith(b'MIT License\n'),
+                'pinned project LICENSE is not the original MIT notice')
+        return blob
+    raise ValueError('project LICENSE unavailable at pinned source revision')
+
+
+def check_project_license(prefix,revision,metadata):
+    """Require exact source notice in the extracted tree and the pinned manifest."""
+    source=source_project_license(revision)
+    expected=dict(path=PROJECT_LICENSE,sha256=hashlib.sha256(source).hexdigest())
+    require(metadata==expected,'release manifest project LICENSE differs from pinned source revision')
+    root=Path(prefix).resolve(strict=True)
+    path=root/PROJECT_LICENSE
+    require(path.is_file() and path.resolve(strict=True)==path and not path.is_symlink()
+            and path.stat().st_size==len(source) and path.read_bytes()==source,
+            'SDK archive requires the exact project LICENSE from the pinned source revision')
+    return expected
+
+
 def check_linux_runtime(library):
     """Inspect the ELF's actual version needs before running it on any host."""
     if host()[0]!='Linux':
@@ -121,6 +158,9 @@ def bundle(prefix,output,tag,revision,minor):
     require(not output.exists(),'output directory already exists')
     abi=module('qualify-sdk-abi')
     library=abi.installed_artifact(prefix)
+    project_license=dict(path=PROJECT_LICENSE,
+                         sha256=hashlib.sha256(source_project_license(revision)).hexdigest())
+    check_project_license(prefix,revision,project_license)
     _,digest=abi.fingerprint(library)
     runtime_floor=check_linux_runtime(library)
     abi.qualify(library,minor)
@@ -135,7 +175,8 @@ def bundle(prefix,output,tag,revision,minor):
         extract(archive,check_root)
         require(abi.fingerprint(abi.installed_artifact(check_root))[1]==digest,
                 'archived SDK differs from tested install')
-        manifest=dict(schema=SCHEMA,release_tag=tag,revision=revision,abi_minor=minor,
+        check_project_license(check_root,revision,project_license)
+        manifest=dict(project_license=project_license,schema=SCHEMA,release_tag=tag,revision=revision,abi_minor=minor,
                       platform=host()[0],architecture=host()[1],archive=archive_name,
                       archive_sha256=signed_digest,library_sha256=digest)
         if runtime_floor is not None:
@@ -150,7 +191,7 @@ def bundle(prefix,output,tag,revision,minor):
             stream.write('\n')
         return dict(status='release-input-staged',archive=archive_name,manifest=manifest_name,
                     manifest_sha256=file_sha(manifest_path,MANIFEST_LIMIT),
-                    archive_sha256=signed_digest,revision=revision,published=False)
+                    archive_sha256=signed_digest,revision=revision,project_license=project_license,published=False)
 
 
 def check_runtime_notices(prefix):
@@ -207,6 +248,7 @@ def verify(origin,expected,output,probe_dir):
     archive=origin/archive_name
     require(file_sha(archive,ARCHIVE_LIMIT)==document['archive_sha256'],'release archive digest mismatch')
     extract(archive,output)
+    project_license=check_project_license(output,revision,document.get('project_license'))
     if host()[0]=='Linux':
         abi=module('qualify-sdk-abi')
         library=abi.installed_artifact(output)
@@ -224,7 +266,7 @@ def verify(origin,expected,output,probe_dir):
     require(len(reports)==1 and reports[0].get('legacy_runtime_client'),
             'legacy client evidence missing for release asset')
     return dict(tag=tag,revision=revision,manifest_sha256=manifest_sha,
-                archive_sha256=document['archive_sha256'],native=reports[0])
+                archive_sha256=document['archive_sha256'],project_license=project_license,native=reports[0])
 
 
 class FixedGitHubRedirect(HTTPRedirectHandler):
