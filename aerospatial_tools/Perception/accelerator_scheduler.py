@@ -1,0 +1,221 @@
+"""Ordered CPU/GPU/NPU scheduling for local, trusted ONNX vision work."""
+from dataclasses import dataclass, replace
+from hashlib import sha256
+import json
+from math import isfinite
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Lock
+from time import perf_counter_ns
+
+from aerospatial_tools.onnx_inference import VerifiedONNXRunner
+
+_PROVIDERS={
+    'gpu':('CUDAExecutionProvider',{}),
+    'npu':('QNNExecutionProvider',{'backend_type':'htp','offload_graph_io_quantization':'0',
+                                   'enable_htp_fp16_precision':'0'}),
+}
+_BACKENDS=frozenset(('cpu',*_PROVIDERS))
+_MAX_MODEL_BYTES=64*1024**2
+_MAX_PROFILE_BYTES=16*1024**2
+
+
+class _Unavailable(RuntimeError):
+    pass
+
+
+@dataclass(frozen=True)
+class DispatchReceipt:
+    backend: str
+    provider: str
+    unavailable: tuple[str,...]
+    execution_events: int
+    elapsed_ns: int
+    physical_qualification: bool = False
+
+
+def require_provider_profile(events,provider):
+    """Require profiler-attributed execution for every recorded node kernel."""
+    if type(events) is not list:
+        raise RuntimeError('invalid execution placement profile')
+    observed=[]
+    for event in events:
+        if (not isinstance(event,dict) or event.get('cat')!='Node' or event.get('ph')!='X' or
+                not isinstance(event.get('name'),str) or not event['name'].endswith('_kernel_time')):
+            continue
+        args=event.get('args')
+        observed.append(args.get('provider') if isinstance(args,dict) else None)
+    if not observed or any(used!=provider for used in observed):
+        raise RuntimeError('execution placement is missing, mixed, or contradicts the requested provider')
+    return len(observed)
+
+
+class ScheduledONNXRunner:
+    """Run the first admitted provider; reject invalid work rather than silently retrying.
+
+    Uses OpenCV for CPU and optional ONNX Runtime CUDA/Qualcomm HTP for
+    accelerator execution. A receipt reflects runtime-attributed placement;
+    external device timing, power and thermal evidence is a separate check.
+    """
+
+    def __init__(self,catalog,artifact,*,channels,height,width,
+                 preference=('gpu','npu','cpu'),host_workspace_bytes=256*1024**2,
+                 device_workspace_bytes=256*1024**2,max_output_elements=1_000_000,
+                 deadline_ms=1000.0):
+        if (not isinstance(preference,(tuple,list)) or not preference or
+                any(type(kind) is not str or kind not in _BACKENDS for kind in preference) or
+                len(set(preference))!=len(preference) or
+                any(type(value) is not int or not 0<value<=8*1024**3
+                    for value in (host_workspace_bytes,device_workspace_bytes)) or
+                not isinstance(deadline_ms,(int,float)) or isinstance(deadline_ms,bool) or
+                not isfinite(deadline_ms) or not .001<=deadline_ms<=60000):
+            raise ValueError('invalid accelerator dispatch policy')
+        if (artifact.backend!='onnx' or type(channels) is not int or channels not in (1,3)
+                or type(width) is not int or type(height) is not int
+                or not 1<=min(height,width)<=max(height,width)<=4096
+                or height*width>4096*2160 or type(max_output_elements) is not int
+                or not 1<=max_output_elements<=20_000_000):
+            raise ValueError('invalid ONNX layout or output bound')
+        self._catalog=catalog
+        self._artifact=artifact
+        self._shape=(channels,height,width)
+        self._host_workspace=host_workspace_bytes
+        self._device_workspace=device_workspace_bytes
+        self._preference=tuple(preference)
+        self._deadline=int(deadline_ms*1_000_000)
+        self._output_limit=max_output_elements
+        self._lock=Lock()
+        self._last=None
+
+    @property
+    def last_dispatch(self):
+        return self._last
+
+    def infer_video_frame(self,image):
+        import cv2
+        import numpy as np
+        channels,height,width=self._shape
+        if (type(image) is not np.ndarray or image.dtype!=np.uint8 or image.ndim!=3 or
+                image.shape[2]!=3 or not 1<=min(image.shape[:2])<=max(image.shape[:2])<=4096):
+            raise ValueError('invalid decoded BGR frame')
+        resized=cv2.resize(image,(width,height))
+        return self.infer(cv2.cvtColor(resized,cv2.COLOR_BGR2GRAY if channels==1 else cv2.COLOR_BGR2RGB))
+
+    def _remaining(self,started):
+        ns=self._deadline-(perf_counter_ns()-started)
+        if ns<=0:
+            raise TimeoutError('scheduled ONNX work exceeded its observed deadline')
+        return ns
+
+    def _cpu(self,image,started):
+        channels,height,width=self._shape
+        runner=VerifiedONNXRunner(self._catalog,self._artifact,channels=channels,height=height,width=width,
+                                  max_output_elements=self._output_limit,
+                                  maximum_inference_ms=max(1,self._remaining(started)/1_000_000))
+        self._remaining(started)
+        return runner.infer(image)
+
+    def _accelerated(self,kind,image,model,started):
+        import numpy as np
+        try:
+            import onnxruntime as ort
+        except ImportError as exc:
+            raise _Unavailable('ONNX Runtime acceleration is unavailable') from exc
+        provider,provider_config=_PROVIDERS[kind]
+        if provider not in ort.get_available_providers():
+            raise _Unavailable(f'{provider} is unavailable')
+        options=dict(provider_config)
+        if kind=='gpu':
+            options['gpu_mem_limit']=str(self._device_workspace)
+        channels,height,width=self._shape
+        with TemporaryDirectory(prefix='aerospatial-provider-') as directory:
+            session_options=ort.SessionOptions()
+            session_options.enable_profiling=True
+            session_options.profile_file_prefix=str(Path(directory)/'execution')
+            session_options.add_session_config_entry('session.disable_cpu_ep_fallback','1')
+            try:
+                session=ort.InferenceSession(model,sess_options=session_options,providers=[(provider,options)])
+            except (RuntimeError,ValueError,ort.capi.onnxruntime_pybind11_state.Fail,
+                    ort.capi.onnxruntime_pybind11_state.EPFail,
+                    ort.capi.onnxruntime_pybind11_state.NotImplemented) as exc:
+                raise _Unavailable(f'{provider} rejected the model before execution') from exc
+            session.disable_fallback()
+            if tuple(session.get_providers()) not in ((provider,),(provider,'CPUExecutionProvider')):
+                raise _Unavailable(f'{provider} was not selected during initialization')
+            inputs=session.get_inputs()
+            if (len(inputs)!=1 or inputs[0].type!='tensor(float)' or
+                    tuple(inputs[0].shape)!=(1,channels,height,width) or len(session.get_outputs())!=1):
+                raise ValueError('accelerated model does not advertise the fixed float32 input/output contract')
+            tensor=image.astype(np.float32)/255.0
+            tensor=tensor.reshape(1,1,height,width) if channels==1 else np.ascontiguousarray(tensor.transpose(2,0,1)[None])
+            self._remaining(started)
+            # From here execution failures, bad placement, and bad outputs never trigger fallback.
+            output,=session.run(None,{inputs[0].name:tensor})
+            profile=Path(session.end_profiling())
+            if profile.parent.resolve()!=Path(directory).resolve() or profile.is_symlink():
+                raise RuntimeError('provider profile was not produced in the private directory')
+            with profile.open('rb') as handle:
+                contents=handle.read(_MAX_PROFILE_BYTES+1)
+            if len(contents)>_MAX_PROFILE_BYTES:
+                raise RuntimeError('provider profile exceeds validation budget')
+            count=require_provider_profile(json.loads(contents),provider)
+        self._remaining(started)
+        if (not isinstance(output,np.ndarray) or output.dtype!=np.float32 or not output.size or
+                output.size>self._output_limit or output.nbytes>self._artifact.memory_bytes or
+                not np.all(np.isfinite(output))):
+            raise ValueError('accelerator output exceeds budget or violates float32 contract')
+        reference,summary=self._cpu(image,started)
+        if output.shape!=reference.shape or not np.allclose(output,reference,rtol=1e-3,atol=1e-5):
+            raise ValueError('accelerator output violates CPU numerical parity')
+        values=np.ascontiguousarray(output)
+        return values,replace(summary,runtime=f'onnxruntime-{provider}',
+                              output_sha256=sha256(values.tobytes()).hexdigest(),
+                              output_minimum=float(values.min()),output_maximum=float(values.max())),provider,count
+
+    def infer(self,image):
+        import numpy as np
+        if not self._lock.acquire(blocking=False):
+            raise RuntimeError('scheduled ONNX worker is busy')
+        self._last=None
+        started=perf_counter_ns()
+        try:
+            channels,height,width=self._shape
+            if (type(image) is not np.ndarray or image.dtype!=np.uint8 or
+                    image.shape!=((height,width) if channels==1 else (height,width,channels))):
+                raise ValueError('input image must match the declared uint8 layout')
+            size=self._artifact.memory_bytes
+            # Reserve declared model workspace, a float32 input and the source frame.
+            if self._host_workspace<size+5*image.size or size<4*image.size:
+                raise MemoryError('input and model exceed the declared host workspace')
+            with self._catalog._file(self._artifact).open('rb') as handle:
+                model=handle.read(min(_MAX_MODEL_BYTES,self._host_workspace-size-5*image.size)+1)
+            if len(model)>min(_MAX_MODEL_BYTES,self._host_workspace-size-5*image.size):
+                raise MemoryError('trusted model bytes exceed the host workspace')
+            if sha256(model).hexdigest()!=self._artifact.sha256:
+                raise ValueError('ONNX artifact changed after deployment')
+            unavailable=[]
+            for kind in self._preference:
+                self._remaining(started)
+                if kind=='cpu':
+                    result,summary=self._cpu(image,started)
+                    provider='OpenCV CPU'
+                    count=0
+                else:
+                    if self._device_workspace<size:
+                        unavailable.append(kind)
+                        continue
+                    try:
+                        result,summary,provider,count=self._accelerated(kind,image,model,started)
+                    except _Unavailable:
+                        unavailable.append(kind)
+                        continue
+                self._remaining(started)
+                if not self._catalog.verify(self._artifact):
+                    raise ValueError('ONNX artifact changed during execution')
+                self._remaining(started)
+                elapsed=perf_counter_ns()-started
+                self._last=DispatchReceipt(kind,provider,tuple(unavailable),count,elapsed)
+                return result,replace(summary,elapsed_ns=elapsed)
+            raise RuntimeError(f'no compatible admitted backend: {", ".join(unavailable)}')
+        finally:
+            self._lock.release()
