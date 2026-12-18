@@ -211,3 +211,14 @@ The iPhone endurance recorder tests verified durable counting, trace binding,
 and rejection of fabricated or simulator-tagged records. No physical trace
 has been supplied. Collect the physical trace and run the documented
 single-result gate on the connected device evidence.
+
+The hosted Linux memory test ran on the exact source and reported:
+
+```json
+{"result":"verified-kernel-oom","cap_bytes":268435456,"max_delta":25,"oom_delta":1,"oom_kill_delta":2}
+```
+
+The separate witness remained live. This proves the measured Linux process
+group limit. The Apple runner also compiled the native thermal sampler.
+Neither result supplies a physical accelerator placement or a VRAM
+allocator-pressure result.

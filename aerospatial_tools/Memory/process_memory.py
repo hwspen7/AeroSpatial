@@ -168,13 +168,14 @@ class ResourceBudget:
     """Shared in-process admission plus opt-in, verified OS address-space limit.
 
     Reservation bytes are an application's workspace allowance, not memory
-    counters. RSS measures the selected host scope. CUDA observed residency
-    must be checked separately at the execution boundary; there is no GPU
-    hard-cap claim or CPU/accelerator memory substitution here.
+    counters. RSS measures the selected host scope. Ordinary CUDA residency
+    is observation only; an optional physical NVIDIA dmem authority requires
+    independent kernel and driver cap verification.
     """
     def __init__(self, maximum_workspace_bytes, *, maximum_rss_bytes=None, rss_scope='process',
                  maximum_device_workspace_bytes=0, maximum_device_observed_bytes=None,
-                 hard_address_space_bytes=None,hard_group_path=None,hard_group_memory_bytes=None):
+                 hard_address_space_bytes=None,hard_group_path=None,hard_group_memory_bytes=None,
+                 hard_device_group_path=None,hard_device_uuid=None,hard_device_bytes=None):
         from threading import Lock
         for name, value, minimum in (
             ('workspace', maximum_workspace_bytes, 1),
@@ -184,15 +185,27 @@ class ResourceBudget:
                 raise ValueError(f'invalid {name} ceiling')
         if maximum_device_workspace_bytes > maximum_workspace_bytes:
             raise ValueError('device workspace exceeds the shared ceiling')
-        if (maximum_device_workspace_bytes and (type(maximum_device_observed_bytes) is not int
-                or not maximum_device_workspace_bytes<=maximum_device_observed_bytes<=2**40)
-                or not maximum_device_workspace_bytes and maximum_device_observed_bytes is not None):
-            raise ValueError('device reservations require a distinct observed occupancy ceiling')
+        hard_device=(hard_device_group_path,hard_device_uuid,hard_device_bytes)
+        self._kernel_device=None
+        if any(value is not None for value in hard_device):
+            if (any(value is None for value in hard_device)
+                    or type(hard_device_bytes) is not int
+                    or not 0<maximum_device_workspace_bytes<=hard_device_bytes<=2**40):
+                raise ValueError('hard NVIDIA cap requires exact group, UUID and compatible workspace')
+            if hard_group_path is not None and hard_device_group_path!=hard_group_path:
+                raise ValueError('hard host and device authorities must bind the same job')
+            from aerospatial_tools.device_memory_domain import NvidiaDeviceMemoryDomain
+            self._kernel_device=NvidiaDeviceMemoryDomain(*hard_device)
+        if ((maximum_device_workspace_bytes and self._kernel_device is None or
+                maximum_device_observed_bytes is not None) and (
+                not maximum_device_workspace_bytes or type(maximum_device_observed_bytes) is not int
+                or not maximum_device_workspace_bytes<=maximum_device_observed_bytes<=2**40)):
+            raise ValueError('device reservations require a separate observation ceiling or device authority')
         self._kernel_group=None
         if hard_group_path is not None or hard_group_memory_bytes is not None:
             if hard_address_space_bytes is not None:
                 raise ValueError('select one kind of kernel host memory authority')
-            if maximum_device_workspace_bytes:
+            if maximum_device_workspace_bytes and self._kernel_device is None:
                 raise HardResourceLimitUnavailable('host cgroup does not establish a device memory cap')
             from aerospatial_tools.cgroup_budget import KernelMemoryDomain
             self._kernel_group=KernelMemoryDomain(hard_group_path,hard_group_memory_bytes)
@@ -201,9 +214,13 @@ class ResourceBudget:
             if (type(hard_address_space_bytes) is not int or not 0 < hard_address_space_bytes < 2**63
                     or rss_scope == 'tree'):
                 raise ValueError('hard address-space mode only bounds this process')
-            if maximum_device_workspace_bytes:
+            if maximum_device_workspace_bytes and self._kernel_device is None:
                 raise HardResourceLimitUnavailable('no hard device-memory limit verified')
             _check_address_space_limit(hard_address_space_bytes)
+        if self._kernel_device is not None:
+            snapshot=self._kernel_device.check()
+            if maximum_device_workspace_bytes>snapshot.limit_bytes:
+                raise ValueError('declared device workspace exceeds the effective kernel limit')
         self._workspace = maximum_workspace_bytes
         self._device = maximum_device_workspace_bytes
         self._device_observed=maximum_device_observed_bytes
@@ -223,6 +240,15 @@ class ResourceBudget:
     @property
     def hard_group_bound(self):
         return self._kernel_group is not None
+
+    @property
+    def hard_device_uuid(self):
+        return None if self._kernel_device is None else self._kernel_device.device_uuid
+
+    def check_device(self):
+        if self._kernel_device is None:
+            raise HardResourceLimitUnavailable('no hard device memory authority selected')
+        return self._kernel_device.check()
 
     @property
     def reserved_bytes(self):
@@ -256,6 +282,10 @@ class ResourceBudget:
                     raise ResourceBudgetExceeded(f'{role}: observed host residency plus workspace exceeds limit')
                 if self._kernel_group is not None and used+host>self._kernel_group.memory_limit_bytes:
                     raise ResourceBudgetExceeded(f'{role}: kernel group usage plus workspace exceeds limit')
+                if self._kernel_device is not None and device_bytes:
+                    observed=self.check_device()
+                    if device>observed.headroom_bytes:
+                        raise ResourceBudgetExceeded(f'{role}: kernel device headroom plus workspace exceeds limit')
                 self._host_reserved,self._device_reserved=host,device
             try:
                 yield
