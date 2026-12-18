@@ -137,6 +137,10 @@ extension DashboardView {
                 .font(.caption).foregroundStyle(.secondary)
             Button("Prepare device diagnostic summary") { model.prepareDeviceDiagnosticSummary() }
                 .buttonStyle(.bordered)
+            Button(model.studioDiagnosticsEnabled ? "Stop Studio console diagnostics" : "Start Studio console diagnostics") {
+                model.toggleStudioDiagnostics()
+            }
+            .buttonStyle(.bordered)
             if let report = model.deviceDiagnosticsURL {
                 ShareLink(item: report) {
                     Label("Share diagnostic summary", systemImage: "square.and.arrow.up")

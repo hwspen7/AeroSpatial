@@ -397,6 +397,7 @@ jobs:
           PYTHONPATH=. python Studio/check.py
           PYTHONPATH=. python Studio/graph_check.py
           PYTHONPATH=. python Studio/live_check.py -v
+          PYTHONPATH=. python Studio/device_live_check.py -v
 
   ros2-local:
     name: ROS 2 reliable local pose delivery

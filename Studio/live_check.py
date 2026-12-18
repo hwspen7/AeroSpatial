@@ -15,6 +15,7 @@ import unittest
 from playwright.sync_api import expect, sync_playwright
 from ToolkitTests.Spatial import test_p2_camera_checkpoint as camera_tests
 from ToolkitTests.Storage import test_submap_handoff as handoff_tests
+from ToolkitTests.Integration import test_studio_device_ingress as studio_reference_tests
 from aerospatial_tools.camera_stream import serve
 from aerospatial_tools.metric_slam import MetricMap
 from aerospatial_tools.scene_export import export_scene
@@ -212,6 +213,28 @@ class LiveStudio(unittest.TestCase):
                 path.write_text(json.dumps(graph.profile_report(('first','second')))+'\n')
                 expect(page.locator('#live-graph-profile')).to_have_text(re.compile('second.*6 attempts'),timeout=7000)
                 browser.close()
+
+    def test_independently_registered_report_preserves_visual_divergence_and_exact_link(self):
+        fixture=studio_reference_tests.StudioReferenceRegistration()
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        report=fixture.root/'registered-report.json'
+        report.write_text(fixture.run_review().stdout,encoding='utf-8')
+        with sync_playwright() as pw:
+            browser=pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_PATH'))
+            page=browser.new_page()
+            page.goto(Path('Studio/index.html').resolve().as_uri())
+            page.set_input_files('#file',fixture.scene)
+            page.set_input_files('#review-file',report)
+            expect(page.locator('#review-link')).to_have_text('Linked · exact map export')
+            page.locator('#review-first').click()
+            expect(page.locator('#review-row')).to_have_text(re.compile('0.2400 m error'))
+            self.assertEqual(page.locator('#step').input_value(),'4')
+            wrong=fixture.root/'different-map.json'
+            wrong.write_bytes(fixture.scene.read_bytes()+b' ')
+            page.set_input_files('#file',wrong)
+            expect(page.locator('#review-link')).to_have_text(re.compile('^Not linked'))
+            browser.close()
 
     def test_review_controls_only_drive_the_exact_exported_map(self):
         with TemporaryDirectory() as tmp, sync_playwright() as pw:

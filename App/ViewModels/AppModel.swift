@@ -20,6 +20,8 @@ final class AppModel: ObservableObject {
     @Published var latestSession: URL?
     @Published var shareableSession: URL?
     @Published var deviceDiagnosticsURL: URL?
+    @Published var studioDiagnosticsEnabled = false
+    var studioDiagnosticsTask: Task<Void, Never>?
     @Published var location: GeoPoint?
     @Published var phoneHeading: Double?
     @Published var relativePosition: RelativePosition?
@@ -180,6 +182,7 @@ final class AppModel: ObservableObject {
     }
 
     func stop() {
+        if studioDiagnosticsEnabled { toggleStudioDiagnostics() }
         disarm()
         stopHeadMotion()
         demoInputEnabled = false

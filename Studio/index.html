@@ -55,6 +55,7 @@ p{font-size:12px;line-height:1.6}label{display:flex;align-items:center;gap:8px;m
 <button id="live-start" type="button">Start diagnostics</button>
 <p id="live-status" aria-live="polite">Stopped</p>
 <p id="live-graph-profile" aria-live="polite">Graph profile stopped</p>
+<p id="live-device-status" aria-live="polite">Device feed stopped</p>
 <button id="commit-check" type="button">Verify camera commit</button>
 <p id="commit-status" aria-live="polite">Not checked · Verifies storage, not live tracking accuracy.</p></div>
 <p id="error" role="alert"></p><p>Coordinates use the first sensor frame in meters. Replay shows the final landmark estimates from their first observation onward. Edits affect the exported copy only.</p></aside></main>
@@ -287,12 +288,29 @@ async function renderGraphProfile(epoch,signal){
     }).join(' | ');
   }catch(err){if(epoch===liveEpoch)graphProfile.textContent='Graph profile disconnected'}
 }
+async function renderDeviceStatus(epoch,signal){
+  const label=$('live-device-status');
+  const names={current:'Device adapter connected',disconnected:'Device adapter disconnected',
+    simulation:'Simulation source',waiting:'Waiting for a native device sample',stale:'Stale device sample',
+    invalid:'Invalid device log',replayed:'Replayed or altered device sample',partial:'Incomplete device sample',
+    unavailable:'Device feed unavailable'};
+  try{
+    const response=await fetch('/api/device-diagnostics',{cache:'no-store',redirect:'error',signal});
+    if(!response.ok)throw Error('device status unavailable');
+    const data=await response.json();
+    if(epoch!==liveEpoch)return;
+    if(data.schema!=='aerospatial.studio-device-status/1'||data.hardware_attested!==false||
+       data.includes_exposure_time!==false||!Object.hasOwn(names,data.state))throw Error('invalid device status');
+    label.textContent=names[data.state]+
+      (Number.isSafeInteger(data.decoded_frames)?' · '+data.decoded_frames+' decoded frames':'');
+  }catch(err){if(epoch===liveEpoch)label.textContent='Device feed disconnected'}
+}
 async function pollLive(epoch){
   if(!live||epoch!==liveEpoch)return;
   const request=new AbortController();
   liveFetch=request;
   const timeout=setTimeout(()=>request.abort(),1400);
-  const profile=renderGraphProfile(epoch,request.signal);
+  const profile=Promise.all([renderGraphProfile(epoch,request.signal),renderDeviceStatus(epoch,request.signal)]);
   try{
     const response=await fetch('/api/diagnostics',{cache:'no-store',redirect:'error',signal:request.signal});
     if(!response.ok)throw Error('diagnostics unavailable');
@@ -317,6 +335,7 @@ liveButton.onclick=()=>{
   liveButton.textContent=live?'Stop diagnostics':'Start diagnostics';
   liveStatus.textContent=live?'Connecting':'Stopped';
   graphProfile.textContent=live?'Connecting to graph profile':'Graph profile stopped';
+  $('live-device-status').textContent=live?'Connecting to device feed':'Device feed stopped';
   if(live)pollLive(liveEpoch);
 };
 $('commit-check').onclick=async()=>{
