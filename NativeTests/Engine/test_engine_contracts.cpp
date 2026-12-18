@@ -1,5 +1,7 @@
 #include "test_common.h"
 #include "modules.hpp"
+#include "cue_state.hpp"
+#include <limits>
 #include <atomic>
 #include <chrono>
 #include <csignal>
@@ -25,6 +27,37 @@ int main(int argc, char **argv) {
         std::signal(SIGABRT, [](int){ std::_Exit(EXIT_FAILURE); });
         REQUIRE(false);
         return 0; // CTest must fail if REQUIRE was compiled out.
+    }
+    {
+        // An expired, invalid or duplicate observation may not publish output,
+        // advance the sequence, or poison a later valid request.
+        detail::CueState cue;
+        REQUIRE(static_cast<bool>(cue));
+        const double head[3] = {0,0,0}, east[3] = {1,0,1}, invalid[3] = {0,0,0};
+        double out[3] = {-9,-9,-9};
+        auto step = [&](uint64_t seq, uint64_t source, uint64_t received,
+                        const double target[3], uint64_t duration) {
+            unsigned calls = 0;
+            auto now = [&] {
+                return std::chrono::steady_clock::time_point{} +
+                    std::chrono::nanoseconds(calls++ ? duration : 0);
+            };
+            return cue.step(seq,source,received,1,head,target,out,now);
+        };
+        REQUIRE(!step(1,100,110,east,detail::CueState::deadline_ns+1));
+        REQUIRE(out[0] == -9 && out[1] == -9 && out[2] == -9);
+        REQUIRE(!step(1,100,110,invalid,100));
+        REQUIRE(!step(1,100,500000110,east,100));
+        REQUIRE(step(1,100,110,east,100));
+        REQUIRE(std::abs(out[0]-90)<1e-10 && std::abs(out[1]-45)<1e-10);
+        REQUIRE(!step(1,130,140,east,100));
+        REQUIRE(!step(2,90,140,east,100));
+        const double overflow[3] = {std::numeric_limits<double>::max(),
+                                    std::numeric_limits<double>::max(), 0};
+        REQUIRE(!step(2,130,140,overflow,100));
+        REQUIRE(step(2,130,140,east,100));
+        ASRuntimeReport report{};
+        REQUIRE(cue.report(&report) && report.breaches == 1 && report.samples == 5);
     }
     {
         Engine a,b;

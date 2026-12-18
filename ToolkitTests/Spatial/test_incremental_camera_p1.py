@@ -116,6 +116,35 @@ class IncrementalCameraTests(unittest.TestCase):
                 replay(clip, inputs)
 
     @unittest.skipUnless(importlib.util.find_spec('cv2'), 'requires OpenCV')
+    def test_repeated_pattern_alias_is_not_trusted_as_metric_depth(self):
+        h, w = 128, 256
+        rng = np.random.default_rng(8)
+        for period, offset in [(8, 20), (16, 28), (32, 44)]:
+            with self.subTest(period=period, offset=offset):
+                tile = rng.integers(0, 256, (h, period), np.uint8)
+                left = np.tile(tile, (1, 1+w//period))[:, :w]
+                right = np.roll(left, -offset, axis=1)
+                depth = rectified_depth(left, right, fx=180., baseline_m=.16)
+                self.assertEqual(np.count_nonzero(np.isfinite(depth)), 0)
+
+    @unittest.skipUnless(importlib.util.find_spec('cv2'), 'requires OpenCV')
+    def test_stereo_rejects_missing_geometry_and_preserves_unique_matches(self):
+        left = np.random.default_rng(3).integers(0, 256, (128, 256), np.uint8)
+        for disparity in (4, 8, 12, 24, 36, 48):
+            with self.subTest(disparity=disparity):
+                right = np.zeros_like(left)
+                right[:, :-disparity] = left[:, disparity:]
+                z = rectified_depth(left, right, fx=180., baseline_m=.16)
+                self.assertGreater(np.count_nonzero(np.isfinite(z)), 2000)
+                self.assertAlmostEqual(float(np.nanmedian(z)), 28.8/disparity, delta=.025)
+        blank = np.zeros_like(left)
+        for image in (left, blank):
+            self.assertFalse(np.isfinite(rectified_depth(image, image, fx=180., baseline_m=.16)).any())
+        for baseline in (0., -.16, float('nan'), 3.):
+            with self.assertRaises(ValueError):
+                rectified_depth(left, left, fx=180., baseline_m=baseline)
+
+    @unittest.skipUnless(importlib.util.find_spec('cv2'), 'requires OpenCV')
     def test_worker_emits_and_can_retry_before_end_of_stream(self):
         import json
         import queue

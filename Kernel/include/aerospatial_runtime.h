@@ -102,7 +102,7 @@ int as_pipeline_metrics_report(const ASPipelineMetrics *metrics, uint32_t stage,
                                ASRuntimeReport *out);
 void as_pipeline_metrics_reset(ASPipelineMetrics *metrics);
 
-/* Small C/Swift/Python entry point for the native directional graph.
+/* Small C/Swift/Python entry point for the native directional solver.
    Angles in degrees, target in observer-relative ENU meters. Receipt and
    mapped timestamps share host monotonic time. Serialize destruction. */
 typedef struct ASCueEngine ASCueEngine;

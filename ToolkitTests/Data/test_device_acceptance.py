@@ -54,6 +54,11 @@ class DeviceAcceptanceTests(unittest.TestCase):
         record["physical_device"] = 1
         self.assertGreaterEqual(len(mod.audit(record)), 3)
 
+    def test_extreme_integer_is_rejected_without_overflow(self):
+        self.assertTrue(any('queue_p95_ms' in e for e in mod.audit(dict(self.example(), queue_p95_ms=10**400))))
+        self.assertTrue(any('uncertainty' in e for e in mod.audit(dict(self.example(),
+            camera_capture_clock_verified=True, measured_capture_clock_uncertainty_ms=10**400))))
+
     def test_unverified_clock_claim_is_blocked(self):
         record = self.example()
         record["camera_capture_clock_verified"] = True

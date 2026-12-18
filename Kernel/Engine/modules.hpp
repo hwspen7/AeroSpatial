@@ -19,4 +19,5 @@ Module transform(std::string name, std::string pose, ASPose3 child);
 // Head sample in degrees: world yaw clockwise from north, pitch up, roll.
 // Returns listener-relative azimuth, elevation in degrees and distance in meters.
 Module direction(std::string name, ASVector3 target_enu);
+bool directionValue(const double head_ypr[3], ASVector3 target_enu, Sample& output);
 } // namespace aerospatial

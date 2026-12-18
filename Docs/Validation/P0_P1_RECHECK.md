@@ -8,10 +8,10 @@ This register uses the 24 issue IDs from the review of `1e7b02f`. The checks bel
 | P0-02 | The route stages filter, clock, sequence and output. On failure a retry can reuse the same input identity. | native_engine_contracts, failed child after acceleration |
 | P0-03 | A fusion-reviewed map exports the corrected anchor and confirmed states. Rejected and pending tracks and descriptors cannot enter confirmed products. | VisualInertialTests, 50 m jump, ID reuse, SQLite abort and retry |
 | P0-04 | Native tests execute REQUIRE in all builds. A deliberately false check must exit unsuccessfully. | native_release_negative_control, Linux and Windows Release, Debug sanitizers, check-layout.py |
-| P0-05 | Sampled window IDs, counter order and deltas, interruption count, CPU, nonzero RSS, thermal coverage and fresh pairs are checked. | BenchReviewTests and DeviceAcceptanceTests |
+| P0-05 | Sampled window IDs, counters, interruptions, bounded numeric fields and duration consistency are checked. Structural checks are not attestation. | BenchReviewTests and DeviceAcceptanceTests |
 | P1-01 | The graph replays a delayed measurement and reports measurement and state epochs separately. | native_engine_contracts, native_fusion |
 | P1-02 | Mapped observations can split an IMU interval. Unbracketed or excessively uncertain observations fail. | native_fusion compares all 225 covariance entries with explicit integration, VisualInertialTests at 35 ms |
-| P1-03 | An expired route drops the result and retires the worker generation. The graph can stop without waiting for the blocked callback. | native_engine_contracts, blocked promise and verified teardown |
+| P1-03 | An expired route drops the result and retires the worker generation. The single-step local directional API computes inline, drops expired samples and can retry without changing sequence or clock state. | native_engine_contracts, blocked promise and verified teardown |
 | P1-04 | Current output, age-qualified output and historical success are separate queries. | native_engine and native_engine_contracts, interleaving and clock rejection |
 | P1-05 | Position and pose require local ENU meters, bounded translation and a unit rotation for poses. | native_engine_contracts, zero and non-unit quaternion, unit, frame and range checks |
 | P1-06 | Domain 1 is headphone motion, 2 is host time, 3 is aircraft time. Host receipt stays estimated. Clock alignment carries uncertainty and optional fit revision. | Swift + C++ bridge exports both sensor events and Python checks their packet round trip |
@@ -95,7 +95,7 @@ coordinates, with matched intrinsics and principal points; the supplied
 per-frame body transform is for the rectified left camera. The sum of
 reported timing uncertainties and the observed stereo skew cannot exceed
 2 ms. Depth uses the calibrated baseline and left/right-consistent disparity;
-invalid disparity is missing depth, not zero range. Output records
+invalid or photometrically ambiguous disparity is missing depth, not zero range. A local patch-cost check compares alternatives independently of the regularized left/right disparity result inside the searched range. Output records
 `calibrated-stereo-baseline-m` as the scale source. Do not supply both depth
 sources.
 
