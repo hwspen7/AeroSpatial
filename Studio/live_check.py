@@ -71,6 +71,66 @@ class LiveStudio(unittest.TestCase):
             self.assertEqual(errors,[])
             browser.close()
 
+    def test_actual_camera_checkpoint_proof_detects_tampering_and_replay(self):
+        from aerospatial_tools.camera_checkpoint import CameraCheckpoint
+        fixture=camera_tests.CameraCheckpointTests()
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        log=fixture.root/'private-camera.ndjson'
+        key=os.urandom(32)
+        with CameraCheckpoint(fixture.state,encryption_key=key) as state:
+            with log.open('w',encoding='utf-8') as sink:
+                serve(fixture.initial,fixture.root,io.StringIO('one.npz\n'),sink,checkpoint=state)
+            first=log.read_bytes()
+            self.assertEqual(json.loads(first)['status'],'accepted')
+        server=studio.listen(log,checkpoint=fixture.state,checkpoint_key=key,port=0)
+        thread=Thread(target=server.serve_forever,daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        root=f'http://127.0.0.1:{server.server_port}'
+        route=root+'/api/committed-camera'
+        with self.assertRaises(HTTPError) as denied:
+            urlopen(route,timeout=3)
+        self.assertEqual(denied.exception.code,403)
+        def check_state(expected):
+            with urlopen(Request(route,headers={'X-AeroSpatial-Studio':'checkpoint-review'}),timeout=3) as response:
+                wire=response.read()
+            self.assertEqual(json.loads(wire),{'schema':'aerospatial.studio-camera-commit/1','state':expected})
+            for secret in (b'one.npz',b'pose_matrices',b'exposure_ns',b'calibration'):
+                self.assertNotIn(secret,wire)
+        check_state('matched')
+        with sync_playwright() as pw:
+            browser=pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_PATH'))
+            page=browser.new_page()
+            page.goto(root)
+            page.get_by_role('button',name='Verify camera commit').click()
+            expect(page.locator('#commit-status')).to_have_text(re.compile('^Exact committed batch'))
+            tampered=json.loads(first)
+            tampered['pose_matrices'][-1][0][3]+=1
+            log.write_text(json.dumps(tampered)+'\n')
+            page.get_by_role('button',name='Verify camera commit').click()
+            expect(page.locator('#commit-status')).to_have_text(re.compile('^No exact match'))
+            with CameraCheckpoint(fixture.state,encryption_key=key) as state:
+                with log.open('w',encoding='utf-8') as sink:
+                    serve(fixture.initial,fixture.root,io.StringIO('two.npz\n'),sink,checkpoint=state)
+                self.assertEqual(state.load_versioned()[0],2)
+            checkpoint_before=fixture.state.read_bytes()
+            second=log.read_bytes()
+            check_state('matched')
+            log.write_bytes(first)
+            check_state('mismatch')
+            log.write_bytes(second[:-1])
+            check_state('partial')
+            log.write_bytes(b'{"status":"rejected",'+second.lstrip()[1:])
+            check_state('invalid')
+            log.write_bytes(second)
+            check_state('matched')
+            self.assertEqual(fixture.state.read_bytes(),checkpoint_before)
+            self.assertFalse(Path(str(fixture.state)+'-journal').exists())
+            self.assertEqual(studio._committed_camera(log,fixture.state,os.urandom(32))['state'],'unavailable')
+            browser.close()
+
     def test_real_anchor_review_status_never_exposes_map_transform(self):
         fixture=handoff_tests.SubmapHandoffTests()
         self.addCleanup(fixture.doCleanups)
