@@ -18,6 +18,26 @@ def stamp(sequence):
     return Stamp(1,2,sequence,time,time,time+100,1)
 
 
+class HostContractExportTests(unittest.TestCase):
+    def test_metadata_is_canonical_inert_and_keeps_ordered_type_contracts(self):
+        import json
+        from aerospatial_tools.graph_sdk import HostModule, export_host_contract
+        second=replace(PORT,frame_id=23)
+        def must_not_run(*_):
+            self.fail('metadata export executed a host callback')
+        root=HostModule('entry',1,'source',(PORT,),second,must_not_run)
+        merge=HostModule('merge',2,'parents',(second,PORT),PORT,must_not_run)
+        contract=export_host_contract([merge,root])
+        self.assertEqual(contract,export_host_contract([root,merge]))
+        self.assertEqual(contract['modules'][1]['inputs'],[[6,3,6,23,1],[6,3,6,17,1]])
+        self.assertNotIn('process',json.dumps(contract))
+        for registry in ((root,root),(replace(root,version=0),),
+                         (replace(root,output=replace(PORT,unit=3)),),
+                         (replace(root,inputs=(PORT,PORT)),)):
+            with self.assertRaises(ValueError):
+                export_host_contract(registry)
+
+
 @unittest.skipUnless(os.environ.get('AEROSPATIAL_SDK'), 'requires installed shared SDK')
 class GraphBridgeTests(unittest.TestCase):
     def graph(self, manifest=MANIFEST, bindings=BINDINGS):
