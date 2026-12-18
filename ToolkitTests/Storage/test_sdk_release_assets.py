@@ -241,3 +241,15 @@ class SDKReleaseAssets(unittest.TestCase):
                         io.BytesIO(macho([command()]).getvalue()[:-1])):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                 floor(invalid, "arm64")
+
+    def test_notice_matrix_refuses_missing_platform_artifacts(self):
+        import runpy
+        gate=runpy.run_path(str(SCRIPT))['verify_notice_matrix']
+        legacy='a'*40
+        candidate='b'*40
+        with TemporaryDirectory() as directory:
+            root=Path(directory)
+            (root/'old').mkdir()
+            (root/'new').mkdir()
+            with self.assertRaisesRegex(ValueError,'exact three platform packages'):
+                gate(root,legacy,candidate)

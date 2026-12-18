@@ -3,10 +3,12 @@
 import argparse
 import contextlib
 import json
+import runpy
 from pathlib import Path
 import re
 import subprocess
 import sys
+import tarfile
 import unittest
 
 _CONTRACTS = {
@@ -43,6 +45,10 @@ def main(argv=None):
     strict.add_argument("modules", nargs="+")
     clocks = commands.add_parser("host-clock-domains", help="Validate independent clocks in the native build")
     clocks.add_argument("--build-dir", type=Path, default=Path("build-native"))
+    notices = commands.add_parser("sdk-license-notice", help="Read six archived licensing notices")
+    notices.add_argument("evidence", type=Path)
+    notices.add_argument("--legacy-revision", required=True)
+    notices.add_argument("--current-revision", required=True)
     for contract in sorted(_CONTRACTS):
         commands.add_parser(contract)
     args = parser.parse_args(argv)
@@ -74,6 +80,14 @@ def main(argv=None):
             print("Required native clock tests were not all executed", file=sys.stderr)
             return 1
         print(json.dumps(dict(passed=True, executed=4, contract="host-clock-domains"), sort_keys=True))
+        return 0
+    if args.command == "sdk-license-notice":
+        try:
+            verifier = runpy.run_path(str(checkout / "Scripts/Validation/qualify-sdk-release.py"))
+            receipt = verifier["verify_notice_matrix"](args.evidence, args.legacy_revision, args.current_revision)
+        except (ValueError, KeyError, OSError, TypeError, subprocess.SubprocessError, tarfile.TarError) as error:
+            parser.exit(1, f"SDK notice review failed: {error}\n")
+        print(json.dumps(receipt, sort_keys=True))
         return 0
     return _test_contract(_CONTRACTS[args.command])
 
