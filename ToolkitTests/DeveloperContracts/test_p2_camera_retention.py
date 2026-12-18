@@ -115,6 +115,74 @@ class CameraRetentionTests(unittest.TestCase):
             self.assertEqual((row['session_id'],row['decision'],row['reason']),('private-old','hold','locked'))
         self.assertEqual(self.plan(key=key)['sessions'][1]['decision'],'review')
 
+
+    def test_backup_verification_checks_encrypted_exact_state_and_never_mutates(self):
+        from aerospatial_tools.camera_retention import verify_backup
+        from aerospatial_tools.camera_transfer import transfer_checkpoint
+        old=self.named('old',75)
+        self.named('new',1)
+        token=next(x['snapshot'] for x in discover(self.root) if x['session_id']=='old')
+        store=self.root/'archives'
+        store.mkdir(mode=0o700)
+        archive=store/'old.sqlite3'
+        key=b'q'*32
+        transfer_checkpoint(old,archive,expected_token=token,target_key=key,publish=True)
+        def run(path=archive,**options):
+            kwargs=dict(expected_token=token,backup_key=key,max_age_days=30,keep_latest=1,
+                        as_of_ns=self.now)
+            kwargs.update(options)
+            return verify_backup(self.root,'old',path,**kwargs)
+        before={p:p.read_bytes() for p in (old,archive)}
+        report=run()
+        self.assertEqual(report['status'],'backup-verified')
+        self.assertFalse(report['retirement_authorized'])
+        self.assertFalse(report['distinct_filesystem'])
+        keyfile=store/'key.bin'
+        keyfile.write_bytes(key)
+        keyfile.chmod(0o600)
+        command=[sys.executable,'-m','aerospatial_tools.camera_retention',str(self.root),
+                 '--max-age-days','30','--keep-latest','1','--as-of','2026-12-18T15:00:00Z',
+                 '--verify-session','old','--backup',str(archive),'--backup-key-file',str(keyfile),
+                 '--expected-checkpoint',token]
+        self.assertEqual(json.loads(subprocess.check_output(command,text=True,timeout=20)),report)
+        for options in (dict(backup_key=b'!'*32),dict(protected=('old',)),dict(keep_latest=2)):
+            with self.subTest(options=options),self.assertRaises(ValueError):
+                run(**options)
+        with self.assertRaises(ValueError):
+            run(old)
+        with self.assertRaises(ValueError):
+            run(self.root/'new.sqlite3')
+        self.assertEqual(before,{p:p.read_bytes() for p in (old,archive)})
+
+    def test_stale_or_equivalent_filename_different_logical_state_refuses(self):
+        from aerospatial_tools.camera_retention import verify_backup
+        from aerospatial_tools.camera_transfer import transfer_checkpoint
+        old=self.named('old',80)
+        self.named('new',1)
+        token=next(x['snapshot'] for x in discover(self.root) if x['session_id']=='old')
+        backup=self.root/'archives'
+        backup.mkdir(mode=0o700)
+        wrong=backup/'old.sqlite3'
+        key=b'Z'*32
+        with CameraCheckpoint(old) as current:
+            generation,payload,ack=current.load()
+            current.commit(generation,payload,ack)
+        os.utime(old,ns=(self.now-80*_DAY,self.now-80*_DAY))
+        fresh=next(x['snapshot'] for x in discover(self.root) if x['session_id']=='old')
+        self.assertNotEqual(token,fresh)
+        transfer_checkpoint(old,wrong,expected_token=fresh,target_key=key,publish=True)
+        with self.assertRaisesRegex(ValueError,'changed'):
+            verify_backup(self.root,'old',wrong,expected_token=token,backup_key=key,
+                          max_age_days=30,keep_latest=1,as_of_ns=self.now)
+        with CameraCheckpoint(old) as current:
+            generation,payload,ack=current.load()
+            current.commit(generation,payload,ack)
+        os.utime(old,ns=(self.now-80*_DAY,self.now-80*_DAY))
+        newer=next(x['snapshot'] for x in discover(self.root) if x['session_id']=='old')
+        with self.assertRaisesRegex(ValueError,'does not match'):
+            verify_backup(self.root,'old',wrong,expected_token=newer,backup_key=key,
+                          max_age_days=30,keep_latest=1,as_of_ns=self.now)
+
     def test_cli_requires_explicit_policy_and_reports_only_main_file_metadata(self):
         self.named('old',80)
         self.named('new',1)
