@@ -49,7 +49,7 @@ class SubmapHandoffTests(unittest.TestCase):
                  exposure_ns=capture,receipt_ns=capture+1_000_000,uncertainty_ns=100_000)
         return capture
 
-    def run_locate(self,lines):
+    def run_locate(self,lines,*,max_age_ns=2_000_000_000):
         output=io.StringIO()
         with CameraCheckpoint(self.fixture.state) as checkpoint:
             if isinstance(lines,str):
@@ -58,7 +58,7 @@ class SubmapHandoffTests(unittest.TestCase):
                 iterator=iter(lines(output))
                 source=SimpleNamespace(readline=lambda _:next(iterator,''))
             serve(self.fixture.initial,self.root,source,output,checkpoint=checkpoint,
-                  relocalization_catalog=self.catalog,relocalization_max_age_ns=2_000_000_000,
+                  relocalization_catalog=self.catalog,relocalization_max_age_ns=max_age_ns,
                   allow_reset=True)
             final=checkpoint.load()
         return list(map(json.loads,output.getvalue().splitlines())),final

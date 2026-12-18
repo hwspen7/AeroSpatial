@@ -263,7 +263,9 @@ const livePanel=$('live-panel'), liveStatus=$('live-status'), liveButton=$('live
 livePanel.hidden=!(location.protocol==='http:'&&location.hostname==='127.0.0.1');
 const liveLabels={ready:'Ready',accepted:'Accepted',rejected:'Rejected',reset:'Reset',
   'relocalization-candidate':'Relocalization candidate (not applied)',
-  'relocalization-candidate-verified':'Candidate verified (not applied)'};
+  'relocalization-candidate-verified':'Candidate verified (not applied)',
+  'map-anchor-proposal':'Map anchor proposed (not applied)',
+  'map-anchor-verified':'Map anchor verified (not applied)'};
 const liveStates={stale:'Stale · no recent camera reply',partial:'Partial · waiting for complete reply',
   invalid:'Invalid · metadata unavailable',waiting:'Waiting for first reply',unavailable:'Diagnostics unavailable'};
 async function renderGraphProfile(epoch,signal){

@@ -14,6 +14,7 @@ import unittest
 
 from playwright.sync_api import expect, sync_playwright
 from ToolkitTests.Spatial import test_p2_camera_checkpoint as camera_tests
+from ToolkitTests.Storage import test_submap_handoff as handoff_tests
 from aerospatial_tools.camera_stream import serve
 from aerospatial_tools.metric_slam import MetricMap
 from aerospatial_tools.scene_export import export_scene
@@ -68,6 +69,49 @@ class LiveStudio(unittest.TestCase):
             server.shutdown()
             expect(page.locator('#live-status')).to_have_text(re.compile(r'^Disconnected'),timeout=7000)
             self.assertEqual(errors,[])
+            browser.close()
+
+    def test_real_anchor_review_status_never_exposes_map_transform(self):
+        fixture=handoff_tests.SubmapHandoffTests()
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        server=studio.listen(fixture.root/'worker.ndjson',port=0,stale_after=3.)
+        thread=Thread(target=server.serve_forever,daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        path=fixture.root/'worker.ndjson'
+        root=f'http://127.0.0.1:{server.server_port}'
+        def lines(out):
+            yield 'one.npz\n'
+            yield 'map-anchor\n'
+            token=json.loads(out.getvalue().splitlines()[-1])['anchor_token']
+            yield 'verify-map-anchor:'+token+'\n'
+        with sync_playwright() as pw:
+            browser=pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_PATH'))
+            page=browser.new_page()
+            page.goto(root)
+            page.click('#live-start')
+            fixture.anchor_batch()
+            (_,proposal,verified),_=fixture.run_locate(lines,max_age_ns=10_000_000_000)
+            self.assertEqual(verified['status'],'map-anchor-verified')
+            path.write_text(json.dumps(proposal)+'\n')
+            with urlopen(root+'/api/diagnostics',timeout=3) as response:
+                snapshot=json.load(response)
+            self.assertEqual(snapshot['state'],'current')
+            self.assertEqual(snapshot['latest_status'],'map-anchor-proposal')
+            for key in ('map_from_first_sensor','anchor_token','frame_id','catalog_snapshot','anchor_exposure_ns'):
+                self.assertNotIn(key,snapshot)
+            expect(page.locator('#live-status')).to_have_text(re.compile('Map anchor proposed.*not applied'))
+            path.write_text(json.dumps(verified)+'\n')
+            expect(page.locator('#live-status')).to_have_text(re.compile('Map anchor verified.*not applied'))
+            with self.assertRaises(HTTPError):
+                urlopen(root+'/worker.ndjson',timeout=3)
+            # Wait on the real source clock; a fresh append cannot refresh this evidence.
+            expires=int(verified['expires_monotonic_ns'])
+            time.sleep(max(0,(expires-time.perf_counter_ns())/1e9)+.02)
+            path.write_text(json.dumps(verified)+'\n')
+            expect(page.locator('#live-status')).to_have_text(re.compile(r'^Stale'),timeout=3000)
             browser.close()
 
     def test_native_graph_attempt_profile_appears_without_serving_raw_log(self):
