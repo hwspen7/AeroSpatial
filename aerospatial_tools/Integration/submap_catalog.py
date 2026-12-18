@@ -43,6 +43,7 @@ class SubmapResult:
     cell: tuple[int, int, int]
     pose: "Registration"
     agreeing_windows: int
+    snapshot: str = ""
 
 
 def _identity(value):
@@ -215,12 +216,14 @@ class SubmapCatalog:
                     or sum(r[7] for r in rows)>_WINDOW_LANDMARKS):
                 raise ValueError('catalog capacity exceeded')
             snapshots=[]
+            snapshot_key=hashlib.sha256(b'AeroSpatial submap search set v1')
             for session,frame,cal,cell,n,review,n_windows,n_work,_,_ in rows:
                 _identity(session)
                 _identity(frame)
                 payload,digest=self.db.execute('SELECT payload,digest FROM map_session WHERE id=?',(session,)).fetchone()
                 if type(payload) is not bytes or _checksum(session,frame,cal,cell,n,review,n_windows,n_work,payload)!=digest:
                     raise ValueError('catalog snapshot checksum mismatch')
+                snapshot_key.update(digest)
                 snapshots.append((session,frame,cell,n,n_windows,n_work,payload))
         finally:
             self.db.rollback()
@@ -257,7 +260,7 @@ class SubmapCatalog:
         if any(not _agree(a,b) for a,b in combinations(winners,2)):
             raise AmbiguousSubmap('multiple independent submap poses fit; no pose selected')
         top=min(winners,key=lambda w:(-w.pose.inliers,w.pose.rms_m,w.session_id,w.cell))
-        return SubmapResult(top.session_id,top.frame_id,top.cell,top.pose,len(winners))
+        return SubmapResult(top.session_id,top.frame_id,top.cell,top.pose,len(winners),snapshot_key.hexdigest())
 
 
 def main():

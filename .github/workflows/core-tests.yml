@@ -303,6 +303,12 @@ jobs:
           OPENBLAS_NUM_THREADS: '1'
         run: python -m unittest ToolkitTests.DeveloperContracts.test_p2_submap_catalog -v
 
+      - name: Test read-only camera relocalization candidate handoff and invalidation
+        env:
+          PYTHONPATH: .
+          OPENBLAS_NUM_THREADS: '1'
+        run: python -m unittest ToolkitTests.Storage.test_submap_handoff -v
+
       - name: Test held-out cross-session metric alignment and rejection
         env:
           PYTHONPATH: .
