@@ -19,6 +19,10 @@ uint64_t elapsed(Clock::time_point start) {
 }
 bool valid(const Sample& s) {
     if (!s.size || s.size > s.values.size()) return false;
+    if (s.kind == Kind::pose || s.kind == Kind::position) {
+        if (s.frame != PoseFrame::localENU || s.unit != PositionUnit::meters) return false;
+        for (size_t i=0; i<3; ++i) if (std::abs(s.values[i])>1e7) return false;
+    }
     switch (s.kind) {
         case Kind::imu: if (s.size != 6) return false; break;
         case Kind::position: if (s.size != 4 || s.values[3] <= 0) return false; break;
@@ -302,7 +306,7 @@ bool Engine::start() {
     if (s.retiring || s.running) return false;
     try {
         if (!s.compile()) return false;
-        const auto required = sizeof(Observation)+2*sizeof(Sample)*s.nodes.size();
+        const auto required = sizeof(Observation)+(sizeof(Observation)+sizeof(Sample))*s.nodes.size();
         s.permit.reset(as_resource_permit_acquire(s.budget.get(),AS_RESOURCE_WORK, required));
         if (!s.permit) return false;
         if (required > s.limits.payload_bytes) { s.permit.reset(); return false; }

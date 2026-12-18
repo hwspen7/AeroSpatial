@@ -9,7 +9,7 @@ import json
 
 FIELDS = {'version', 'stream', 'timestampNs', 'clockDomain', 'sequence', 'traceId',
           'kind', 'quality', 'payloadBytes', 'missed', 'upstreamMissing',
-          'sampled', 'rejected', 'alignedNs', 'uncertaintyNs'}
+          'sampled', 'rejected', 'alignedNs', 'uncertaintyNs', 'calibrationRevision'}
 UINT64 = (1 << 64) - 1
 
 
@@ -39,6 +39,7 @@ class TransportPacket:
     rejected: int = 0
     aligned_ns: int | None = None
     uncertainty_ns: int | None = None
+    calibration_revision: int | None = None
 
     @classmethod
     def from_dict(cls, obj: dict) -> 'TransportPacket':
@@ -47,7 +48,7 @@ class TransportPacket:
         version = obj.get('version', 1)
         if type(version) is not int or version not in (1, 2):
             raise ProtocolError('unsupported protocol version')
-        if version == 1 and any(key in obj for key in ('upstreamMissing', 'sampled', 'rejected', 'alignedNs', 'uncertaintyNs')):
+        if version == 1 and any(key in obj for key in ('upstreamMissing', 'sampled', 'rejected', 'alignedNs', 'uncertaintyNs', 'calibrationRevision')):
             raise ProtocolError('v2-only field in older envelope')
         args = {name: _uint(key, obj.get(key, 0), positive=key in ('stream', 'sequence', 'clockDomain'))
                 for name, key in (('stream', 'stream'), ('timestamp_ns', 'timestampNs'),
@@ -64,7 +65,12 @@ class TransportPacket:
         uncertainty = obj.get('uncertaintyNs')
         if (aligned is None) != (uncertainty is None):
             raise ProtocolError('aligned time requires uncertainty')
-        return cls(**args, aligned_ns=_uint('alignedNs', aligned) if aligned is not None else None,
+        revision = obj.get('calibrationRevision')
+        if revision is not None:
+            _uint('calibrationRevision',revision,positive=True)
+            if aligned is None:
+                raise ProtocolError('clock revision requires aligned time')
+        return cls(**args, calibration_revision=revision, aligned_ns=_uint('alignedNs', aligned) if aligned is not None else None,
                    uncertainty_ns=_uint('uncertaintyNs', uncertainty) if uncertainty is not None else None)
 
     def as_dict(self, *, version: int = 2) -> dict:
@@ -81,6 +87,8 @@ class TransportPacket:
             obj.update(upstreamMissing=self.upstream_missing, sampled=self.sampled,
                        rejected=self.rejected)
             if self.aligned_ns is not None:
+                if self.calibration_revision is not None:
+                    obj['calibrationRevision'] = self.calibration_revision
                 obj.update(alignedNs=self.aligned_ns, uncertaintyNs=self.uncertainty_ns)
         return obj
 

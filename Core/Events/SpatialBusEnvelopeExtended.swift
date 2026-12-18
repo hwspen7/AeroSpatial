@@ -17,10 +17,12 @@ public struct SpatialBusEnvelopeExtended: Codable, Sendable, Equatable {
     public let rejected: UInt64
     public let alignedNs: UInt64?
     public let uncertaintyNs: UInt64?
+    public let calibrationRevision: UInt64?
 
     public init(_ event: SpatialEvent, upstreamMissing: UInt64 = 0,
                 sampled: UInt64 = 0, rejected: UInt64 = 0,
-                alignedNs: UInt64? = nil, uncertaintyNs: UInt64? = nil) {
+                alignedNs: UInt64? = nil, uncertaintyNs: UInt64? = nil,
+                calibrationRevision: UInt64? = nil) {
         version = 2
         stream = event.stream.rawValue
         timestampNs = event.timestampNanoseconds
@@ -34,7 +36,8 @@ public struct SpatialBusEnvelopeExtended: Codable, Sendable, Equatable {
         self.upstreamMissing = upstreamMissing
         self.sampled = sampled
         self.rejected = rejected
-        self.alignedNs = alignedNs
+        self.alignedNs = uncertaintyNs == nil ? nil : alignedNs
+        self.calibrationRevision = alignedNs == nil || uncertaintyNs == nil ? nil : calibrationRevision
         self.uncertaintyNs = alignedNs == nil ? nil : uncertaintyNs
     }
 }

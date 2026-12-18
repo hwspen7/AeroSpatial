@@ -7,6 +7,7 @@ public actor OnlineClockRegistry {
         public let alignedNanoseconds: UInt64
         public let uncertaintyNanoseconds: UInt64
         public let calibrationSamples: Int
+        public let calibrationRevision: UInt64
     }
     private struct Domain {
         var samples: [ClockPair] = []
@@ -14,7 +15,9 @@ public actor OnlineClockRegistry {
         var latestHost: Double = -1
         var estimate: RobustClock?
         var accepted: UInt64 = 0
+        var revision: UInt64 = 0
     }
+    private var revision: UInt64 = 0
     private var domains: [UInt32: Domain] = [:]
     private let window: Int
     private let driftPPM: Double
@@ -43,6 +46,8 @@ public actor OnlineClockRegistry {
         current.latestSource = sourceSeconds
         current.latestHost = hostSeconds
         if current.samples.count >= 4 && (current.estimate == nil || current.accepted.isMultiple(of: 4)) {
+            revision &+= 1
+            current.revision = revision
             current.estimate = RobustClock.fit(current.samples, maximumDriftPPM: driftPPM,
                                                residualGateSeconds: residualGate)
         }
@@ -64,7 +69,8 @@ public actor OnlineClockRegistry {
               prediction.estimatedUncertaintySeconds < Double(UInt64.max) / 1e9 else { return nil }
         return Prediction(alignedNanoseconds: UInt64(prediction.hostSeconds * 1e9),
                           uncertaintyNanoseconds: UInt64(ceil(prediction.estimatedUncertaintySeconds * 1e9)),
-                          calibrationSamples: current.samples.count)
+                          calibrationSamples: current.samples.count,
+                          calibrationRevision: current.revision)
     }
 
     public func reset(domain: UInt32) { domains[domain] = nil }

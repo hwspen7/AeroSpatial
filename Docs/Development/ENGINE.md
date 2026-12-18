@@ -15,7 +15,9 @@ The synthetic demo in `Kernel/Tools/engine_demo.cpp` runs 100 IMU events and ten
 absolute ENU position fixes. It reports camera position and a latency bucket.
 Use `Kernel/Engine/engine.hpp` and `modules.hpp` with the static library to build
 a graph. Each Module callback sees an immutable source, ordered parents and
-one output. Register each stateful module instance in a single graph.
+one output. The fusion descriptor binds independent state on each registration.
+Custom stateful modules should supply bind and stage mutable state through
+Transaction. Its noexcept finish method commits or discards a candidate.
 Hooks must be bounded, thread-safe, non-reentrant and able to release partially
 initialized state. The host owns physical drivers and must stop producers before
 destroying the engine. The graph has no actuator API.
@@ -28,12 +30,19 @@ All input timestamps are nanoseconds. Supply a measured mapping into a common
 clock, its uncertainty, and the original source timestamp. A device stream has
 strictly increasing sequence and time. Separate devices can share a clock.
 
-A busy result means the caller must decide whether to drop or retry. Invalid
-and clock-rejected inputs do not change the last accepted output. A failed
-module consumes its sequence, suppresses publication and prevents downstream
-execution. It cannot undo private state changes in earlier plugins. Check
-the result and output timestamp before use. Restart the graph to reset a
-filter invalidated by a time gap. Latency deadlines are observed, not enforced.
+A busy call does not enter the graph. An admitted failure suppresses current
+output. The committed sequence, clock and filter remain retryable. Use
+latest for the current route, latestAt for an age bound and lastSuccess for
+a node's historical result during the run. stamp.mapped_ns is measurement time
+and estimate_ns is state time. Local ENU translation uses meters with each
+component bounded to 10 million meters. Pose rotations are unit wxyz.
+
+Result::deadline prevents publication and retires the worker group. Threads
+hold their state until the last callback returns. No restart is allowed during
+retirement. Plugins must own all captures, keep device reads nonblocking and
+avoid external effects in process. In-process code cannot forcibly terminate
+a hung callback or reverse a side effect outside the transaction. Run untrusted
+or potentially unbounded services in a separate process.
 The optional external governor is retained by the engine. Its counters cover
 payload permits only. Independent allocator and plugin memory must be profiled.
 
@@ -130,19 +139,22 @@ with MetricMap("rig.db", rig_id, max_frames=500, loop_interval=25) as m:
 - Supply standard deviations in position, velocity, attitude, accelerometer bias
   and gyro bias order. Noise contains accelerometer and gyro deviations, both
   bias walks and maximum IMU step in seconds. See Kernel/include/aerospatial_estimation.h.
-- Corrections require increasing camera times at retained IMU checkpoints
-  (256 states, 1 microsecond tolerance). Inertial gaps require reinitialization.
-  The position gate can reject a valid visual registration. The independently
-  committed visual map is retained in that case. The online filter does not
-  retroactively consume old poses changed by a global adjustment. Replay IMU
-  and the final map into a new filter for a fully revised history.
-- The global graph uses up to 1,000 frames and an anchored 6-DoF solve.
-  Set loop_interval to zero to avoid synchronous optimization during acquisition.
-  The solver requires stored inlier tracks, a connected chain and an independent
-  view separated by at least three frames with six or more geometric inliers.
-  No suitable graph returns None. Errors roll back the transaction. Legacy maps
-  without camera-frame tracks remain readable but require replay to refine.
-  Per-frame RMS and inlier counts describe the original registration.
+- Supply increasing camera times within 256 retained checkpoints. A bracketed
+  observation splits the interval using constant body force and rate. Pass
+  time_error_ns and the current body_from_camera to correct for changing mounts.
+  Both attitude and position must pass innovation checks. Once review begins
+  the default export reads only confirmed poses and rebuilt landmarks. The raw
+  visual product is available via read_scene(db, visual_only=True).
+- A positive loop_interval schedules isolated snapshot refinement. Use an
+  importable main module with the usual Python main guard for a spawned worker
+  on disk maps with SQLite serialization. Embedded, older and memory-only
+  clients use a single worker thread. flush, last_refinement and context exit
+  wait for publication. Failures preserve the original frame. A stale solution
+  is discarded. Global refinement changes the independent visual product only.
+  Rebuild a separate map to re-evaluate a different fusion history.
+- The graph is capped at 1,000 frames. A long covisibility edge can improve
+  the solve without incrementing loops. See the [regression and camera replay guide](../Validation/P0_P1_RECHECK.md)
+  for the separate feature-level estimator, calibration inputs and tests.
 - Save corresponding depth arrays as `depth/<timestamp_ns>.npy`, one per pose.
   Generate the mesh after refinement to avoid baking earlier drift into the surface.
   Example values below are illustrative. Match the actual rig calibration.

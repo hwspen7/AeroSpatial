@@ -2,6 +2,7 @@
 #include "modules.hpp"
 #include <atomic>
 #include <chrono>
+#include <csignal>
 #include <cmath>
 #include <future>
 #include <thread>
@@ -19,7 +20,12 @@ static void setup(Engine& e, Module m) {
     REQUIRE(e.add(m));
     REQUIRE(e.start());
 }
-int main() {
+int main(int argc, char **argv) {
+    if (argc==2 && std::string(argv[1])=="--negative-control") {
+        std::signal(SIGABRT, [](int){ std::_Exit(EXIT_FAILURE); });
+        REQUIRE(false);
+        return 0; // CTest must fail if REQUIRE was compiled out.
+    }
     {
         Engine a,b;
         auto m=estimator();
@@ -30,6 +36,11 @@ int main() {
         REQUIRE(b.push(imu(2))==Result::ok);
         REQUIRE(a.start() && a.push(imu(1))==Result::ok);
         REQUIRE(b.push(imu(3))==Result::ok);
+        auto concurrent=std::async(std::launch::async,[&]{
+            for (int n=2;n<=20;++n) REQUIRE(a.push(imu(n))==Result::ok);
+        });
+        for (int n=4;n<=20;++n) REQUIRE(b.push(imu(n))==Result::ok);
+        concurrent.get();
     }
     {
         Engine e;
@@ -61,7 +72,15 @@ int main() {
         Observation v{{1,2,1,1,1,1,1},{Kind::pose,7,{0,0,0,0,0,0,0}}};
         REQUIRE(e.push(v)==Result::invalid);
         v.sample.values[3]=2; REQUIRE(e.push(v)==Result::invalid);
-        v.sample.values[3]=1; REQUIRE(e.push(v)==Result::ok);
+        v.sample.values[3]=1;
+        v.sample.frame=PoseFrame::unspecified;
+        REQUIRE(e.push(v)==Result::invalid);
+        v.sample.frame=PoseFrame::localENU; v.sample.unit=PositionUnit::unspecified;
+        REQUIRE(e.push(v)==Result::invalid);
+        v.sample.unit=PositionUnit::meters; v.sample.values[0]=1e100;
+        REQUIRE(e.push(v)==Result::invalid);
+        v.sample.values[0]=0;
+        REQUIRE(e.push(v)==Result::ok);
     }
     {
         Limits limits; limits.deadline_ns=5000000;

@@ -38,6 +38,17 @@ extension RobustClockTests {
             }
             let value = await registry.translate(domain: 1, sourceSeconds: 96)
             XCTAssertEqual(Double(value?.alignedNanoseconds ?? 0), 106_000_000_000, accuracy: 2)
+            XCTAssertEqual(value?.calibrationRevision, 24)
+            let stale = await registry.translate(domain: 1, sourceSeconds: 96.4)
+            XCTAssertNil(stale)
+            for i in 97...152 {
+                let result = await registry.observe(domain: 1, sourceSeconds: Double(i),
+                    hostSeconds: 10 + Double(i) + Double(i-96)*0.00005)
+                XCTAssertEqual(result, .accepted)
+            }
+            let drifted = await registry.translate(domain: 1, sourceSeconds: 152)
+            XCTAssertEqual(Double(drifted?.alignedNanoseconds ?? 0), 162_002_800_000, accuracy: 100)
+            XCTAssertEqual(drifted?.calibrationRevision, 38)
         }
     }
     func testControlPairRejectsSkewAndFutureSamples() {

@@ -59,6 +59,9 @@ def check() -> list[str]:
         path for path in paths
         if re.fullmatch(r"NativeTests/[A-Za-z]+/test_[a-z0-9_]+\.cpp", path)
     ]
+    for path in native_tests:
+        if re.search(r"\bassert\s*\(", (ROOT / path).read_text(encoding="utf-8")):
+            issues.append(f"Release-disabled assertion in {path}. Use REQUIRE.")
     test_names = [Path(path).stem for path in native_tests]
     if not native_tests or len(test_names) != len(set(test_names)):
         issues.append("No native tests or duplicate native test target names")

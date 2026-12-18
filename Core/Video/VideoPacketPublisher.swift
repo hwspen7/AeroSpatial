@@ -106,7 +106,9 @@ public final class VideoPacketPublisher: @unchecked Sendable {
                             }
                         }
                     } catch {
+                        barrier.deliver(job.traceID) { onDiscontinuity?() }
                         assembler.reset()
+                        metrics.recordAssemblyFailure()
                         previousFailure = true
                         metrics.record(nativeAccepted: false)
                     }
@@ -151,16 +153,22 @@ public final class VideoPacketPublisher: @unchecked Sendable {
     @discardableResult
     public func receive(_ bytes: Data, receivedAtNanoseconds timestamp: UInt64) -> Bool {
         lock.lock()
-        defer { lock.unlock() }
+        var lost: UInt64?
+        defer {
+            lock.unlock()
+            if let lost { barrier.invalidate(lost) }
+        }
         guard !closed, timestamp > 0, timestamp >= lastReceived,
               !bytes.isEmpty, bytes.count <= 2 * 1024 * 1024 else {
             counts.rejected &+= 1
             pendingGap = true
+            if !closed { lost = acceptedSerial }
             return false
         }
         guard let nativeQueue else {
             counts.rejected &+= 1
             pendingGap = true
+            if !closed { lost = acceptedSerial }
             return false
         }
         let now = DispatchTime.now().uptimeNanoseconds
@@ -175,6 +183,7 @@ public final class VideoPacketPublisher: @unchecked Sendable {
         guard nativeQueue.push(work, at: now) == .accepted else {
             counts.rejected &+= 1
             pendingGap = true
+            if !closed { lost = acceptedSerial }
             return false
         }
         counts.queued &+= 1

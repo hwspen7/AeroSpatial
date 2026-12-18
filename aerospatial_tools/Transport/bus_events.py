@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+from enum import IntEnum
 import base64
 import json
 from typing import Iterator
@@ -15,6 +16,12 @@ from .protocol import TransportPacket, ProtocolError
 STREAM_NAMES = {1: "head", 2: "telemetry", 3: "video", 4: "perception", 5: "diagnostic"}
 MAX_LINE = 32_768
 MAX_SAFE_PAYLOAD = 8 * 1024 * 1024
+
+
+class SensorClock(IntEnum):
+    AIRPODS = 1
+    IPHONE = 2
+    AIRCRAFT = 3
 
 
 class InvalidBusEvent(ValueError):
@@ -45,6 +52,7 @@ class BusEnvelope:
     rejected: int = 0
     aligned_ns: int | None = None
     uncertainty_ns: int | None = None
+    calibration_revision: int | None = None
 
     @classmethod
     def parse(cls, raw: dict) -> "BusEnvelope":
@@ -57,9 +65,9 @@ class BusEnvelope:
             except ProtocolError as exc:
                 raise InvalidBusEvent(str(exc)) from exc
             packet_fields = (packet.upstream_missing, packet.sampled, packet.rejected,
-                             packet.aligned_ns, packet.uncertainty_ns)
+                             packet.aligned_ns, packet.uncertainty_ns, packet.calibration_revision)
         else:
-            packet_fields = (0, 0, 0, None, None)
+            packet_fields = (0, 0, 0, None, None, None)
         stream = unsigned(raw.get("stream"), 32, "stream", positive=True)
         if stream not in STREAM_NAMES:
             raise InvalidBusEvent("unknown stream")
@@ -91,7 +99,7 @@ class BusEnvelope:
             payload_bytes=size,
             upstream_missing=packet_fields[0], sampled=packet_fields[1],
             rejected=packet_fields[2], aligned_ns=packet_fields[3],
-            uncertainty_ns=packet_fields[4],
+            uncertainty_ns=packet_fields[4], calibration_revision=packet_fields[5],
         )
 
 
