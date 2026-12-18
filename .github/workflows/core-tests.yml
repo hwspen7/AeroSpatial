@@ -39,7 +39,7 @@ jobs:
         run: python Scripts/check-layout.py
       - name: Compile native algorithms
         run: |
-          cmake -S Kernel -B build-native -DCMAKE_BUILD_TYPE=Release -DAEROSPATIAL_BUILD_WORK_BENCHMARK=ON
+          cmake -S Kernel -B build-native -DCMAKE_BUILD_TYPE=Release -DAEROSPATIAL_BUILD_WORK_BENCHMARK=ON -DAEROSPATIAL_SHARED_SDK=ON
           cmake --build build-native --parallel 4
           ctest --test-dir build-native --output-on-failure
           ./build-native/aerospatial-work-bench 10000 1024
@@ -67,6 +67,7 @@ jobs:
         env:
           PYTHONPATH: .
           AEROSPATIAL_NATIVE_PROBE: ${{ github.workspace }}/build-native/aerospatial-native-probe
+          AEROSPATIAL_SDK: ${{ github.workspace }}/build-native/libaerospatial_sdk.so
           AEROSPATIAL_WIRE_PROBE: ${{ github.workspace }}/build-native/aerospatial-wire-probe
           AEROSPATIAL_QOS_PROBE: ${{ github.workspace }}/build-native/aerospatial-qos-probe
         run: python -m unittest discover -s ToolkitTests -v
@@ -156,11 +157,11 @@ jobs:
             -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=thread"
           cmake --build build-tsan --parallel 4 --target \
             test_bus_concurrency test_bus_budget_race test_work_queue \
-            test_resource_governor test_executor test_memory
+            test_resource_governor test_executor test_memory test_engine
       - name: Run race checks with fail-on-race semantics
         env:
           TSAN_OPTIONS: halt_on_error=1 history_size=7
-        run: ctest --test-dir build-tsan --output-on-failure -R "native_(bus_concurrency|bus_budget_race|work_queue|resource_governor|executor|memory)"
+        run: ctest --test-dir build-tsan --output-on-failure -R "native_(bus_concurrency|bus_budget_race|work_queue|resource_governor|executor|memory|engine)"
 
   native-soak:
     name: Native resource lifecycle and long-run memory regression

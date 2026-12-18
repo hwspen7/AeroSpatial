@@ -6,11 +6,11 @@ extern "C" int as_native_abi_info(ASNativeAbiInfo *out, size_t capacity) {
     ASNativeAbiInfo info{};
     info.struct_size = static_cast<uint32_t>(sizeof(ASNativeAbiInfo));
     info.major = 1;
-    info.minor = 1;
+    info.minor = 2;
     info.feature_bits = AS_NATIVE_FEATURE_RESOURCE_BUDGET |
                         AS_NATIVE_FEATURE_CLOCK_QUALITY |
                         AS_NATIVE_FEATURE_PIPELINE_METRICS |
-                        AS_NATIVE_FEATURE_COVARIANCE_DIAGNOSTICS;
+                        AS_NATIVE_FEATURE_COVARIANCE_DIAGNOSTICS | AS_NATIVE_FEATURE_CUE_ENGINE;
     std::memcpy(out, &info, sizeof(info));
     return 1;
 }

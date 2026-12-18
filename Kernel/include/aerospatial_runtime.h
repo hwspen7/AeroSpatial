@@ -27,7 +27,8 @@ enum {
     AS_NATIVE_FEATURE_RESOURCE_BUDGET = 1u << 0,
     AS_NATIVE_FEATURE_CLOCK_QUALITY = 1u << 1,
     AS_NATIVE_FEATURE_PIPELINE_METRICS = 1u << 2,
-    AS_NATIVE_FEATURE_COVARIANCE_DIAGNOSTICS = 1u << 3
+    AS_NATIVE_FEATURE_COVARIANCE_DIAGNOSTICS = 1u << 3,
+    AS_NATIVE_FEATURE_CUE_ENGINE = 1u << 4
 };
 typedef struct {
     uint32_t struct_size;
@@ -100,6 +101,18 @@ int as_pipeline_metrics_record(ASPipelineMetrics *metrics, uint32_t stage,
 int as_pipeline_metrics_report(const ASPipelineMetrics *metrics, uint32_t stage,
                                ASRuntimeReport *out);
 void as_pipeline_metrics_reset(ASPipelineMetrics *metrics);
+
+/* Small C/Swift/Python entry point for the native directional graph.
+   Angles in degrees, target in observer-relative ENU meters. Receipt and
+   mapped timestamps share host monotonic time. Serialize destruction. */
+typedef struct ASCueEngine ASCueEngine;
+ASCueEngine *as_cue_engine_create(void);
+void as_cue_engine_destroy(ASCueEngine *engine);
+int as_cue_engine_step(ASCueEngine *engine, uint64_t sequence,
+                       uint64_t mapped_ns, uint64_t received_ns, uint64_t uncertainty_ns,
+                       const double head_ypr[3], const double target_enu[3],
+                       double azimuth_elevation_distance[3]);
+int as_cue_engine_report(ASCueEngine *engine, ASRuntimeReport *out);
 
 #ifdef __cplusplus
 }

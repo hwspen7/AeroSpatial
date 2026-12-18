@@ -6,6 +6,7 @@ set(NATIVE_ROOT "${CMAKE_CURRENT_LIST_DIR}")
 # Automatically discover each C++ implementation in approved subsystem folders.
 file(GLOB NATIVE_SOURCES CONFIGURE_DEPENDS
     "${NATIVE_ROOT}/Bus/*.cpp"
+    "${NATIVE_ROOT}/Engine/*.cpp"
     "${NATIVE_ROOT}/Geometry/*.cpp"
     "${NATIVE_ROOT}/Estimation/*.cpp"
     "${NATIVE_ROOT}/Video/*.cpp"
@@ -94,4 +95,23 @@ if(AEROSPATIAL_BUILD_LIBFUZZER)
     target_compile_options(aerospatial-fuzz PRIVATE -fsanitize=fuzzer)
     target_link_options(aerospatial-fuzz PRIVATE -fsanitize=fuzzer)
     target_link_libraries(aerospatial-fuzz PRIVATE aerospatial_native)
+endif()
+
+target_include_directories(aerospatial_native PUBLIC
+    "$<BUILD_INTERFACE:${NATIVE_ROOT}/Engine>")
+aerospatial_add_tool(aerospatial-engine engine_demo.cpp)
+install(TARGETS aerospatial_native ARCHIVE DESTINATION lib)
+install(DIRECTORY include/ DESTINATION include)
+install(FILES Engine/engine.hpp Engine/modules.hpp DESTINATION include)
+option(AEROSPATIAL_SHARED_SDK "Build shared C ABI for local SDK clients" OFF)
+if(AEROSPATIAL_SHARED_SDK)
+    add_library(aerospatial_sdk SHARED ${NATIVE_SOURCES})
+    target_include_directories(aerospatial_sdk PUBLIC "${NATIVE_ROOT}/include" PRIVATE "${NATIVE_ROOT}")
+    target_compile_features(aerospatial_sdk PUBLIC cxx_std_17)
+    target_link_libraries(aerospatial_sdk PUBLIC Threads::Threads)
+    set_target_properties(aerospatial_sdk PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
+    install(TARGETS aerospatial_sdk)
+endif()
+if(BUILD_TESTING)
+    add_test(NAME engine_sensor_fusion COMMAND aerospatial-engine)
 endif()
