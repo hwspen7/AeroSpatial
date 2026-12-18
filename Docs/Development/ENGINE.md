@@ -187,7 +187,7 @@ CI separately checks kernel indexing, invalid depths and parity using the Numba 
 
 ## Use the installed SDK from a separate project
 
-The native package uses SDK version 1.5.0 independently of the Python
+The native package uses SDK version 1.6.0 independently of the Python
 distribution version. CMake clients can use `find_package(AeroSpatial 1.2 CONFIG REQUIRED)`
 and link `AeroSpatial::Engine` (static C++ interface) or `AeroSpatial::SDK`
 (optional shared library for C callers). C++ consumers must use a compatible
@@ -221,6 +221,13 @@ both endpoints and under the declared skew budget; no extrapolation occurs.
 The six output values are derived channels, never a synthetic measurement
 or source timestamp. Older SDKs retain their existing entry points.
 
+ABI 1.6 adds `AS_NATIVE_FEATURE_GRAPH_PROFILE` and the read-only
+`as_graph_profile_v1` node query. Python `Graph.profile` and Swift
+`NativeTypedGraph.profile` expose native attempt latency snapshots. These are
+worker effort counters, with histogram upper bounds, not accepted-output or
+sensor latency counts. Profiles do not run a node, clear an output, or change
+the graph's state.
+
 `Studio/graph.html` edits V1 manifests locally: add modules, drag to join
 outputs to inputs (or choose them with selects), disconnect and export.
 File contents are not executed. Structural preview rejects malformed or
@@ -235,7 +242,7 @@ ctest --test-dir build-consumer -C Release --output-on-failure
 ```
 
 For binary artifact qualification, pass each actual installed library and its
-expected minor to `PYTHONPATH=. python Scripts/qualify-sdk-abi.py --artifact 5
+expected minor to `PYTHONPATH=. python Scripts/qualify-sdk-abi.py --artifact 6
 <installed-library>`. Repeat `--artifact` for older binaries on the same host.
 The report records OS/architecture, artifact SHA-256, executed features, and
 explicit negotiation failures on old binaries. A current CI build is not a

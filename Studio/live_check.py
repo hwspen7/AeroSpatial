@@ -70,6 +70,45 @@ class LiveStudio(unittest.TestCase):
             self.assertEqual(errors,[])
             browser.close()
 
+    def test_native_graph_attempt_profile_appears_without_serving_raw_log(self):
+        from aerospatial_tools.graph_sdk import Graph, Port, Stamp
+        library=os.environ['AEROSPATIAL_SDK']
+        port=Port(6,3,6,17,1)
+        manifest='AeroSpatialGraph 1\nsource 1 2 6 3 6 17 1\nnode first input 1 0 0\nnode second relay 1 0 1 first\n'
+        bindings=[('input',1,1,port),('relay',1,2,port)]
+        with TemporaryDirectory() as folder, Graph(library,manifest,bindings,deadline_ns=1_000_000_000) as graph:
+            path=Path(folder)/'private-profile.jsonl'
+            for i in range(1,6):
+                graph.push(Stamp(1,2,i,1000+i,1000+i,1001+i,0),port,[1,2,3])
+            payload=graph.profile_report(('first','second'))
+            payload['untrusted_extra']='not for UI'
+            path.write_text(json.dumps(payload)+'\n')
+            server=studio.listen(None,graph_log=path,port=0,stale_after=2.)
+            thread=Thread(target=server.serve_forever,daemon=True)
+            thread.start()
+            self.addCleanup(server.server_close)
+            self.addCleanup(server.shutdown)
+            root=f'http://127.0.0.1:{server.server_port}'
+            with urlopen(root+'/api/graph-profile',timeout=3) as response:
+                profile=json.load(response)
+            self.assertEqual(profile['nodes'][0]['samples'],'5')
+            self.assertNotIn('untrusted_extra',json.dumps(profile))
+            self.assertFalse(profile['counts_are_published_outputs'])
+            with self.assertRaises(HTTPError):
+                urlopen(root+'/private-profile.jsonl',timeout=3)
+            old=time.time()-5
+            os.utime(path,(old,old))
+            with sync_playwright() as pw:
+                browser=pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_PATH'))
+                page=browser.new_page()
+                page.goto(root)
+                page.click('#live-start')
+                expect(page.locator('#live-graph-profile')).to_have_text(re.compile('Stale'),timeout=7000)
+                graph.push(Stamp(1,2,6,1006,1006,1007,0),port,[1,2,3])
+                path.write_text(json.dumps(graph.profile_report(('first','second')))+'\n')
+                expect(page.locator('#live-graph-profile')).to_have_text(re.compile('second.*6 attempts'),timeout=7000)
+                browser.close()
+
     def test_review_controls_only_drive_the_exact_exported_map(self):
         with TemporaryDirectory() as tmp, sync_playwright() as pw:
             tmp=Path(tmp)

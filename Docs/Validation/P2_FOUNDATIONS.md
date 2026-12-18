@@ -567,7 +567,7 @@ verified estimator continuity, bootstrap and authorization policy.
 
 ### Installed binary continuity matrix
 
-The `Installed SDK compatibility matrix` workflow builds pinned ABI 1.4
+The `Installed SDK compatibility` jobs in Foundation CI build pinned ABI 1.4
 source and the exact current revision separately on Linux, Windows and macOS.
 On each runner it builds one independent executable against the older SDK
 headers, without linking to either artifact at build time. The same executable
@@ -583,3 +583,21 @@ When a specific trusted release artifact is available, point
 installation, or use `--artifact MINOR LIBRARY` with the exact file.
 Do not load untrusted binaries. The SDK version alias must stay inside the
 declared install directory when using `--install-tree`.
+
+### Live native graph attempt profiling
+
+A trusted SDK host can write bounded, local, newline-terminated profiler
+snapshots with `json.dumps(graph.profile_report(("source", "fusion")))`
+using actual registered node names. The report reads worker measurements
+from the native graph's counters under the SDK's normal synchronization.
+It does not run borrowed modules, create an output, or mark a timed-out
+result accepted. Counts are **attempts**, and p95/p99 are histogram upper
+bounds, not exact percentiles or capture-to-display timing.
+
+Run `python Studio/serve.py --graph-log private-graph-profile.jsonl` (or
+provide both a camera log and that optional flag), then use Start diagnostics.
+Only validated node identifiers and bounded decimal counter strings are served.
+The loopback endpoint rejects malformed reports, never serves the raw file,
+and removes records from the live view after the freshness limit. Graph
+attempts and camera replies have independent freshness; neither establishes
+physical device timing by itself.

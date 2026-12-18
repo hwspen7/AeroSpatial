@@ -53,7 +53,8 @@ p{font-size:12px;line-height:1.6}label{display:flex;align-items:center;gap:8px;m
 <p>Linkage selects an existing map pose. It does not verify reference alignment, align frames or modify the map.</p>
 <div id="live-panel" hidden><hr><h2>Local live camera diagnostics</h2>
 <button id="live-start" type="button">Start diagnostics</button>
-<p id="live-status" aria-live="polite">Stopped</p></div>
+<p id="live-status" aria-live="polite">Stopped</p>
+<p id="live-graph-profile" aria-live="polite">Graph profile stopped</p></div>
 <p id="error" role="alert"></p><p>Coordinates use the first sensor frame in meters. Replay shows the final landmark estimates from their first observation onward. Edits affect the exported copy only.</p></aside></main>
 <script>
 'use strict';
@@ -258,18 +259,36 @@ $('review-file').onchange=async e=>{
   }catch(err){if(request===reviewLoad)$('review-error').textContent=err.message}
 };
 let live=false,liveEpoch=0,liveTimer,liveFetch;
-const livePanel=$('live-panel'), liveStatus=$('live-status'), liveButton=$('live-start');
+const livePanel=$('live-panel'), liveStatus=$('live-status'), liveButton=$('live-start'), graphProfile=$('live-graph-profile');
 livePanel.hidden=!(location.protocol==='http:'&&location.hostname==='127.0.0.1');
 const liveLabels={ready:'Ready',accepted:'Accepted',rejected:'Rejected',reset:'Reset',
   'relocalization-candidate':'Relocalization candidate (not applied)',
   'relocalization-candidate-verified':'Candidate verified (not applied)'};
 const liveStates={stale:'Stale · no recent camera reply',partial:'Partial · waiting for complete reply',
   invalid:'Invalid · metadata unavailable',waiting:'Waiting for first reply',unavailable:'Diagnostics unavailable'};
+async function renderGraphProfile(epoch,signal){
+  try{
+    const reply=await fetch('/api/graph-profile',{cache:'no-store',redirect:'error',signal});
+    if(!reply.ok)throw Error('profile unavailable');
+    const report=await reply.json();
+    if(epoch!==liveEpoch)return;
+    if(report.schema!=='aerospatial.studio-graph-profile/1'||report.counts_are_published_outputs!==false)
+      throw Error('unknown graph profile');
+    if(report.state==='stale'){graphProfile.textContent='Stale · no recent graph profile';return}
+    if(report.state!=='current'){graphProfile.textContent='Graph profile unavailable ('+report.state+')';return}
+    graphProfile.textContent=report.nodes.map(row=>{
+      const us=(BigInt(row.p95_upper_ns)+999n)/1000n;
+      const ms=(us/1000n).toString()+'.'+(us%1000n).toString().padStart(3,'0');
+      return row.name+' · '+row.samples+' attempts · p95 ≤ '+ms+' ms';
+    }).join(' | ');
+  }catch(err){if(epoch===liveEpoch)graphProfile.textContent='Graph profile disconnected'}
+}
 async function pollLive(epoch){
   if(!live||epoch!==liveEpoch)return;
   const request=new AbortController();
   liveFetch=request;
   const timeout=setTimeout(()=>request.abort(),1400);
+  const profile=renderGraphProfile(epoch,request.signal);
   try{
     const response=await fetch('/api/diagnostics',{cache:'no-store',redirect:'error',signal:request.signal});
     if(!response.ok)throw Error('diagnostics unavailable');
@@ -284,6 +303,7 @@ async function pollLive(epoch){
     else throw Error('invalid diagnostic result');
   }catch(err){if(epoch===liveEpoch)liveStatus.textContent='Disconnected · no current diagnostic data'}
   finally{
+    await profile;
     clearTimeout(timeout);
     if(epoch===liveEpoch&&live)liveTimer=setTimeout(()=>pollLive(epoch),250);
   }
@@ -292,6 +312,7 @@ liveButton.onclick=()=>{
   live=!live;++liveEpoch;clearTimeout(liveTimer);liveFetch?.abort();
   liveButton.textContent=live?'Stop diagnostics':'Start diagnostics';
   liveStatus.textContent=live?'Connecting':'Stopped';
+  graphProfile.textContent=live?'Connecting to graph profile':'Graph profile stopped';
   if(live)pollLive(liveEpoch);
 };
 window.addEventListener('resize',()=>{draw();reviewChart()});

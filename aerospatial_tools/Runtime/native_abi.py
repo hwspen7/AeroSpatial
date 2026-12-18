@@ -10,6 +10,11 @@ class _Info(c.Structure):
 
 def load_sdk(path, *, features=0):
     lib = c.CDLL(str(Path(path).resolve(strict=True)))
+    require_features(lib,features)
+    return lib
+
+
+def require_features(lib,features):
     try:
         query = lib.as_native_abi_info
     except AttributeError as error:
@@ -20,4 +25,4 @@ def load_sdk(path, *, features=0):
     if (not query(c.byref(info), c.sizeof(info)) or info.size != c.sizeof(info)
             or info.major != 1 or info.minor < 2 or (info.features & features) != features):
         raise RuntimeError('incompatible AeroSpatial SDK, expected ABI 1.2 and required features')
-    return lib
+    return info

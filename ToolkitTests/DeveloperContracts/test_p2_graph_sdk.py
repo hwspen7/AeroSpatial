@@ -63,6 +63,27 @@ class GraphBridgeTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError,'closed'):
             graph.read('second')
 
+    def test_native_profiles_are_attempt_metrics_and_not_outputs(self):
+        with self.graph() as graph:
+            self.assertEqual(graph.profile('second')['samples'],0)
+            for sequence in range(1,13):
+                graph.push(stamp(sequence),PORT,[1,2,3])
+            for node in ('first','second'):
+                metrics=graph.profile(node)
+                self.assertEqual(metrics['samples'],12)
+                self.assertGreater(metrics['maximum_ns'],0)
+                self.assertLessEqual(metrics['p95_upper_ns'],metrics['p99_upper_ns'])
+                self.assertLessEqual(metrics['breaches'],metrics['samples'])
+            with self.assertRaises(GraphError):
+                graph.profile('missing')
+            report=graph.profile_report(('second','first'))
+            self.assertEqual(report['schema'],'aerospatial.graph-profile/1')
+            self.assertEqual([row['name'] for row in report['nodes']],['second','first'])
+            self.assertEqual(report['nodes'][0]['samples'],'12')
+            self.assertEqual(graph.read('second')[2],(1,2,3))
+        with self.assertRaisesRegex(RuntimeError,'closed'):
+            graph.profile('second')
+
     def test_contract_does_not_convert_or_load_unregistered_implementation(self):
         for manifest,registry in ((MANIFEST+'\0',BINDINGS),
                                   (MANIFEST.replace('relay 2','relay 3'),BINDINGS),

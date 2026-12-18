@@ -146,6 +146,12 @@ int main(void) {
     CHECK(output[0]==-1 && actual.kind==0 && out.sequence==0 && state==0);
     CHECK(as_graph_read_v1(a,"b",1,0,&out,&actual,output,4,&state)==AS_GRAPH_OK_V1);
     CHECK(actual.frame_id==17 && out.sequence==1 && output[2]==3 && output[3]==-1 && state==stamp.mapped_ns);
+    ASRuntimeReport graph_profile={0};
+    CHECK(as_graph_profile_v1(a,"b",1,&graph_profile)==AS_GRAPH_OK_V1);
+    CHECK(graph_profile.samples==1 && graph_profile.maximum_ns>0 && graph_profile.p95_upper_ns<=graph_profile.p99_upper_ns);
+    CHECK(as_graph_profile_v1(a,"missing",7,&graph_profile)==AS_GRAPH_INVALID_V1);
+    CHECK(graph_profile.samples==1); /* On a rejected read the caller buffer is unchanged. */
+
     CHECK(as_graph_read_v1(b,"b",1,1,&out,&actual,output,4,&state)==AS_GRAPH_EMPTY_V1);
     stamp.sequence++; stamp.source_ns++; stamp.mapped_ns++; stamp.arrival_ns++;
     CHECK(as_graph_push_v1(a,&stamp,&wrong,vector,3)==AS_GRAPH_INVALID_V1);

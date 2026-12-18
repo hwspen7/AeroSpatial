@@ -226,3 +226,19 @@ extern "C" int as_graph_read_v1(ASGraphV1* graph,const char* node,size_t size,in
         return AS_GRAPH_OK_V1;
     } catch (...) { return AS_GRAPH_FAILED_V1; }
 }
+
+extern "C" int as_graph_profile_v1(ASGraphV1* graph,const char* node,size_t size,ASRuntimeReport* out) {
+    if (within_host_hook) return AS_GRAPH_BUSY_V1;
+    if (!graph || !node || !size || size>AS_GRAPH_MAX_NAME_V1 || !out)
+        return AS_GRAPH_INVALID_V1;
+    try {
+        std::unique_lock<std::mutex> guard(graph->mutex,std::try_to_lock);
+        if (!guard) return AS_GRAPH_BUSY_V1;
+        const std::string name(node,size);
+        if (!graph->output.count(name)) return AS_GRAPH_INVALID_V1;
+        ASRuntimeReport snapshot{};
+        if (!graph->engine->profile(name,snapshot)) return AS_GRAPH_FAILED_V1;
+        *out=snapshot;
+        return AS_GRAPH_OK_V1;
+    } catch (...) { return AS_GRAPH_FAILED_V1; }
+}

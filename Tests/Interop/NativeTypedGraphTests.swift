@@ -18,6 +18,7 @@ final class NativeTypedGraphTests: XCTestCase {
     func testTypedManifestRunsAndRejectsOldEpochAndWrongFrame() throws {
         let graph = try NativeTypedGraph(manifest: manifest, bindings: bindings, deadlineNS: 1_000_000_000)
         XCTAssertNil(try graph.read("second"))
+        XCTAssertEqual(try graph.profile("second").samples, 0)
         let t = NativeTypedGraph.Stamp(stream: 1, domain: 2, sequence: 1, source: 100, mapped: 100, arrival: 101,
                                        uncertainty: 1)
         try graph.push(t, port: port, values: [1, 2, 3])
@@ -25,6 +26,11 @@ final class NativeTypedGraphTests: XCTestCase {
         XCTAssertEqual(row.stamp, t)
         XCTAssertEqual(row.stateNS, 100)
         XCTAssertEqual(row.values, [1, 2, 3])
+        let actual = try graph.profile("second")
+        XCTAssertEqual(actual.samples, 1)
+        XCTAssertGreaterThan(actual.maximumNS, 0)
+        XCTAssertLessThanOrEqual(actual.p95UpperNS, actual.p99UpperNS)
+        XCTAssertThrowsError(try graph.profile("missing"))
         XCTAssertThrowsError(try graph.push(t, port: port, values: [1, 2, 3]))
         XCTAssertNil(try graph.read("second"))
         XCTAssertEqual(try graph.read("second", historical: true)?.port, port)

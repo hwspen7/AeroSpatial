@@ -4,11 +4,12 @@ from dataclasses import dataclass, fields
 from math import isfinite
 from threading import Lock, local
 from typing import Callable
-from aerospatial_tools.native_abi import load_sdk
+from aerospatial_tools.native_abi import load_sdk, require_features
 
 
 SDK_TYPED_GRAPH = 1 << 5
 SDK_HOST_GRAPH_MODULES = 1 << 6
+SDK_GRAPH_PROFILE = 1 << 8
 
 
 @dataclass(frozen=True)
@@ -47,6 +48,10 @@ class _Port(c.Structure):
 
 class _Stamp(c.Structure):
     _fields_ = [(f.name,c.c_uint32 if i<2 else c.c_uint64) for i,f in enumerate(fields(Stamp))]
+
+
+class _RuntimeProfile(c.Structure):
+    _fields_=[(name,c.c_uint64) for name in ('samples','breaches','maximum_ns','p95_upper_ns','p99_upper_ns')]
 
 
 class _Binding(c.Structure):
@@ -327,6 +332,37 @@ class Graph:
         if status:
             raise GraphError(status)
         return _unpack(stamp,Stamp),_unpack(port,Port),tuple(values[:port.components]),state.value
+
+
+    def _profile(self,name):
+        handle=self._require()
+        raw=_name(name)
+        require_features(self._lib,SDK_GRAPH_PROFILE)
+        call=self._lib.as_graph_profile_v1
+        call.argtypes=[c.c_void_p,c.c_char_p,c.c_size_t,c.POINTER(_RuntimeProfile)]
+        call.restype=c.c_int
+        observed=_RuntimeProfile()
+        status=call(handle,raw,len(raw),c.byref(observed))
+        if status:
+            raise GraphError(status)
+        return {field:getattr(observed,field) for field,_ in _RuntimeProfile._fields_}
+
+    def profile(self,node):
+        """Actual native attempt latency; not a count of published outputs."""
+        _forbid_reentry()
+        with self._lock:
+            return self._profile(node)
+
+    def profile_report(self,nodes):
+        """A bounded, inert report for the optional loopback Studio profiler."""
+        _forbid_reentry()
+        if not isinstance(nodes,(list,tuple)) or not 1<=len(nodes)<=64:
+            raise ValueError('expected 1–64 distinct graph node identifiers')
+        if len({_name(name) for name in nodes})!=len(nodes):
+            raise ValueError('expected distinct graph node identifiers')
+        with self._lock:
+            rows=[dict(name=node,**{key:str(v) for key,v in self._profile(node).items()}) for node in nodes]
+        return dict(schema='aerospatial.graph-profile/1',nodes=rows)
 
 
 SDK_IMU_BRACKET = 1 << 7

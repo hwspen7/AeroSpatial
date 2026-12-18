@@ -205,6 +205,22 @@ public final class NativeTypedGraph {
         if status != 0 { throw Failure(status: status) }
     }
 
+    public struct RuntimeProfile: Equatable {
+        public let samples, breaches, maximumNS, p95UpperNS, p99UpperNS: UInt64
+    }
+
+    /// The C++ worker effort profile includes attempts, not accepted outputs.
+    public func profile(_ node: String) throws -> RuntimeProfile {
+        var snapshot = ASRuntimeReport()
+        let status = node.withCString { name in
+            as_graph_profile_v1(handle, name, node.utf8.count, &snapshot)
+        }
+        guard status == 0 else { throw Failure(status: status) }
+        return RuntimeProfile(samples: snapshot.samples, breaches: snapshot.breaches,
+                              maximumNS: snapshot.maximum_ns, p95UpperNS: snapshot.p95_upper_ns,
+                              p99UpperNS: snapshot.p99_upper_ns)
+    }
+
     public func read(_ node: String, historical: Bool = false) throws -> Output? {
         var s = ASGraphStampV1(), p = ASGraphPortV1(), state: UInt64 = 0
         var values = [Double](repeating: 0, count: 16)
