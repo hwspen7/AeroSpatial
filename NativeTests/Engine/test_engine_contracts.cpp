@@ -60,7 +60,12 @@ int main(int argc, char **argv) {
         REQUIRE(cue.report(&report) && report.breaches == 1 && report.samples == 5);
     }
     {
-        Engine a,b;
+        // This block checks isolation and progress, not a real-time bound.
+        // Shared CI runners can deschedule the workers across the 20 ms default.
+        // The blocked-worker case below separately enforces an explicit 5 ms deadline.
+        Limits isolation_limits;
+        isolation_limits.deadline_ns=1'000'000'000;
+        Engine a(isolation_limits), b(isolation_limits);
         auto m=estimator();
         setup(a,m); setup(b,m);
         REQUIRE(a.push(imu(1))==Result::ok);
@@ -74,6 +79,9 @@ int main(int argc, char **argv) {
         });
         for (int n=4;n<=20;++n) REQUIRE(b.push(imu(n))==Result::ok);
         concurrent.get();
+        Observation a_latest{}, b_latest{};
+        REQUIRE(a.latest("body",a_latest) && b.latest("body",b_latest));
+        REQUIRE(a_latest.stamp.sequence==20 && b_latest.stamp.sequence==20);
     }
     {
         Engine e;

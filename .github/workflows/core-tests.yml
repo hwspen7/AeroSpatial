@@ -190,11 +190,11 @@ jobs:
             -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=thread"
           cmake --build build-tsan --parallel 4 --target \
             test_bus_concurrency test_bus_budget_race test_work_queue \
-            test_resource_governor test_executor test_memory test_engine test_engine_contracts
+            test_resource_governor test_executor test_memory test_engine test_engine_contracts test_temporal_join
       - name: Run race checks with fail-on-race semantics
         env:
           TSAN_OPTIONS: halt_on_error=1 history_size=7
-        run: ctest --test-dir build-tsan --output-on-failure -R "native_(bus_concurrency|bus_budget_race|work_queue|resource_governor|executor|memory|engine)"
+        run: ctest --test-dir build-tsan --output-on-failure -R "native_(bus_concurrency|bus_budget_race|work_queue|resource_governor|executor|memory|engine|temporal_join)"
 
   native-soak:
     name: Native resource lifecycle and long-run memory regression

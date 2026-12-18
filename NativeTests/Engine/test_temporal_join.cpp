@@ -119,6 +119,73 @@ int main() {
         as_resource_governor_destroy(g);
     }
     {
+        auto schema=std::vector<JoinPort>{{1,2,feature},{3,3,imu,JoinPolicy::linear_imu}};
+        TemporalJoin join(schema,limits);
+        auto lo=sample(3,1,97,imu), hi=sample(3,2,105,imu);
+        hi.sample.values[0]=9;
+        REQUIRE(join.push(lo,imu,42)==JoinOffer::accepted);
+        REQUIRE(join.push(hi,imu,42)==JoinOffer::accepted);
+        REQUIRE(join.push(sample(1,1,100,feature),feature,42)==JoinOffer::accepted);
+        REQUIRE(join.push(sample(1,2,102,feature),feature,42)==JoinOffer::accepted);
+        REQUIRE(join.push(sample(1,3,105,feature),feature,42)==JoinOffer::accepted);
+        REQUIRE(join.push(sample(1,4,108,feature),feature,42)==JoinOffer::accepted);
+        JoinBatch result{};
+        REQUIRE(join.next(109,result)==JoinNext::empty);
+        REQUIRE(join.next(115,result)==JoinNext::joined && result.anchor_ns==100);
+        REQUIRE(result.worst_bound_ns==7 && !result.interpolated[0]);
+        REQUIRE(result.observations[1].stamp.mapped_ns==97 && result.observations[1].sample.values[0]==1);
+        REQUIRE(result.interpolated[1] && result.interpolated[1]->upper.stamp.sequence==2);
+        REQUIRE(result.interpolated[1]->at_anchor.values[0]==4);
+        REQUIRE(join.next(115,result)==JoinNext::joined && result.anchor_ns==102);
+        REQUIRE(result.interpolated[1] && result.interpolated[1]->at_anchor.values[0]==6);
+        REQUIRE(join.next(115,result)==JoinNext::joined && result.anchor_ns==105);
+        REQUIRE(!result.interpolated[1] && result.observations[1].stamp.sequence==2);
+        REQUIRE(join.next(118,result)==JoinNext::empty && join.stats().dropped_anchors==1);
+        REQUIRE(join.next(130,result)==JoinNext::empty && join.stats().queued==0);
+        for (uint64_t mode=0;mode<3;++mode) {
+            TemporalJoin bad(schema,limits);
+            REQUIRE(bad.push(sample(1,1,100,feature),feature,42)==JoinOffer::accepted);
+            REQUIRE(bad.push(sample(3,1,mode==1?99:97,imu),imu,42)==JoinOffer::accepted);
+            if(mode!=2)
+                REQUIRE(bad.push(sample(3,mode==0?3:2,105,imu),imu,42)==JoinOffer::accepted);
+            REQUIRE(bad.next(110,result)==JoinNext::empty && !result.interpolated[1]);
+            REQUIRE(bad.stats().dropped_anchors==1);
+        }
+        for(int mode=0;mode<3;++mode) {
+            auto invalid=schema;
+            auto restricted=limits;
+            if(mode==0) invalid[0].policy=JoinPolicy::linear_imu;
+            if(mode==1) invalid[1].schema=angles;
+            if(mode==2) restricted.capacity_per_port=1;
+            bool rejected=false;
+            try { TemporalJoin unsupported(invalid,restricted); } catch(const std::invalid_argument&) { rejected=true; }
+            REQUIRE(rejected);
+        }
+    }
+    {
+        // Persistent unequal rates: bounded memory, no relabelled endpoint,
+        // FIFO watermark progression and stable output over long replay.
+        TemporalJoin join({{1,2,feature},{3,3,imu,JoinPolicy::linear_imu}},limits);
+        JoinBatch result{};
+        for(uint64_t n=1;n<=4096;++n) {
+            const uint64_t start=n*25;
+            for(uint64_t k=0;k<3;++k) {
+                auto frame=sample(3,(n-1)*3+k+1,start+k*4,imu,0);
+                frame.sample.values[0]=double(k*4);
+                REQUIRE(join.push(frame,imu,42)==JoinOffer::accepted);
+            }
+            REQUIRE(join.push(sample(1,n,start+6,feature,0),feature,42)==JoinOffer::accepted);
+            REQUIRE(join.next(start+16,result)==JoinNext::joined);
+            REQUIRE(result.anchor_ns==start+6 && result.interpolated[1]);
+            REQUIRE(result.interpolated[1]->at_anchor.values[0]==6);
+            REQUIRE(result.worst_bound_ns==2);
+            REQUIRE(join.next(start+21,result)==JoinNext::empty);
+            REQUIRE(join.stats().queued==0);
+        }
+        REQUIRE(join.stats().joined==4096 && join.stats().dropped_anchors==0);
+        REQUIRE(join.stats().high_water==4);
+    }
+    {
         // Independent producers may arrive in any cross-stream order. A
         // closed watermark plus explicit tie breaking makes joins repeatable.
         TemporalJoin join(ports(),JoinLimits{32,42,10,100});
