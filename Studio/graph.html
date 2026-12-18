@@ -54,7 +54,12 @@ button[data-output] { cursor:grab }
 <label>Manifest draft<textarea id="draft" spellcheck="false"></textarea></label>
 <div class="controls"><button id="import" type="button">Import draft</button><button id="export" type="button">Download manifest</button></div>
 <label>Current validated structure<textarea id="manifest" readonly spellcheck="false"></textarea></label>
-<p>Structural checks do not verify installed implementations or edge compatibility. The native host applies those checks on startup.</p>
+<details id="contract-details"><summary>Validate with a host's typed contract</summary>
+<label>Host contract JSON<textarea id="host-contract" spellcheck="false"></textarea></label>
+<div class="controls"><button id="use-host-contract" type="button">Use host contract</button>
+<button id="clear-host-contract" type="button">Clear host contract</button></div></details>
+<p id="host-status" role="status" aria-live="polite"></p>
+<p>A contract checks types and routes in the editor. It is metadata only: the actual native host still checks the installed implementation, resources and startup hooks.</p>
 </section>
 </main>
 <script>
@@ -95,6 +100,78 @@ function validate(g) {
   }
   for(const name of g.nodes.keys()) visit(name);
 }
+function contract(text) {
+  if(text.length>1048576) throw Error("Host contract exceeds one MiB");
+  const c=JSON.parse(text), entries=c?.modules;
+  if(c?.schema!=="aerospatial.host-graph-contract/1"||!Array.isArray(entries)||entries.length<1||entries.length>256)
+    throw Error("Unsupported or empty host contract");
+  const lookup=new Map();
+  const port=a=>Array.isArray(a)&&a.length===5&&a.every(x=>Number.isInteger(x)&&x>=0&&x<=4294967295)
+    &&validPort([1,1,...a]);
+  for(const r of entries){
+    if(typeof r?.key!=="string"||!ident.test(r.key)||!Number.isInteger(r.version)||
+       r.version<1||r.version>4294967295||!["source","parents"].includes(r.mode)||
+       !Array.isArray(r.inputs)||r.inputs.length<1||r.inputs.length>63||
+       r.mode==="source"&&r.inputs.length!==1||!r.inputs.every(port)||!port(r.output))
+      throw Error("Invalid host module contract");
+    const key=r.key+"@"+r.version;
+    if(lookup.has(key)) throw Error("Duplicate host module contract");
+    lookup.set(key,r);
+  }
+  return lookup;
+}
+const samePort=(a,b)=>a.every((x,i)=>x===b[i]);
+function contractsFor(g,registry) {
+  if(!registry) return null;
+  const entries=new Map();
+  const streams=new Map(g.sources.map(s=>[s[0],s.slice(2)]));
+  for(const [name,n] of g.nodes){
+    const r=registry.get(n.impl+"@"+n.version);
+    if(!r)throw Error("Implementation/version not in the host contract: "+name);
+    entries.set(name,r);
+  }
+  let missing=0;
+  for(const [name,n] of g.nodes){
+    const r=entries.get(name);
+    if(r.mode==="source"){
+      if(n.parents.length)throw Error("Source module cannot accept parent edges: "+name);
+      for(const sid of n.routes.length?n.routes:streams.keys()) {
+        if(!samePort(streams.get(sid),r.inputs[0]))throw Error("Source type mismatch at "+name+" on stream "+sid);
+      }
+    }else{
+      if(n.parents.length>r.inputs.length)throw Error("Too many parent slots connected: "+name);
+      for(let i=0;i<n.parents.length;i++){
+        if(!samePort(entries.get(n.parents[i]).output,r.inputs[i]))
+          throw Error("Type mismatch at "+name+" parent slot "+(i+1));
+      }
+      missing+=r.inputs.length-n.parents.length;
+    }
+  }
+  if(missing)return missing;
+  const order=[],seen=new Set();
+  function visit(name){
+    if(seen.has(name))return;
+    for(const p of g.nodes.get(name).parents)visit(p);
+    seen.add(name);order.push(name);
+  }
+  for(const name of g.nodes.keys())visit(name);
+  const reachable=new Set();
+  for(const sid of streams.keys()){
+    const active=new Set();
+    for(const name of order){
+      const n=g.nodes.get(name);
+      if(n.routes.length&&!n.routes.includes(sid))continue;
+      if(n.parents.every(p=>active.has(p))){
+        active.add(name);reachable.add(name);
+      }else if(n.routes.length){
+        throw Error("Route to "+name+" lacks a parent on stream "+sid);
+      }
+    }
+    if(!active.size)throw Error("No module reachable from stream "+sid);
+  }
+  if(reachable.size!==g.nodes.size)throw Error("Some modules are unreachable");
+  return 0;
+}
 function parse(text) {
   if(text.length>262144||!/^[\x20-\x7e\n]+$/.test(text)||!text.endsWith("\n")) throw Error("Invalid V1 text or size");
   const lines=text.slice(0,-1).split("\n");
@@ -124,13 +201,15 @@ function serialize(g) {
     })].join("\n")+"\n";
 }
 let graph=parse("AeroSpatialGraph 1\nsource 1 2 6 3 6 17 1\nnode a input 1 0 0\nnode b relay 1 0 1 a\n");
-let from=null;
+let from=null, hostRegistry=null;
 function text(tag,value) { const e=document.createElement(tag); e.textContent=value; return e; }
 function status(msg,error=false) { $("status").textContent=msg; $("status").dataset.error=String(error); }
 function revise(fn) {
   try {
     const next=parse(serialize(graph));
-    fn(next); validate(next); graph=next;
+    fn(next); validate(next);
+    if(serialize(next).length>262144)throw Error("Manifest exceeds 256 KiB");
+    contractsFor(next,hostRegistry);graph=next;
     render(); status("Graph updated.");
   } catch(e) { status(e.message,true); }
 }
@@ -177,6 +256,9 @@ function render() {
   if(graph.nodes.has(previous[0])) $("parent").value=previous[0];
   if(graph.nodes.has(previous[1])) $("child").value=previous[1];
   $("manifest").value=serialize(graph);
+  const pending=contractsFor(graph,hostRegistry);
+  $("host-status").textContent=pending===null?"Structural validation only; no host contract selected.":
+    pending?"Waiting for "+pending+" typed parent slot(s).":"Declared host contracts matched (not a runtime guarantee).";
 }
 $("add-node").addEventListener("click",()=>revise(g=>{
   const name=$("node-name").value;
@@ -185,10 +267,18 @@ $("add-node").addEventListener("click",()=>revise(g=>{
 }));
 $("connect").addEventListener("click",()=>connect($("parent").value,$("child").value));
 $("import").addEventListener("click",()=>{
-  try { const next=parse($("draft").value); graph=next;render();status("Manifest imported."); }
+  try { const next=parse($("draft").value);contractsFor(next,hostRegistry);graph=next;render();status("Manifest imported."); }
   catch(e) { status(e.message,true); }
 });
+$("use-host-contract").addEventListener("click",()=>{
+  try{
+    const candidate=contract($("host-contract").value);
+    contractsFor(graph,candidate);hostRegistry=candidate;render();status("Host contract applied.");
+  }catch(e){status(e.message,true);}
+});
+$("clear-host-contract").addEventListener("click",()=>{hostRegistry=null;render();status("Host contract cleared.");});
 $("export").addEventListener("click",()=>{
+  if(contractsFor(graph,hostRegistry)>0){status("Waiting for missing typed parent slots; complete the draft before export.",true);return;}
   const url=URL.createObjectURL(new Blob([serialize(graph)],{type:"text/plain"}));
   const a=text("a","");a.href=url;a.download="aerospatial.graph";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 });

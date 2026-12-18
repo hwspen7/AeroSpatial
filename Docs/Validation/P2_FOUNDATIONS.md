@@ -494,3 +494,23 @@ the clocks or whether a real camera offered the required source timestamp.
 The legacy no-proof path remains compatible and does not receive the new
 provenance label. With no measured exposure data or raw synchronized IMU,
 physical metric capture remains unqualified.
+
+### Typed Studio graph authoring
+
+A trusted Python host can export inert descriptions of registered modules
+using `aerospatial_tools.graph_sdk.export_host_contract(modules)` and encode
+the result as JSON. It exports only name/version, source or ordered parent
+input types, and output type. It never imports a module or serializes/executes
+a callback. In Studio Graph, open **Validate with a host's typed contract**,
+paste the JSON, and apply it.
+
+With a contract selected, dragging between incompatible units, frame IDs,
+versions or port kinds leaves the last graph unchanged. Source routing and
+default routes are checked like the installed graph host; an incomplete
+draft can still be edited but cannot be downloaded as a validated graph.
+The final manifest stays in the existing native V1 format. Clearing the
+metadata restores the previous structural-only editor; the real native
+host always has the final word on available modules, resources and startup
+hooks. The browser smoke exercises invalid routes/edges and, when run
+with an installed SDK, executes the graph exported by the browser with
+trusted host test modules.

@@ -147,6 +147,38 @@ def _name(x):
     return raw
 
 
+def export_host_contract(modules):
+    """Export inert typed metadata for Studio; never serialize executable callbacks."""
+    if not 1<=len(modules)<=256:
+        raise ValueError('invalid host registry size')
+    def describe(port):
+        if not isinstance(port,Port):
+            raise TypeError('expected Port')
+        values=[_uint(getattr(port,field.name),32) for field in fields(Port)]
+        kind,components,unit,frame,version=values
+        permitted={(1,6,2),(2,4,0),(3,7,1),(4,3,3),(4,3,4),(5,3,5)}
+        if (not frame or not version or not (
+                (kind,components,unit) in permitted or kind==6 and 1<=components<=16 and unit==6)):
+            raise ValueError('invalid host port')
+        return values
+    result=[]
+    seen=set()
+    for entry in modules:
+        if not isinstance(entry,HostModule) or not callable(entry.process):
+            raise TypeError('expected a callable HostModule')
+        key=_name(entry.key).decode('ascii')
+        version=_uint(entry.version,32)
+        identifier=(key,version)
+        if (not version or identifier in seen or entry.input_mode not in ('source','parents')
+                or not 1<=len(entry.inputs)<=63 or entry.input_mode=='source' and len(entry.inputs)!=1):
+            raise ValueError('invalid or duplicate host contract')
+        seen.add(identifier)
+        result.append(dict(key=key,version=version,mode=entry.input_mode,
+                           inputs=[describe(port) for port in entry.inputs],output=describe(entry.output)))
+    return dict(schema='aerospatial.host-graph-contract/1',
+                modules=sorted(result,key=lambda r:(r['key'],r['version'])))
+
+
 class GraphError(ValueError):
     def __init__(self, code):
         self.code=code
