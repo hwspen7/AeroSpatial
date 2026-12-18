@@ -6,8 +6,10 @@ import struct
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from aerospatial_tools.feature_window import clock, solve
-from aerospatial_tools.visual_inertial import _transform, _vector
+from aerospatial_tools.feature_window import clock
+from aerospatial_tools.incremental_vio import CalibratedFrame, IncrementalVIO
+from aerospatial_tools.stereo_depth import rectified_depth
+from aerospatial_tools.visual_inertial import _vector
 from aerospatial_tools.dense_mesh import reconstruct
 
 
@@ -45,7 +47,11 @@ def tracks(images):
     for left,right in zip(images,images[1:]):
         p = points[-1]
         q,ok,_ = cv2.calcOpticalFlowPyrLK(left,right,p,None)
+        if q is None or ok is None:
+            raise ValueError('lost forward tracks')
         back,valid,_ = cv2.calcOpticalFlowPyrLK(right,left,q,None)
+        if back is None or valid is None:
+            raise ValueError('lost backward tracks')
         x,y = q[:,0].T
         mask &= ((ok.ravel()>0) & (valid.ravel()>0) & (np.linalg.norm((p-back)[:,0],axis=1)<.7)
                  & (x>=0) & (y>=0) & (x<right.shape[1]) & (y<right.shape[0]))
@@ -88,41 +94,61 @@ def replay(clip, sidecar):
     k = _vector(sidecar['intrinsics'],4)
     if min(k[:2]) < 1 or not np.array_equal(sidecar['resolution_wh'],images[0].shape[::-1]):
         raise ValueError('invalid or mismatched calibration')
-    if 'depth_m' not in sidecar:
+    stereo_fields = {'right_luma', 'right_exposure_ns', 'right_uncertainty_ns', 'stereo_baseline_m'}
+    stereo = stereo_fields.intersection(sidecar.keys())
+    if stereo and (stereo != stereo_fields or 'depth_m' in sidecar):
+        raise ValueError('provide exactly one complete depth source')
+    if 'depth_m' not in sidecar and not stereo:
         edges = [relative(tracks(images[i:i+2]),k) for i in range(len(images)-1)]
         return dict(product='relative-camera-edges',metric=False,calibration=str(version),
                     receipt_ns=list(map(str,receipts)),edges=edges),None
-    depth = sidecar['depth_m']
     t = clock(sidecar['exposure_ns'],4096)
     if str(sidecar['clock_domain']) != 'host-monotonic' or len(t) != len(images) or np.any(t > receipts):
         raise ValueError('exposure must be mapped into the receipt clock and precede delivery')
-    ext = np.array([_transform(m) for m in sidecar['body_from_camera']])
-    errors = np.asarray(sidecar['uncertainty_ns'])
-    if (len(t) != len(images) or len(ext) != len(t) or errors.shape != t.shape
-            or depth.shape != (len(t),*images[0].shape) or depth.dtype.kind != 'f'
+    ext, errors = np.asarray(sidecar['body_from_camera']), np.asarray(sidecar['uncertainty_ns'])
+    if (ext.shape != (len(t), 4, 4) or errors.shape != t.shape
+            or errors.dtype.kind not in 'iu' or np.any(errors < 0)
+            or np.any(errors > 2_000_000) or np.any(errors[:-1].astype(np.int64) + errors[1:].astype(np.int64) >= np.diff(t))
             or str(sidecar['imu_mount']) != 'aircraft-body'):
-        raise ValueError('per-frame calibration, aligned depth and aircraft IMU required')
-    body = _transform(sidecar['enu_from_body0'])
-    velocity = _vector(sidecar['velocity0'],3)
-    bias = _vector(sidecar['bias0'],6)
-    imu_ns,imu = sidecar['imu_ns'],sidecar['imu']
-    first = np.linalg.inv(body @ ext[0])
+        raise ValueError('per-frame calibration and aircraft IMU required')
+    if stereo:
+        right_t = clock(sidecar['right_exposure_ns'], 4096)
+        right_error = np.asarray(sidecar['right_uncertainty_ns'])
+        if (len(right_t) != len(t) or right_error.shape != t.shape
+                or right_error.dtype.kind not in 'iu' or np.any(right_error < 0)
+                or np.any(right_error > 2_000_000)
+                or np.any(np.abs(right_t-t) > 2_000_000 - errors.astype(np.int64) - right_error.astype(np.int64))):
+            raise ValueError('stereo exposures are not synchronized')
+        baseline = np.asarray(sidecar['stereo_baseline_m'])
+        if baseline.shape or baseline.dtype.kind != 'f':
+            raise ValueError('stereo baseline must be a scalar in meters')
+        right = np.asarray(sidecar['right_luma'])
+        if (right.shape != (len(t), *images[0].shape) or right.dtype != np.uint8
+                or right.size > 64 * 1024**2):
+            raise ValueError('incompatible or oversized right stereo images')
+        depth = np.array([rectified_depth(l, r, fx=k[0], baseline_m=float(baseline))
+                          for l, r in zip(images, right)])
+        scale = 'calibrated-stereo-baseline-m'
+    else:
+        depth = np.asarray(sidecar['depth_m'])
+        scale = 'aligned-depth-m'
+    if depth.shape != (len(t), *images[0].shape) or depth.dtype.kind != 'f':
+        raise ValueError('aligned depth required')
+    def frame(i):
+        return CalibratedFrame(receipts[i], t[i], errors[i], images[i], ext[i], depth[i])
+
+    stream = IncrementalVIO(k, frame(0), sidecar['enu_from_body0'], sidecar['velocity0'],
+                            sidecar['bias0'], tracks)
+    imu_ns, imu = sidecar['imu_ns'], sidecar['imu']
     poses, windows = [np.eye(4)], []
-    for i in range(0,len(t)-1,5):
-        part = slice(i,i+6)
-        uv = tracks(images[part])
-        x,y = np.rint(uv[0]).astype(int).T
-        z = depth[i,y,x]
-        good = (z>=.05) & (z<=100.)
-        result = solve(t[part],uv[:,good],z[good],k,ext[part],imu_ns,imu,body,velocity,bias,
-                       uncertainty_ns=errors[part])
-        poses.extend((first @ result.bodies @ ext[part])[1:])
-        body,velocity,bias = result.bodies[-1],result.velocities[-1],result.bias
-        windows.append(dict(inliers=result.inliers,pixel_rms=result.pixel_rms,bias=bias.tolist()))
+    for i in range(0, len(t)-1, 5):
+        new, result = stream.advance([frame(j) for j in range(i+1, min(i+6, len(t)))], imu_ns, imu)
+        poses.extend(new)
+        windows.append(dict(inliers=result.inliers, pixel_rms=result.pixel_rms, bias=result.bias.tolist()))
     trajectory = [dict(time=str(stamp),receipt_ns=str(receipt),xyz=m[:3,3].tolist(),
                        rotation=m[:3,:3].ravel().tolist()) for stamp,receipt,m in zip(t,receipts,poses)]
     scene = dict(schema=1,frame='first-sensor-meters',metric=True,product='feature-inertial',
-                 scale='aligned-depth-m',calibration=str(version),trajectory=trajectory,windows=windows)
+                 scale=scale,calibration=str(version),trajectory=trajectory,windows=windows)
     step = max(2,int(np.ceil(np.sqrt(images[0].size/80000))))
     mesh = reconstruct(scene,zip(map(int,t),depth),k,step=step)
     return scene,mesh

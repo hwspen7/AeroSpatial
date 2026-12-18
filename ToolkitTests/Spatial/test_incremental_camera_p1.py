@@ -1,0 +1,172 @@
+"""Regression coverage for incremental VIO and independent stereo scale."""
+from pathlib import Path
+import importlib.util
+import struct
+import tempfile
+import unittest
+
+try:
+    import numpy as np
+    import scipy
+except ImportError as exc:
+    raise unittest.SkipTest('requires mapping extras') from exc
+
+from aerospatial_tools.camera_replay import replay
+from aerospatial_tools.incremental_vio import CalibratedFrame, IncrementalVIO
+from aerospatial_tools.stereo_depth import rectified_depth
+
+
+class IncrementalCameraTests(unittest.TestCase):
+    def setUp(self):
+        self.k = np.array([150., 150., 96., 64.])
+        self.eye = np.eye(4)
+        self.world = np.random.default_rng(12).uniform([-.8, -.5, 2], [.8, .5, 4], (50, 3))
+        self.times = 1 + np.arange(8)*100_000_000
+        self.samples = 1 + np.arange(71)*10_000_000
+        self.imu = np.tile([0., 0., 9.80665, 0., 0., 0.], (len(self.samples), 1))
+
+    def project(self, index):
+        xyz = self.world - [index*.02, 0, 0]
+        return xyz[:, :2]/xyz[:, 2, None]*self.k[:2]+self.k[2:]
+
+    def frame(self, i):
+        im = np.full((128, 192), i, np.uint8)
+        z = np.full(im.shape, np.nan)
+        x, y = np.rint(self.project(i)).astype(int).T
+        # Pixel collisions are eliminated from the synthetic observations.
+        keep = self.indices(i)
+        z[y[keep], x[keep]] = self.world[keep, 2]
+        return CalibratedFrame(self.times[i]+500, self.times[i], 200, im, self.eye, z)
+
+    def indices(self, i):
+        xy = np.rint(self.project(i)).astype(int)
+        _, ids, count = np.unique(xy, axis=0, return_index=True, return_counts=True)
+        return ids[count==1]
+
+    def track(self, images):
+        ids = [int(im[0, 0]) for im in images]
+        return np.array([self.project(i)[self.indices(ids[0])] for i in ids])
+
+    def test_multiple_batches_preserve_origin_and_report_each_frame_once(self):
+        first = self.frame(0)
+        engine = IncrementalVIO(self.k, first, self.eye, [.2, 0, 0], np.zeros(6), self.track)
+        first.depth_m[:] = np.nan
+        first.image[:] = 10
+        early, _ = engine.advance([self.frame(i) for i in range(1, 6)], self.samples, self.imu)
+        late, _ = engine.advance([self.frame(i) for i in range(6, 8)], self.samples, self.imu)
+        np.testing.assert_allclose(np.concatenate([early, late])[:, 0, 3],
+                                   np.arange(1, 8)*.02, atol=2e-6)
+
+    def test_missing_imu_and_duplicate_batches_do_not_advance_state(self):
+        engine = IncrementalVIO(self.k, self.frame(0), self.eye, [.2, 0, 0], np.zeros(6), self.track)
+        frame = self.frame(1)
+        with self.assertRaisesRegex(ValueError, 'inertial coverage'):
+            engine.advance([frame], self.samples[1:], self.imu[1:])
+        p, _ = engine.advance([frame], self.samples, self.imu)
+        self.assertAlmostEqual(p[0, 0, 3], .02, places=6)
+        with self.assertRaisesRegex(ValueError, 'ordering'):
+            engine.advance([frame], self.samples, self.imu)
+        with self.assertRaisesRegex(ValueError, 'one to five'):
+            engine.advance([self.frame(2)]*6, self.samples, self.imu)
+        p, _ = engine.advance([self.frame(2)], self.samples, self.imu)
+        self.assertAlmostEqual(p[0, 0, 3], .04, places=6)
+
+    @unittest.skipUnless(importlib.util.find_spec('cv2'), 'requires OpenCV')
+    def test_stereo_scale_and_replay_provenance(self):
+        left = np.random.default_rng(5).integers(0, 256, (128, 192), np.uint8)
+        right = np.zeros_like(left)
+        disparity = 12
+        right[:, :-disparity] = left[:, disparity:]
+        baseline = .16
+        z = rectified_depth(left, right, fx=self.k[0], baseline_m=baseline)
+        self.assertTrue(np.isnan(z[:, :disparity]).all())
+        self.assertGreater(np.count_nonzero(np.isfinite(z)), z.size // 5)
+        self.assertAlmostEqual(float(np.nanmedian(z)), 2., places=2)
+        z2 = rectified_depth(left, right, fx=self.k[0], baseline_m=baseline*2)
+        np.testing.assert_allclose(z2[np.isfinite(z)], 2*z[np.isfinite(z)])
+        times = self.times[:3]
+        with tempfile.TemporaryDirectory() as tmp:
+            clip = Path(tmp)/'left.asluma'
+            with clip.open('wb') as f:
+                for t in times:
+                    f.write(struct.pack('<8sQQQ', b'ASLUMA01', int(t)+500, 192, 128))
+                    f.write(left.tobytes())
+            inputs = dict(calibration='synthetic-stereo-v1', resolution_wh=[192, 128], intrinsics=self.k,
+                          receipt_ns=times+500, exposure_ns=times, uncertainty_ns=np.array([200]*3),
+                          clock_domain='host-monotonic', imu_mount='aircraft-body',
+                          imu_ns=self.samples, imu=self.imu,
+                          enu_from_body0=self.eye, velocity0=np.zeros(3), bias0=np.zeros(6),
+                          body_from_camera=np.repeat(self.eye[None], len(times), axis=0),
+                          right_exposure_ns=times, right_uncertainty_ns=np.full(len(times), 200),
+                          stereo_baseline_m=baseline,
+                          right_luma=np.repeat(right[None], len(times), axis=0))
+            scene, mesh = replay(clip, inputs)
+            self.assertEqual(len(scene['trajectory']), 3)
+            self.assertEqual(scene['scale'], 'calibrated-stereo-baseline-m')
+            self.assertTrue(scene['metric'])
+            self.assertIsNotNone(mesh)
+            with self.assertRaisesRegex(ValueError, 'not synchronized'):
+                replay(clip, dict(inputs, right_exposure_ns=times+3_000_000))
+            with self.assertRaisesRegex(ValueError, 'not synchronized'):
+                replay(clip, dict(inputs, right_uncertainty_ns=np.full(len(times), 2_000_000)))
+            with self.assertRaisesRegex(ValueError, 'exactly one'):
+                replay(clip, dict(inputs, depth_m=np.ones((3, 128, 192))))
+            del inputs['right_exposure_ns']
+            with self.assertRaisesRegex(ValueError, 'exactly one'):
+                replay(clip, inputs)
+
+    @unittest.skipUnless(importlib.util.find_spec('cv2'), 'requires OpenCV')
+    def test_worker_emits_and_can_retry_before_end_of_stream(self):
+        import json
+        import queue
+        import subprocess
+        import sys
+        import threading
+
+        image = np.random.default_rng(9).integers(0, 256, (128, 192), np.uint8)
+        t = self.times[:2]
+
+        def frames(index):
+            return dict(receipt_ns=t[index:index+1]+500, exposure_ns=t[index:index+1],
+                        uncertainty_ns=np.array([200]), luma=image[None],
+                        body_from_camera=self.eye[None],
+                        depth_m=np.full((1, 128, 192), 2., dtype=np.float32))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            initial = folder/'initial.npz'
+            np.savez(initial, **frames(0), clock_domain='host-monotonic',
+                     imu_mount='rig-body', calibration='worker-v1', intrinsics=self.k,
+                     enu_from_body0=self.eye, velocity0=np.zeros(3), bias0=np.zeros(6))
+            for name, stamps, imu in (('bad', self.samples[1:], self.imu[1:]),
+                                       ('good', self.samples, self.imu)):
+                np.savez(folder/(name+'.npz'), **frames(1), calibration='worker-v1',
+                         imu_ns=stamps, imu=imu)
+
+            (folder/'damaged.npz').write_bytes(b'PK\x03\x04bad archive')
+            with subprocess.Popen([sys.executable, '-m', 'aerospatial_tools.camera_stream',
+                                   str(initial), str(folder)], text=True, stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+                pending = queue.Queue()
+                reader = threading.Thread(target=lambda: [pending.put(line) for line in child.stdout],
+                                          daemon=True)
+                reader.start()
+                try:
+                    for name, state in [('damaged', 'rejected'), ('bad', 'rejected'),
+                                        ('good', 'accepted'), ('good', 'rejected')]:
+                        child.stdin.write(name+'.npz\n')
+                        child.stdin.flush()
+                        message = json.loads(pending.get(timeout=15))
+                        self.assertEqual(message['status'], state)
+                        if state == 'accepted':
+                            self.assertEqual(message['exposure_ns'], [str(t[1])])
+                            self.assertGreaterEqual(message['inliers'], 12)
+                finally:
+                    child.stdin.close()
+                    try:
+                        child.wait(timeout=10)
+                    except subprocess.TimeoutExpired:
+                        child.kill()
+                        child.wait(timeout=10)
+                    reader.join(timeout=5)
+                self.assertEqual(child.returncode, 0, child.stderr.read())
