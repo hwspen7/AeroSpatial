@@ -71,3 +71,14 @@ OK
 Exact remote executions: [Foundation](https://github.com/hwspen7/AeroSpatial/actions/runs/50381996214),
 [iPhone simulator](https://github.com/hwspen7/AeroSpatial/actions/runs/50381996202),
 [DJI compilation](https://github.com/hwspen7/AeroSpatial/actions/runs/50381996217).
+
+The exact Foundation candidate failed before unit tests on
+`python Scripts/check-layout.py`:
+
+```text
+ERROR: Overcrowded folder: ToolkitTests/DeveloperContracts has 13 files (limit 12)
+```
+
+The first local layout check used the unstaged file set. The correction moves
+the retirement tests into the existing storage suite and adjusts the exact
+invocation. The file limit and all test assertions are unchanged.
