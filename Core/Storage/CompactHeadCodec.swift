@@ -37,6 +37,7 @@ public extension SpatialBus {
               let payload = CompactHeadCodec.encode(head) else { return false }
         let quality: SpatialQuality = simulated ? [.valid, .simulated] : [.valid]
         return publish(stream: .head, timestampNanoseconds: stamp,
+                       clockDomain: Self.headClockDomain(simulated: simulated),
                        kind: CompactHeadCodec.messageKind,
                        quality: quality, payload: payload) == 0
     }

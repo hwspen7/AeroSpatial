@@ -7,13 +7,18 @@ public extension SpatialBus {
         return UInt64(uptime * 1e9)
     }
 
+    /// Head sample provenance is independent of the selected wire encoding.
+    internal static func headClockDomain(simulated: Bool) -> UInt32 {
+        simulated ? SensorClock.host : SensorClock.headphones
+    }
+
     @discardableResult
     func publish(head: HeadSample, simulated: Bool = false) -> Bool {
         guard head.pose.isFinite, let timestamp = Self.uptimeNanoseconds(head.uptime),
               let bytes = try? JSONEncoder().encode(head) else { return false }
         let quality: SpatialQuality = simulated ? [.valid, .simulated] : [.valid]
         return publish(stream: .head, timestampNanoseconds: timestamp,
-                       clockDomain: simulated ? SensorClock.host : SensorClock.headphones,
+                       clockDomain: Self.headClockDomain(simulated: simulated),
                        quality: quality, payload: bytes) == 0
     }
 

@@ -1,3 +1,4 @@
+import Foundation
 import XCTest
 @testable import AeroSpatialCore
 
@@ -17,5 +18,32 @@ final class CompactHeadTests: XCTestCase {
         let event = try XCTUnwrap(subscription.next())
         XCTAssertEqual(event.kind, CompactHeadCodec.messageKind)
         XCTAssertEqual(CompactHeadCodec.decode(event.payload), sample)
+    }
+    func testHeadClockAndQualityAgreeAcrossEncodings() throws {
+        let bus = try SpatialBus()
+        let subscription = try XCTUnwrap(bus.subscribe(.head, latest: false))
+        for (simulated, domain, uptime) in [
+            (false, SensorClock.headphones, 12.25),
+            (true, SensorClock.host, 16.5)
+        ] {
+            let sample = HeadSample(uptime: uptime,
+                                    pose: HeadPose(yaw: 10, pitch: -20, roll: 5))
+            XCTAssertTrue(bus.publish(head: sample, simulated: simulated))
+            XCTAssertTrue(bus.publishCompact(head: sample, simulated: simulated))
+            let json = try XCTUnwrap(subscription.next())
+            let compact = try XCTUnwrap(subscription.next())
+            XCTAssertEqual(json.clockDomain, domain)
+            XCTAssertEqual(compact.clockDomain, domain)
+            let timestamp = try XCTUnwrap(SpatialBus.uptimeNanoseconds(uptime))
+            XCTAssertEqual(json.timestampNanoseconds, timestamp)
+            XCTAssertEqual(compact.timestampNanoseconds, timestamp)
+            let expectedQuality: SpatialQuality = simulated ? [.valid, .simulated] : [.valid]
+            XCTAssertEqual(json.quality, expectedQuality)
+            XCTAssertEqual(compact.quality, expectedQuality)
+            XCTAssertEqual(json.kind, 0)
+            XCTAssertEqual(compact.kind, CompactHeadCodec.messageKind)
+            XCTAssertEqual(try JSONDecoder().decode(HeadSample.self, from: json.payload), sample)
+            XCTAssertEqual(CompactHeadCodec.decode(compact.payload), sample)
+        }
     }
 }
