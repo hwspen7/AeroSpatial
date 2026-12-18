@@ -11,7 +11,7 @@ from math import isfinite
 from time import perf_counter_ns
 
 from .model_catalog import ModelArtifact, ModelCatalog
-from aerospatial_tools.process_memory import ResidentMemoryGuard
+from aerospatial_tools.process_memory import resident_memory_guard
 
 
 @dataclass(frozen=True)
@@ -30,7 +30,8 @@ class VerifiedONNXRunner:
     def __init__(self, catalog: ModelCatalog, artifact: ModelArtifact, *,
                  channels: int, height: int, width: int,
                  max_output_elements: int = 1_000_000,
-                 maximum_inference_ms: float = 1000.0, max_rss_bytes: int | None = None):
+                 maximum_inference_ms: float = 1000.0, max_rss_bytes: int | None = None,
+                 rss_scope: str = 'process'):
         if (artifact.backend != 'onnx' or
             type(channels) is not int or channels not in (1, 3) or
             type(height) is not int or type(width) is not int or
@@ -39,7 +40,7 @@ class VerifiedONNXRunner:
             type(max_output_elements) is not int or not 1 <= max_output_elements <= 20_000_000 or
             not isfinite(maximum_inference_ms) or not 1 <= maximum_inference_ms <= 60000):
             raise ValueError('invalid trusted ONNX deployment limits')
-        self._rss = None if max_rss_bytes is None else ResidentMemoryGuard(max_rss_bytes)
+        self._rss = resident_memory_guard(max_rss_bytes,rss_scope)
         self._check_rss()
         if not catalog.verify(artifact):
             raise ValueError('model digest mismatch')

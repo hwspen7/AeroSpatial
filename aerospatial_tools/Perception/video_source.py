@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 import math
 
-from aerospatial_tools.process_memory import ResidentMemoryGuard
+from aerospatial_tools.process_memory import resident_memory_guard
 
 
 @dataclass(frozen=True)
@@ -24,7 +24,8 @@ class DecodedFrame:
 
 class VideoFileSource:
     def __init__(self, path: str | Path, *, maximum_pixels: int = 4096 * 2160,
-                 maximum_frames: int = 50_000, max_rss_bytes: int | None = None):
+                 maximum_frames: int = 50_000, max_rss_bytes: int | None = None,
+                 rss_scope: str = 'process'):
         if type(maximum_pixels) is not int or not 1 <= maximum_pixels <= 100_000_000:
             raise ValueError('invalid pixel budget')
         if type(maximum_frames) is not int or not 1 <= maximum_frames <= 1_000_000:
@@ -34,7 +35,7 @@ class VideoFileSource:
             raise FileNotFoundError(self.path)
         self.maximum_pixels = maximum_pixels
         self.maximum_frames = maximum_frames
-        self._rss = None if max_rss_bytes is None else ResidentMemoryGuard(max_rss_bytes)
+        self._rss = resident_memory_guard(max_rss_bytes,rss_scope)
 
     def _check_rss(self):
         if self._rss is not None:

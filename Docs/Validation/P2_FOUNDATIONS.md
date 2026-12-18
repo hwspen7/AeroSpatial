@@ -49,7 +49,7 @@ inference hosts can provide the same `max_rss_bytes` to `MetricMap`,
 `VideoFileSource` and `VerifiedONNXRunner`. Install the matching `mapping`
 or `vision` extra for the process reader. If the OS measurement is not
 available, an enabled guard fails closed. Metric refinement applies the
-threshold inside a child process too; this is per-process, not a sum.
+threshold inside its child solver too; that local guard stays per-process.
 
 A rejected trial never replaces the accepted camera anchor. The last durable
 check runs after the SQL row is staged but before commit. An over-budget map
@@ -58,6 +58,18 @@ durable commit, once initiated, is not converted into a rejected reply.
 Real decoder and CPU inference tests pin actual pages, reject under pressure
 and retry. The guard is cooperative: an allocation can overshoot between
 checks. It cannot bound kernel/driver memory, actual VRAM, or mobile power.
+
+For hosts that own decoder, inference or mapping subprocesses, use
+`--rss-scope tree --max-rss-mib 512` on the live camera worker or
+`rss_scope="tree", max_rss_bytes=...` on the supported Python classes.
+The opt-in sums actual current RSS for the current process and its bounded
+visible descendant set. It compares membership and process identities on
+both sides of the measurement and fails closed on unresolved churn,
+unavailable measurements or excessive descendants. A separate map solver
+also keeps its individual pre/post checks. The tree sum is conservative:
+shared pages can be counted twice, a detached process is not included,
+and a short peak between admission checks can be missed. It is not a
+kernel-enforced process-tree cap or an accelerator memory claim.
 
 ### CPU/CUDA scheduling and device qualification
 
