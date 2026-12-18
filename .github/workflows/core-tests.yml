@@ -504,4 +504,4 @@ jobs:
           PYTHONPATH: .
         run: |
           python -m pip install ".[mapping,privacy]"
-          python -m unittest ToolkitTests.DeveloperContracts.test_camera_retirement -v
+          python -m unittest ToolkitTests.Storage.test_camera_retirement -v
