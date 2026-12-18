@@ -102,6 +102,11 @@ extension DashboardView {
                     .font(.caption).foregroundStyle(.secondary)
             }
             if let video = model.videoPacketPublisher?.snapshot() {
+                Toggle("Capture private grayscale clip (256 MiB limit)", isOn: $model.captureLuma)
+                    .disabled(!model.aircraft.connected)
+                if !model.captureLuma, let url = model.clipURL {
+                    ShareLink("Export grayscale video with host receipt times", item: url)
+                }
                 Toggle("Classify video locally", isOn: $model.classifyVideo)
                     .disabled(!model.aircraft.connected)
                 let analysis = model.perception.snapshot()

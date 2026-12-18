@@ -179,3 +179,19 @@ extension IntegrationTests {
         XCTAssertEqual(pipeline.snapshot().epoch, 2)
     }
 }
+
+extension IntegrationTests {
+    func testProtectedClipWireFormat() throws {
+        let header = LumaCapture.header(0x0102, width: 2, height: 3)
+        XCTAssertEqual(header.count, 32)
+        XCTAssertEqual(header.prefix(8), Data("ASLUMA01".utf8))
+        XCTAssertEqual(Array(header[8..<10]), [2, 1])
+        XCTAssertEqual(header[16], 2)
+        XCTAssertEqual(header[24], 3)
+        let capture = LumaCapture()
+        let path = try capture.start()
+        defer { try? FileManager.default.removeItem(at: path) }
+        capture.interrupt()
+        XCTAssertEqual(capture.stop(), 1)
+    }
+}

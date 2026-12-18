@@ -2,6 +2,12 @@ import Foundation
 
 @MainActor
 extension AppModel {
+    func sessionVideoCounters() -> [UInt64] {
+        let accepted = decodedFrameEvidence.snapshot().accepted
+        let decode = videoDecoder.snapshot()
+        return [accepted, decode.decoded, decode.submitted, videoPacketPublisher?.snapshot().accessUnits ?? 0]
+    }
+
     /// Explicit user-controlled export. Never includes media, GPS, secret app
     /// keys, absolute wall time or persistent device identifiers.
     func prepareDeviceDiagnosticSummary() {
@@ -11,9 +17,11 @@ extension AppModel {
         let decodeReport = decodeLatency?.report()
         let inference = perception.snapshot()
         let clock = controlCadence?.diagnostic()
+        let window = profile.report
         let report: [String: Any] = [
             "schema": 1,
-            "session_profile": profile.report,
+            "session_profile": window,
+            "window_id": window["window_id"] ?? "",
             "host_clock_domain": 2,
             "pair_skew_s": pairedSkew ?? -1,
             "maximum_pair_skew_s": 0.25,

@@ -46,7 +46,7 @@ def audit(record: object) -> list[str]:
             problems.append("Decoded pixel buffers exceed submitted access units")
     for key in ("queue_p95_ms", "decode_p95_ms", "decode_p99_ms", "peak_rss_mb"):
         value = record.get(key)
-        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0 or (key == "peak_rss_mb" and value == 0):
             problems.append(f"Missing or non-finite measured value: {key}")
     if isinstance(record.get("decode_p95_ms"), (int, float)) and isinstance(record.get("decode_p99_ms"), (int, float)):
         if record["decode_p99_ms"] < record["decode_p95_ms"]:
@@ -93,7 +93,7 @@ def main() -> int:
         return 2
     if not args.log:
         print("Structural check only. Raw log digest was not verified.")
-    print("EVIDENCE CHECK PASSED: required bench observations were supplied.")
+    print(json.dumps(dict(structure=True, digest_matched=bool(args.log), performance=None, attestation=False)))
     print("This is not proof of measurement authenticity, flightworthiness, or calibrated SLAM.")
     return 0
 

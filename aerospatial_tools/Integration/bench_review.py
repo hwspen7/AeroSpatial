@@ -23,9 +23,20 @@ def check_profile(data, minimum_seconds):
             or data.get('headphone_motion_active') is not True or not isinstance(p, dict)
             or data.get('evidence_class') != 'device_observation_not_attestation'):
         raise ValueError('connected DJI and headphone observations required')
-    for key in ('decoded_frames_accepted', 'decoder_decoded', 'complete_access_units'):
+    keys = ('decoded_frames_accepted', 'decoder_decoded', 'decoder_submitted', 'complete_access_units')
+    for key in keys:
         if type(data.get(key)) is not int or data[key] < 30:
             raise ValueError('insufficient video observations')
+    if not isinstance(p.get('window_id'), str) or not p['window_id'].strip() or data.get('window_id') != p['window_id']:
+        raise ValueError('missing or mixed sampling windows')
+    start, end = p.get('video_start'), p.get('video_end')
+    for row in (start, end, [data[k] for k in keys]):
+        if (not isinstance(row, list) or len(row) != 4 or
+                any(type(n) is not int or not 0 <= n < 2**64 for n in row) or row != sorted(row)):
+            raise ValueError('inconsistent video counters')
+    delta = [b-a for a,b in zip(start,end)]
+    if (delta != sorted(delta) or delta[0] < 30 or any(n > data[k] for n,k in zip(end,keys))):
+        raise ValueError('video counts do not cover the sampling window')
     counts = p.get('thermal_samples')
     if (not isinstance(counts, list) or len(counts) != 4 or
             any(type(n) is not int or n < 0 for n in counts) or
@@ -38,10 +49,17 @@ def check_profile(data, minimum_seconds):
             or not number(p.get('mean_cpu_cores'), 0, 1024)
             or not number(p.get('process_peak_rss_bytes'), 1, 2**50)):
         raise ValueError('incomplete profile or sampling interruption')
+    if (type(p.get('video_intervals')) is not int or p['video_intervals'] != total-1
+            or type(p.get('video_interruptions')) is not int or p['video_interruptions'] != 0
+            or not total-1 <= delta[0] <= 240*duration
+            or type(p['process_peak_rss_bytes']) is not int):
+        raise ValueError('missing or inconsistent video intervals')
     for key in ('paired_fresh_samples', 'fresh_gimbal_samples'):
         if type(p.get(key)) is not int or not .95*total <= p[key] <= total:
             raise ValueError('insufficient fresh samples for ' + key)
-    return dict(seconds=duration, samples=total, hot_samples=sum(counts[2:]),
+    return dict(structure=True, attestation=False, provenance_reviewed=False,
+                performance=(counts[3] == 0 and delta[0] >= .95*delta[2]),
+                window_id=p['window_id'], video_counts=delta, seconds=duration, samples=total, hot_samples=sum(counts[2:]),
                 peak_rss_bytes=p['process_peak_rss_bytes'], mean_cpu_cores=p['mean_cpu_cores'])
 
 
@@ -51,6 +69,7 @@ def check_response(path, *, tolerance_deg, deadline_s):
         raise ValueError('invalid review limits')
     session, last_time, latest, pending, ended = None, -1, None, None, False
     completed, max_age, max_error = 0, 0., 0.
+    armed, head, used, ack, settled = False, None, set(), None, 0
     for index, event in enumerate(read_events(path)):
         if index == 0:
             if event.kind != 'session_start' or not event.session_id:
@@ -65,49 +84,62 @@ def check_response(path, *, tolerance_deg, deadline_s):
             raise ValueError('source change, simulator or command failure')
         if event.kind in ('telemetry', 'gimbal_command', 'gimbal_ack') and event.source != 'dji':
             raise ValueError('DJI records required')
-        if event.kind == 'gimbal_command':
-            target = values.get('target_pitch')
-            if (pending or not number(target, -85, 0) or latest is None or last_time-latest[0] > .5
+        if pending and last_time - pending[0] > deadline_s:
+            raise ValueError('missed confirmation deadline')
+        if event.kind == 'arm':
+            if armed or event.source != 'app':
+                raise ValueError('ambiguous authorization')
+            armed = True
+        elif event.kind == 'head':
+            stamp = values.get('sensor_uptime')
+            if (event.source != 'airpods' or not number(stamp, max(0, last_time-.4), last_time)
+                    or (head is not None and stamp <= head)
+                    or not all(number(values.get(k), -360, 360) for k in ('yaw','pitch','roll'))):
+                raise ValueError('invalid independent motion sample')
+            head = stamp
+        elif event.kind == 'gimbal_command':
+            target, issued = values.get('target_pitch'), values.get('command_uptime')
+            identity = values.get('generation'), values.get('ticket')
+            if (not armed or pending or not number(target, -85, 0)
+                    or not all(number(n, 0, 2**53-1) and int(n) == n for n in identity)
+                    or identity in used or not number(issued, last_time-.05, last_time)
+                    or latest is None or not 0 <= issued-latest[0] <= .5
                     or abs(latest[1]-target) <= 2*tolerance_deg
-                    or not number(values.get('head_timestamp'), last_time-.4, last_time)):
-                raise ValueError('isolated pitch step and fresh baseline required')
-            pending = (last_time, target)
-            acknowledged = False
-            settled = 0
+                    or head is None or head != values.get('head_timestamp') or not 0 <= issued-head <= .4):
+                raise ValueError('authorized isolated step and fresh head and baseline required')
+            used.add(identity)
+            pending, ack, settled = (issued, target, identity), None, 0
         elif event.kind == 'gimbal_ack':
-            if (not pending or acknowledged or values.get('target_pitch') != pending[1]
-                    or not number(values.get('command_uptime'), pending[0]-.05, pending[0])
-                    or last_time-pending[0] > deadline_s):
-                raise ValueError('unpaired or delayed callback')
-            acknowledged = True
+            if (not pending or ack is not None or values.get('target_pitch') != pending[1]
+                    or values.get('command_uptime') != pending[0]
+                    or (values.get('generation'), values.get('ticket')) != pending[2]):
+                raise ValueError('unpaired callback')
+            ack = last_time
         elif event.kind == 'telemetry' and 'gimbal_pitch' in values:
             stamp, pitch = values.get('gimbal_uptime'), values['gimbal_pitch']
-            if not number(stamp, max(0, last_time-.5), last_time) or not -180 <= pitch <= 180:
+            if not number(stamp, max(0, last_time-.5), last_time) or not number(pitch, -180, 180):
                 raise ValueError('invalid gimbal observation')
             if latest and stamp <= latest[0]:
                 if latest == (stamp, pitch):
-                    continue  # cached values do not provide fresh evidence
+                    continue
                 raise ValueError('inconsistent gimbal clock')
             latest = stamp, pitch
             if pending and stamp > pending[0]:
-                age = stamp-pending[0]
-                if age > deadline_s:
-                    raise ValueError('no timely measured response')
                 error = abs(pitch-pending[1])
                 settled = settled+1 if error <= tolerance_deg else 0
-                if settled >= 2 and acknowledged:
-                    completed += 1
-                    max_age = max(max_age, age)
-                    max_error = max(max_error, error)
-                    pending = None
         elif event.kind in ('disarm', 'session_end'):
             if pending:
                 raise ValueError('missing callback or sustained pitch readback')
-            latest = None
+            latest, head, armed = None, None, False
             ended = event.kind == 'session_end'
+        if pending and ack is not None and settled >= 2:
+            completed += 1
+            max_age = max(max_age, last_time - pending[0])
+            max_error = max(max_error, error)
+            pending = None
     if not ended or not completed:
         raise ValueError('no complete measured pitch steps')
-    return dict(confirmed_steps=completed, max_confirmation_s=max_age, max_final_error_deg=max_error)
+    return dict(attestation=False, confirmed_steps=completed, max_confirmation_s=max_age, max_final_error_deg=max_error)
 
 
 def main():

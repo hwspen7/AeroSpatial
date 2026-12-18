@@ -140,7 +140,8 @@ extension AppModel {
                 ObservationPolicy.fresh(head?.uptime, at: now, limit: 0.4) &&
                 ObservationPolicy.fresh(aircraft.uptime, at: now),
             gimbalFresh: mode == .dji && aircraft.connected && aircraft.gimbalPitchDegrees != nil &&
-                ObservationPolicy.fresh(aircraft.gimbalUptime, at: now, limit: 0.5))
+                ObservationPolicy.fresh(aircraft.gimbalUptime, at: now, limit: 0.5),
+            video: sessionVideoCounters())
         // Output restrictions never suppress passive monitoring.
         if mode == .dji && (aircraft.flying || !BenchSafety.allowsExperimentalGimbal ||
             aircraft.gimbalPitchDegrees == nil || !adapter.pitchAuthorized) {
