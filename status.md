@@ -796,3 +796,7 @@ Candidate: [`59647d40b2b1b913ae9863c7f7f5350c78166910`](https://github.com/hwspe
 | --- | --- | --- |
 | Oldest macOS runtime | 0 | [Both exact packages](https://github.com/hwspen7/AeroSpatial/actions/runs/50409019029/job/155530451858) printed `minos 13.0`; run `audit-gate minimum-macos-loader` on actual macOS 13.0 arm64 for native runtime evidence. |
 | Public SDK availability | 0 | Both public release lookups returned 404; the resume guard exited 22 without dispatch. Owner-only release; do not publish the older pre-audit attachment. These archive pins are for validation, not authorization to publish or a signature check. |
+
+## Approved macOS scope change
+
+The previous 13.0 qualification record remains historical. The approved desktop scope is now macOS Golden Gate 27 on Apple silicon, with a 27.0 deployment floor; the current stable patch is 27.3 per [Apple](https://support.apple.com/en-us/100100). SDK runtime evidence for the previous contract is not carried forward. This change does not authorize publication or an update to the connected Mac.
