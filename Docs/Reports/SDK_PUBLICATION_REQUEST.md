@@ -18,7 +18,7 @@ JSON schema is:
   containing the distinct positive GitHub Actions run ID.
 - `tags`: `old` and `new` names exactly as packaged. No existing release,
   draft or ref may use either name.
-- `platforms`: exactly `ubuntu-latest`, `windows-latest`, and `macos-latest`.
+- `platforms`: exactly `ubuntu-22.04`, `windows-latest`, and `macos-latest`.
   Every value supplies `architecture` (`x86_64` or `arm64`), positive
   `artifact_id`, lowercase `zip_sha256` from GitHub's artifact API, and
   `old` and `new` digest records. Each digest record has exactly

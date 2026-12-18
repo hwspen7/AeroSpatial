@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path, PurePosixPath
 import platform
 import re
@@ -21,6 +22,7 @@ SCHEMA='aerospatial.sdk-release-asset/1'
 ARCHIVE_LIMIT=256*1024**2
 API_LIMIT=2*1024**2
 MANIFEST_LIMIT=16*1024
+LINUX_RUNTIME={'glibc':'2.35','glibcxx':'3.4.29','cxxabi':'1.3.13'}
 ALLOWED_REDIRECT_HOSTS={'api.github.com','github.com','release-assets.githubusercontent.com',
                         'objects.githubusercontent.com'}
 
@@ -73,12 +75,42 @@ def file_sha(path,limit):
         return hashlib.file_digest(stream,'sha256').hexdigest()
 
 
+def check_linux_runtime(library):
+    """Inspect the ELF's actual version needs before running it on any host."""
+    if host()[0]!='Linux':
+        return None
+    analyzer=shutil.which('readelf')
+    require(analyzer is not None,'Linux SDK qualification requires binutils readelf')
+    output=subprocess.run([analyzer,'--version-info','--wide',str(library)],check=True,
+                          capture_output=True,text=True,timeout=15,env=dict(os.environ,LC_ALL='C'))
+    heading=re.search(r'^Version needs section ',output.stdout,re.M)
+    require(heading is not None,'Linux SDK has no inspectable ELF version needs')
+    needs=output.stdout[heading.start():]
+    needs=re.split(r'\nVersion (?:symbols|definition) section ',needs,maxsplit=1)[0]
+    requested=re.findall(r'\bName:\s+((?:GLIBCXX|GLIBC|CXXABI)_[^\s]+)',needs)
+    require(any(name.startswith('GLIBC_') for name in requested),'Linux SDK has no declared glibc version needs')
+    def numbers(value):
+        fields=tuple(map(int,value.split('.')))
+        return fields+(0,)*(3-len(fields))
+    ceiling={'GLIBC':LINUX_RUNTIME['glibc'],'GLIBCXX':LINUX_RUNTIME['glibcxx'],
+             'CXXABI':LINUX_RUNTIME['cxxabi']}
+    excess=[]
+    for name in requested:
+        family,version=name.split('_',1)
+        if (re.fullmatch(r'[0-9]{1,4}(?:\.[0-9]{1,4}){1,2}',version) is None
+                or numbers(version)>numbers(ceiling[family])):
+            excess.append(name)
+    require(not excess,'Linux SDK requires symbols above the supported runtime baseline: '+', '.join(sorted(set(excess))))
+    return dict(LINUX_RUNTIME)
+
+
 def bundle(prefix,output,tag,revision,minor):
     expectation(tag,revision,'0'*64,minor)
     require(not output.exists(),'output directory already exists')
     abi=module('qualify-sdk-abi')
     library=abi.installed_artifact(prefix)
     _,digest=abi.fingerprint(library)
+    runtime_floor=check_linux_runtime(library)
     abi.qualify(library,minor)
     require(abi.fingerprint(library)[1]==digest,'SDK changed while probing source')
     archive_name,manifest_name=names()
@@ -94,6 +126,8 @@ def bundle(prefix,output,tag,revision,minor):
         manifest=dict(schema=SCHEMA,release_tag=tag,revision=revision,abi_minor=minor,
                       platform=host()[0],architecture=host()[1],archive=archive_name,
                       archive_sha256=signed_digest,library_sha256=digest)
+        if runtime_floor is not None:
+            manifest['linux_runtime_baseline']=runtime_floor
         output.mkdir(exist_ok=False)
         with archive.open('rb') as src,(output/archive_name).open('xb') as dest:
             shutil.copyfileobj(src,dest)
@@ -153,9 +187,14 @@ def verify(origin,expected,output,probe_dir):
     archive=origin/archive_name
     require(file_sha(archive,ARCHIVE_LIMIT)==document['archive_sha256'],'release archive digest mismatch')
     extract(archive,output)
+    if host()[0]=='Linux':
+        abi=module('qualify-sdk-abi')
+        library=abi.installed_artifact(output)
+        require(abi.fingerprint(library)[1]==document['library_sha256'],'extracted library digest mismatch')
+        runtime_floor=check_linux_runtime(library)
+        require(document.get('linux_runtime_baseline')==runtime_floor,'Linux SDK runtime baseline metadata mismatch')
     invoke=[sys.executable,ROOT/'Scripts'/'qualify-sdk-abi.py','--pinned-install-tree',
             str(minor),document['library_sha256'],output,'--legacy-probe-dir',probe_dir]
-    import os
     env=dict(os.environ)
     env['PYTHONPATH']=os.pathsep.join(filter(None,(str(ROOT),env.get('PYTHONPATH'))))
     result=subprocess.run(invoke,capture_output=True,text=True,timeout=120,env=env)

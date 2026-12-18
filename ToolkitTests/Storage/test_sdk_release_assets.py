@@ -1,5 +1,6 @@
 """Validate release packaging and published-matrix source binding."""
 from pathlib import Path
+import re
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -73,3 +74,31 @@ class SDKReleaseAssets(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError,message):
                     sdk.verify(root,('native-sdk-release','a'*40,digest,6),root/'restored',root/'client')
                 self.assertFalse((root/'restored').exists())
+
+    def test_real_elf_symbol_needs_cannot_exceed_supported_linux_runtime(self):
+        import platform
+        import runpy
+        sdk=runpy.run_path(str(SCRIPT))
+        check=sdk['check_linux_runtime']
+        if platform.system()!='Linux':
+            self.assertIsNone(check(Path('not-a-linux-artifact')))
+            return
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            compiler=['cc','-fPIC','-shared']
+            good=root/'good.c'
+            good.write_text('#include <stdio.h>\nint test(void){return puts("abi");}\n')
+            subprocess.run([*compiler,str(good),'-o',str(root/'good.so')],check=True,capture_output=True)
+            self.assertEqual(check(root/'good.so')['glibc'],'2.35')
+            (root/'provider.c').write_text('int gated(void){return 1;}\n')
+            (root/'client.c').write_text('#include <stdio.h>\nextern int gated(void); int test(void){return gated()+puts("abi");}\n')
+            for version in ('GLIBC_2.43','GLIBCXX_3.4.40','CXXABI_1.3.16'):
+                with self.subTest(version=version):
+                    (root/'exports').write_text(version+' { global: gated; };\n')
+                    subprocess.run([*compiler,str(root/'provider.c'),'-Wl,--version-script='+str(root/'exports'),
+                                    '-o',str(root/'librequired.so')],check=True,capture_output=True)
+                    target=root/'dependent.so'
+                    subprocess.run([*compiler,str(root/'client.c'),'-L'+str(root),'-lrequired','-o',str(target)],
+                                   check=True,capture_output=True)
+                    with self.assertRaisesRegex(ValueError,re.escape(version)):
+                        check(target)
