@@ -9,24 +9,24 @@ where applicable. A prior run is not the required clean-candidate rerun.
 
 | Item | State | Evidence or external input |
 |---|---:|---|
-| Original engine and runtime regression | 1 | Exact clean native 41/41, Swift 158/158, Python 431/431; Foundation 16/16, iPhone 19/19. |
+| Original engine and runtime regression | 1 | Candidate fff7eb6, clean Python 461/461 twice, Swift 158/158, native 41/41. |
 | Session retention and recovery | 1 | Exact 38/38, including confirmed deletion, encrypted backup and restore, old source migration and damaged-source rejection. |
 | Production capture synchronization | 1 | Native and installed-engine acceptance; actual production worker 4/4 with calibrated jitter, reconnect and holdout fixtures. |
 | Typed host modules and graph authoring | 1 | Native graph plus relocated C graph, installed graph SDK 11/11 and browser drag/drop verified. |
-| Unified hard resource budget | 0 | All 21 resource tests pass. Real Linux hard host limit verified in contained inference; hard NPU device allocation authority and physical pressure evidence are missing. |
-| Accelerator scheduling and observation | 1 | 21/21 software scheduling and evidence checks; actual watchdog and ONNX retry 18/18 each on Linux, Windows and macOS. Physical accelerator gate separate. |
+| Unified hard resource budget | 0 | Exact 26/26 resource and pressure tests. Strict NPU admission refuses before loading the provider; the physical device-action cap is unverified. |
+| Accelerator scheduling and observation | 1 | Exact 22/22 scheduled backends and evidence checks; strict no-authority NPU guard and real CPU fallback verified. |
 | Online relocalization and map merging | 1 | 28/28, including durable independent handoff, online map merge, reopen and rollback. |
-| Distributed SDK binary compatibility | 0 | Exact packaging 3/3 with old client against both ABIs. Publication tag creation returned HTTP 403; required public download jobs did not execute. |
+| Distributed SDK binary compatibility | 0 | Exact per-platform bundles 3/3, both ABI generations passed. GitHub denied both tag creation and the alternate draft POST. Public matrix did not run. |
 | Studio and independent trajectory alignment | 1 | Exact 10/10 alignment/ingress, seven live Chromium cases, and separate map/graph browser commands. |
-| Device software and binary gate interface | 1 | Exact 26/26 fixture tests. Six physical gates remain separate and reject empty input with code 0. |
-| Descriptive naming | 1 | Exact clean scanner zero; isolated rename commit f179b41. |
-| Clean checkout and CI | 1 | Exact clean source 33c3896; Foundation 16/16, iPhone 19/19 and actual DJI-linked build succeeded. |
-| DJI encoded video and passive telemetry | 0 | Connect stationary device and record three real reconnects. |
-| Independent trajectory truth | 0 | Connect real capture device and independent survey instrument. |
-| NVIDIA and Apple accelerators | 0 | Connect physical devices; collect real accelerator, power and thermal traces. |
-| AirPods attitude and reconnect | 0 | Connect physical headset; supply independent attitude and listening evidence. |
-| Passive stationary camera orientation | 0 | Connect stationary passive camera and independent angle reference. |
-| iPhone endurance and durable recovery | 0 | Connect test iPhone; run battery-powered endurance and test-record recovery. |
+| Device software and binary gate interface | 1 | Exact 21/21 kit tests across Linux, Windows and macOS; all six installed commands exercised with full software fixtures, raw bundles and false physical rejection. |
+| Descriptive naming | 1 | Exact clean candidate scanner zero; isolated historical rename evidence retained. |
+| Clean checkout and CI | 1 | Exact fff7eb6: fresh full clean 461/461 twice, Foundation 16/16, iPhone simulator 19/19, and DJI-linked build passed. |
+| DJI encoded video and passive telemetry | 0 | Software kit passes; independent physical data for three stationary link interruptions required. |
+| Independent trajectory truth | 0 | Software kit passes; requires recorded capture and independently surveyed optical or RTK trail. |
+| NVIDIA and Apple accelerators | 0 | Software kit passes; requires physical placement, power and thermal input on both hosts and NVIDIA pressure records. |
+| AirPods attitude and reconnect | 0 | Software kit passes; requires real AirPods orientation reference, reconnect and blinded outcomes. |
+| Passive stationary camera orientation | 0 | Software kit passes; requires stationary read-only physical metadata and independent angle measurement. |
+| iPhone endurance and durable recovery | 0 | Software kit passes; requires actual resource logs, independent clock anchors, and a measured one-hour durable recovery scenario. |
 
 ## Session retention and recovery evidence
 
@@ -599,3 +599,138 @@ completed Linux, Windows and macOS, with the real old-header consumer
 passing both ABI generations on all three. These are unpublished
 artifacts; the prior publication gate returned `HTTP 403` when creating
 tags, and no release-based download test was recorded.
+
+## Passive device handoff and prerelease audit
+
+Exact software source: `fff7eb636d6a4652d22a434296c97e93b0027451`.
+The source checkout used a new Python environment, build directory and cache
+directories and finished with no untracked or modified source. This report
+only changes evidence documents.
+
+```text
+bash Scripts/run-checks.sh
+100% tests passed out of 41
+Executed 158 tests, with 0 failures (0 unexpected)
+Ran 461 tests in 100.896s
+OK
+
+PYTHONPATH=. python Scripts/Validation/run-regression-suite.py all
+Ran 461 tests in 97.182s
+OK
+
+python -m unittest discover -s ToolkitTests/Devices -v
+Ran 21 tests in 6.548s
+OK
+
+ctest --test-dir consumer --output-on-failure --no-tests=error
+100% tests passed out of 2
+```
+
+The independent named reruns returned `OK`: session retention 38, production
+sync 4, graph 11, resources 26, accelerator 22, online merge 28, SDK software
+24, Studio 10, device validator fixtures 26. The exact native timing and graph
+tests passed; the installed engine and C graph test used the separate relocated
+consumer build. The map/graph Chromium commands exited zero and the live
+browser commands passed six plus one tests. Naming emitted zero matches.
+[Foundation CI](https://github.com/hwspen7/AeroSpatial/actions/runs/50402341703)
+passed 16/16 and ran 461 Python cases without skipping. Its exact device kit
+matrix ran 21/21 on [Linux](https://github.com/hwspen7/AeroSpatial/actions/runs/50402341703/job/155507744269),
+[Windows](https://github.com/hwspen7/AeroSpatial/actions/runs/50402341703/job/155507744097) and
+[macOS](https://github.com/hwspen7/AeroSpatial/actions/runs/50402341703/job/155507744509).
+The [iPhone simulator](https://github.com/hwspen7/AeroSpatial/actions/runs/50402341540/job/155507742433)
+reported `Executed 19 tests, with 0 failures (0 unexpected)` and
+`** TEST SUCCEEDED **`. The [DJI app](https://github.com/hwspen7/AeroSpatial/actions/runs/50402341568)
+compiled. The [SDK input build](https://github.com/hwspen7/AeroSpatial/actions/runs/50402341735)
+qualified both released-format ABI sets against the old-header client on
+Linux, Windows and macOS. All three outer archives and the twelve selected
+asset hashes were independently checked after download.
+
+### Installed device kit evidence
+
+[Physical acceptance runbook](Docs/DeviceAcceptance/physical-acceptance-runbook.md)
+contains the six passive configurations, prerequisites, time estimates,
+exact commands and numerical rationale. Build/install the Python wheel into an
+independent path and invoke its `aerospatial-device-kit` executable. Each
+fully populated numerical software fixture exercised `session`, `selfcheck`,
+`capture`, `gate`, `diagnose` and `bundle`; the raw bundles contained the
+original bytes, explicit device fixture information, environment check and
+saved numerical result. All six produced this tuple:
+
+```text
+session: stdout 0 / exit 1, complete mathematical fixture parsed
+selfcheck: exit 0
+capture: exit 0
+gate: stdout 0 / exit 1
+diagnose: result 0 / exit 1
+bundle: exit 0
+empty input: stdout 0 / exit 1
+```
+
+The real Ed25519 verification tests refused a forged witness, recomputed hashes
+of modified files, altered candidate/source or capture identifiers, duplicate
+fields, simulated origin and an unpinned key. The iPhone package verifies
+original raw fragments byte-for-byte across measured clock anchors and
+independent relaunch boundaries; the one-hour split software fixture exercised
+62 samples and 720 observed records and remained physical 0.
+`aerospatial-device-kit observe-npu --maximum-bytes 67108864 --output npu.json`
+returned exit 2 with `allocation_authority:false`,
+`effective_device_limit_bytes:null` and `provider_loaded:false` on this host.
+The isolated NVIDIA pressure command likewise returned exit 2,
+`accepted:false`, `physical_trial:false`, empty samples and
+`current worker is not in the required real mounted cgroup`. It performed
+no GPU allocation on this unsupported host. No actual device acceptance
+was measured.
+
+### SDK permissions and repeatable public verification
+
+The [evidence log](Docs/Reports/SDK_PUBLICATION_EVIDENCE.md) records all three
+routes and the exact negative resume test. SDK state is 0 until the public
+artifacts pass the real legacy-client matrix. To close it, an authorized
+repository principal must publish the verified prerelease pair described there.
+
+1. **Normal reference and Actions settings route:** Built-in token
+   `Contents: write`; the actual
+   [original job](https://github.com/hwspen7/AeroSpatial/actions/runs/50394295329/job/155480317568)
+   invoked `python Scripts/Validation/publish-sdk-release.py publish`.
+   `POST /git/refs` returned HTTP 403 and process exit 1. That earlier client
+   did not retain the response body. Authenticated
+   `GET /actions/permissions/workflow` returned HTTP 403 with
+   `{"message":"Resource not accessible by integration","status":"403"}`
+   and advertised `administration=read`; no unobserved setting was assumed.
+2. **Alternate normal draft route:** Exact
+   [alternate job](https://github.com/hwspen7/AeroSpatial/actions/runs/50403169663/job/155510902219)
+   invoked the same command using the draft-prerelease request.
+   `POST /releases` exited 1 with HTTP 403, body
+   `{"message":"Resource not accessible by integration","status":"403"}`
+   and `X-Accepted-GitHub-Permissions: contents=write; contents=write,workflows=write`.
+   The legacy target's workflow tree differs from the repository default in
+   `core-tests.yml`, `sdk-publication.yml`, and `sdk-release-assets.yml`;
+   the current binary source has no workflow-tree difference. GitHub's
+   [release endpoint documentation](https://docs.github.com/en/rest/releases/releases#create-a-release)
+   explains the extra Workflows permission for that target. The actual
+   authorization failure is recorded without assigning an unobserved rule.
+3. **Rules and protections inspection:** Authenticated
+   `GET /rulesets?targets=branch%2Ctag%2Cpush&includes_parents=true&per_page=100`
+   returned HTTP 200 with `[]`. The exact
+   `GET /branches/refactor%2Forganized-source-layout/protection` returned
+   HTTP 403 with `{"message":"Resource not accessible by integration","status":"403"}`
+   and `administration=read`. No rule name was visible; denied reads are
+   not evidence that branch or tag policy is absent.
+
+**Owner action:** In GitHub Releases, publish the two prerelease tags at the
+precise commits and attach each supplied set of six exact files. Use
+`native-sdk-1.4.0` at `a0929f934da5e2a516437254f87556d68eeb62e2` and
+`native-sdk-1.6.0` at `fff7eb636d6a4652d22a434296c97e93b0027451`.
+The verified individual files are in the job artifacts linked above.
+
+**Resume command (verified to refuse missing releases):**
+
+```sh
+curl -fsS -o /dev/null https://api.github.com/repos/hwspen7/AeroSpatial/releases/tags/native-sdk-1.4.0 && curl -fsS -o /dev/null https://api.github.com/repos/hwspen7/AeroSpatial/releases/tags/native-sdk-1.6.0 && gh workflow run sdk-publication.yml --repo hwspen7/AeroSpatial --ref refactor/organized-source-layout -f request_sha=2eb8c65a8afca9bfea921c50d32e50e07893dd92
+```
+
+Actual execution returned `curl: (22) The requested URL returned error: 404`,
+exit 22, before dispatch. Separate requests returned HTTP 404 with
+`{"message":"Not Found","status":"404"}` for both tags. The authorization
+failure was not bypassed; publication and public binary qualification
+remain unverified.
