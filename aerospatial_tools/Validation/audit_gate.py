@@ -9,6 +9,7 @@ import sys
 import unittest
 
 _CONTRACTS = {
+    "studio-session-rotation": ("ToolkitTests.Integration.test_studio_live_device",),
     "focused-test-enforcement": ("ToolkitTests.Transport.test_audit_gate",),
 }
 _TEST_MODULE = re.compile(r"ToolkitTests(?:\.[A-Za-z_][A-Za-z0-9_]*)+\Z")
