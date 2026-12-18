@@ -187,12 +187,28 @@ CI separately checks kernel indexing, invalid depths and parity using the Numba 
 
 ## Use the installed SDK from a separate project
 
-The native package uses SDK version 1.3.0 independently of the Python
+The native package uses SDK version 1.4.0 independently of the Python
 distribution version. CMake clients can use `find_package(AeroSpatial 1.2 CONFIG REQUIRED)`
 and link `AeroSpatial::Engine` (static C++ interface) or `AeroSpatial::SDK`
 (optional shared library for C callers). C++ consumers must use a compatible
 compiler and runtime. Python clients negotiate the descriptor before use and
 require major 1, minor >= 2, a compatible structure size and the features used.
+
+ABI 1.4 adds `AS_NATIVE_FEATURE_HOST_GRAPH_MODULES` and
+`as_graph_open_host_v1`. C hosts can register explicitly authorized,
+stateless functions with ordered typed inputs and fixed typed output.
+Registry memory may be released after open; a non-null context needs
+thread-safe retain/release hooks, and the release can occur on a retired
+worker after a timeout. Synchronous callbacks must not reenter the graph or
+hold borrowed buffers. The native engine validates all output values and
+does not publish rejected or incomplete results. A manifest selects
+registered names only, never a library, script or callable loaded from disk.
+
+`Studio/graph.html` edits V1 manifests locally: add modules, drag to join
+outputs to inputs (or choose them with selects), disconnect and export.
+File contents are not executed. Structural preview rejects malformed or
+cyclic graphs and preserves ordered parents. The configured native host
+still checks registered names, routes and typed contracts before startup.
 
 ```sh
 cmake --install build-native --prefix "$PWD/sdk" --config Release

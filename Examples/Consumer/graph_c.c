@@ -4,12 +4,98 @@
 #include <stdlib.h>
 #define CHECK(x) do { if (!(x)) return __LINE__; } while (0)
 
+/* A host-selected function, not a dynamically loaded module from a manifest. */
+struct Factor { double value; unsigned retained; };
+static void retain_factor(void *context) { ((struct Factor*)context)->retained++; }
+static void release_factor(void *context) { ((struct Factor*)context)->retained--; }
+static int scale(void *context, const double *const *inputs, const size_t *lengths,
+                 size_t input_count, double *out, size_t output_count) {
+    if (input_count!=1 || lengths[0]!=3 || output_count!=3 || inputs[0][0]<0) return 0;
+    const double factor=((const struct Factor*)context)->value;
+    if (inputs[0][0]==7.) { out[0]=7.; return 1; }
+    for (size_t i=0;i<3;++i) out[i]=factor*inputs[0][i];
+    return 1;
+}
+
+static int test_host_registry(void) {
+    const char manifest[]="AeroSpatialGraph 1\nsource 1 2 6 3 6 17 1\nnode custom scale 1 0 0\n";
+    const ASGraphPortV1 type={6,3,6,17,1};
+    struct Factor factor={2.5,0};
+    ASGraphHostModuleV1 implementation={0};
+    implementation.key="scale"; implementation.key_size=5; implementation.version=1;
+    implementation.inputs=&type; implementation.input_count=1; implementation.output=type;
+    implementation.context=&factor; implementation.process=scale;
+    implementation.retain=retain_factor; implementation.release=release_factor;
+    ASGraphV1 *graph=NULL;
+    CHECK(as_graph_open_host_v1(manifest,sizeof manifest-1,&implementation,1,1000000000,&graph)==AS_GRAPH_OK_V1);
+    CHECK(factor.retained==1);
+    ASGraphStampV1 stamp={1,2,1,1000000,1000000,1000001,1}, observed={0};
+    ASGraphPortV1 actual={0};
+    double input[3]={1,2,3},output[3]={0};
+    uint64_t state=0;
+    CHECK(as_graph_push_v1(graph,&stamp,&type,input,3)==AS_GRAPH_OK_V1);
+    CHECK(as_graph_read_v1(graph,"custom",6,0,&observed,&actual,output,3,&state)==AS_GRAPH_OK_V1);
+    CHECK(output[0]==2.5 && output[1]==5. && output[2]==7.5 && observed.sequence==1);
+    stamp.sequence++; stamp.source_ns++; stamp.mapped_ns++; stamp.arrival_ns++; input[0]=-1.;
+    CHECK(as_graph_push_v1(graph,&stamp,&type,input,3)!=AS_GRAPH_OK_V1);
+    CHECK(as_graph_read_v1(graph,"custom",6,0,&observed,&actual,output,3,&state)==AS_GRAPH_EMPTY_V1);
+    CHECK(as_graph_read_v1(graph,"custom",6,1,&observed,&actual,output,3,&state)==AS_GRAPH_OK_V1);
+    CHECK(observed.sequence==1 && output[0]==2.5);
+    input[0]=7.;
+    CHECK(as_graph_push_v1(graph,&stamp,&type,input,3)!=AS_GRAPH_OK_V1);
+    input[0]=2.;
+    CHECK(as_graph_push_v1(graph,&stamp,&type,input,3)==AS_GRAPH_OK_V1);
+    CHECK(as_graph_read_v1(graph,"custom",6,0,&observed,&actual,output,3,&state)==AS_GRAPH_OK_V1);
+    CHECK(observed.sequence==2 && output[0]==5.);
+    as_graph_close_v1(graph);
+    CHECK(factor.retained==0);
+    return 0;
+}
+
+static int subtract(void *context,const double *const *inputs,const size_t *lengths,
+                    size_t count,double *out,size_t output_count) {
+    (void) context;
+    if (count!=2 || lengths[0]!=3 || lengths[1]!=3 || output_count!=3) return 0;
+    for (size_t i=0;i<3;++i) out[i]=inputs[0][i]-inputs[1][i];
+    return 1;
+}
+
+static int test_host_parent_order(void) {
+    const char manifest[]="AeroSpatialGraph 1\nsource 1 2 6 3 6 17 1\n"
+                          "node a times2 1 0 0\nnode b times3 1 0 0\nnode z delta 1 0 2 b a\n";
+    const ASGraphPortV1 port={6,3,6,17,1};
+    ASGraphPortV1 parents[2]={port,port};
+    struct Factor factors[2]={{2.,0},{3.,0}};
+    ASGraphHostModuleV1 entries[3]={
+        {"times2",6,1,AS_GRAPH_HOST_SOURCE_V1,&port,1,port,&factors[0],retain_factor,release_factor,scale},
+        {"times3",6,1,AS_GRAPH_HOST_SOURCE_V1,&port,1,port,&factors[1],retain_factor,release_factor,scale},
+        {"delta",5,1,AS_GRAPH_HOST_PARENTS_V1,parents,2,port,NULL,NULL,NULL,subtract}
+    };
+    ASGraphV1 *graph=NULL;
+    parents[1].frame_id++;
+    CHECK(as_graph_open_host_v1(manifest,sizeof manifest-1,entries,3,1000000000,&graph)==AS_GRAPH_INVALID_V1);
+    CHECK(!graph && factors[0].retained==0 && factors[1].retained==0);
+    parents[1]=port;
+    CHECK(as_graph_open_host_v1(manifest,sizeof manifest-1,entries,3,1000000000,&graph)==AS_GRAPH_OK_V1);
+    ASGraphStampV1 stamp={1,2,1,1000000,1000000,1000001,1}, observed={0};
+    ASGraphPortV1 actual={0};
+    double input[3]={1.,2.,3.},out[3]={0};
+    uint64_t state=0;
+    CHECK(as_graph_push_v1(graph,&stamp,&port,input,3)==AS_GRAPH_OK_V1);
+    CHECK(as_graph_read_v1(graph,"z",1,0,&observed,&actual,out,3,&state)==AS_GRAPH_OK_V1);
+    CHECK(out[0]==1. && out[2]==3.);
+    as_graph_close_v1(graph);
+    CHECK(factors[0].retained==0 && factors[1].retained==0);
+    return 0;
+}
+
 int main(void) {
     const char manifest[] = "AeroSpatialGraph 1\nsource 1 2 6 3 6 17 1\n"
                             "node a input 1 0 0\nnode b relay 1 0 1 a\n";
     ASNativeAbiInfo abi={0};
     CHECK(as_native_abi_info(&abi,sizeof abi) && abi.major==1 && abi.minor>=3 &&
-          (abi.feature_bits&AS_NATIVE_FEATURE_TYPED_GRAPH));
+          (abi.feature_bits&AS_NATIVE_FEATURE_TYPED_GRAPH) && abi.minor>=4 &&
+          (abi.feature_bits&AS_NATIVE_FEATURE_HOST_GRAPH_MODULES));
     const ASGraphPortV1 type={6,3,6,17,1};
     const ASGraphBindingV1 registry[]={{"input",5,1,AS_GRAPH_SOURCE_COPY_V1,{6,3,6,17,1}},
                                        {"relay",5,1,AS_GRAPH_PARENT_COPY_V1,{6,3,6,17,1}}};
@@ -45,5 +131,6 @@ int main(void) {
     CHECK(as_graph_push_v1(b,&stamp,&type,vector,3)==AS_GRAPH_OK_V1);
     as_graph_close_v1(b);
     as_graph_close_v1(NULL);
-    return 0;
+    const int host=test_host_registry();
+    return host ? host : test_host_parent_order();
 }

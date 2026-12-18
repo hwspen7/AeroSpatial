@@ -29,7 +29,8 @@ enum {
     AS_NATIVE_FEATURE_PIPELINE_METRICS = 1u << 2,
     AS_NATIVE_FEATURE_COVARIANCE_DIAGNOSTICS = 1u << 3,
     AS_NATIVE_FEATURE_CUE_ENGINE = 1u << 4,
-    AS_NATIVE_FEATURE_TYPED_GRAPH = 1u << 5
+    AS_NATIVE_FEATURE_TYPED_GRAPH = 1u << 5,
+    AS_NATIVE_FEATURE_HOST_GRAPH_MODULES = 1u << 6
 };
 typedef struct {
     uint32_t struct_size;
@@ -139,6 +140,37 @@ typedef struct {
     uint32_t version, operation;
     ASGraphPortV1 port;
 } ASGraphBindingV1;
+
+enum { AS_GRAPH_HOST_SOURCE_V1=0, AS_GRAPH_HOST_PARENTS_V1=1 };
+typedef int (*ASGraphHostProcessV1)(void *context, const double *const *inputs,
+                                  const size_t *input_lengths, size_t input_count,
+                                  double *output, size_t output_count);
+typedef void (*ASGraphHostLifetimeV1)(void *context);
+typedef struct {
+    const char *key;
+    size_t key_size;
+    uint32_t version;
+    uint32_t input_mode;
+    const ASGraphPortV1 *inputs;  /* one source port, or ordered parent ports */
+    size_t input_count;
+    ASGraphPortV1 output;
+    void *context;
+    ASGraphHostLifetimeV1 retain;
+    ASGraphHostLifetimeV1 release;
+    ASGraphHostProcessV1 process;
+} ASGraphHostModuleV1;
+
+/* Select only trusted functions registered by the host, never executable
+   content from the manifest. The graph copies declared metadata. Non-null
+   context requires a retain and release hook; release can occur on a worker
+   thread after a timed-out call finishes. The callback is synchronous and
+   stateless (no external mutation): it writes all declared output values and
+   returns 1 on success. Borrowed buffers must not escape. No hook may reenter
+   any graph API or synchronously wait for the calling graph. */
+int as_graph_open_host_v1(const char *manifest, size_t length,
+                          const ASGraphHostModuleV1 *registry, size_t registry_size,
+                          uint64_t deadline_ns, ASGraphV1 **out);
+
 enum {
     AS_GRAPH_OK_V1=0, AS_GRAPH_INVALID_V1=1, AS_GRAPH_CLOCK_V1=2,
     AS_GRAPH_BUSY_V1=3, AS_GRAPH_FAILED_V1=4, AS_GRAPH_EMPTY_V1=5, AS_GRAPH_DEADLINE_V1=6

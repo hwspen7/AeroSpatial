@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <map>
 #include <mutex>
+#include <limits>
 #include <stdexcept>
 
 using namespace aerospatial;
@@ -15,6 +16,25 @@ struct ASGraphV1 {
 };
 
 namespace {
+thread_local bool within_host_hook=false;
+struct HookGuard {
+    HookGuard():old(within_host_hook) { within_host_hook=true; }
+    ~HookGuard() { within_host_hook=old; }
+    bool old;
+};
+struct HostContext {
+    explicit HostContext(const ASGraphHostModuleV1& entry):value(entry.context),drop(entry.release) {
+        if (entry.retain) { HookGuard guarded; entry.retain(value); }
+    }
+    ~HostContext() {
+        if (drop) {
+            HookGuard guarded;
+            try { drop(value); } catch (...) { /* C hook contract forbids throwing. */ }
+        }
+    }
+    void* value;
+    ASGraphHostLifetimeV1 drop;
+};
 PortSchema native(const ASGraphPortV1& p) {
     return {static_cast<Kind>(p.kind),p.components,static_cast<SignalUnit>(p.unit),p.frame_id,p.version};
 }
@@ -36,6 +56,7 @@ int status(Result result) {
 
 extern "C" int as_graph_open_v1(const char* manifest,size_t length,const ASGraphBindingV1* registry,
                                  size_t count,uint64_t deadline,ASGraphV1** out) {
+    if (within_host_hook) return AS_GRAPH_BUSY_V1;
     if (!out || !manifest || !length || length>AS_GRAPH_MAX_DOCUMENT_V1 || !registry ||
         !count || count>256 || deadline>60'000'000'000ULL)
         return AS_GRAPH_INVALID_V1;
@@ -80,10 +101,86 @@ extern "C" int as_graph_open_v1(const char* manifest,size_t length,const ASGraph
     catch (...) { return AS_GRAPH_FAILED_V1; }
 }
 
-extern "C" void as_graph_close_v1(ASGraphV1* graph) { delete graph; }
+extern "C" int as_graph_open_host_v1(const char* manifest,size_t length,const ASGraphHostModuleV1* registry,
+                                      size_t count,uint64_t deadline,ASGraphV1** out) {
+    if (within_host_hook) return AS_GRAPH_BUSY_V1;
+    if (!out || !manifest || !length || length>AS_GRAPH_MAX_DOCUMENT_V1 || !registry ||
+        !count || count>256 || deadline>60'000'000'000ULL) return AS_GRAPH_INVALID_V1;
+    try {
+        const auto config=parseGraph({manifest,length});
+        auto handle=std::make_unique<ASGraphV1>();
+        for (const auto& s:config.sources) handle->input.emplace(s.stream,s.port);
+        std::vector<GraphImplementation> implementations;
+        std::map<std::pair<std::string,uint32_t>,PortSchema> outputs;
+        for (size_t i=0;i<count;++i) {
+            const auto& entry=registry[i];
+            const bool source=entry.input_mode==AS_GRAPH_HOST_SOURCE_V1;
+            if (!entry.key || !entry.key_size || entry.key_size>AS_GRAPH_MAX_NAME_V1 || !entry.version ||
+                (!source && entry.input_mode!=AS_GRAPH_HOST_PARENTS_V1) ||
+                !entry.inputs || !entry.input_count || entry.input_count>63 ||
+                (source && entry.input_count!=1) || !entry.process ||
+                (entry.context ? !(entry.retain && entry.release) : (entry.retain || entry.release)))
+                return AS_GRAPH_INVALID_V1;
+            const std::string key(entry.key,entry.key_size);
+            const auto port=native(entry.output);
+            if (!validPort(port) || !outputs.emplace(std::make_pair(key,entry.version),port).second)
+                return AS_GRAPH_INVALID_V1;
+            std::vector<PortSchema> inputs;
+            for (size_t n=0;n<entry.input_count;++n) {
+                auto input=native(entry.inputs[n]);
+                if (!validPort(input)) return AS_GRAPH_INVALID_V1;
+                inputs.push_back(input);
+            }
+            auto owner=std::make_shared<HostContext>(entry);
+            implementations.push_back({key,entry.version,[owner,process=entry.process,port,inputs,source] {
+                Module m{"host",{},[owner,process,source,port](const Inputs& in,Sample& sample){
+                    std::array<const double*,63> values{};
+                    std::array<size_t,63> lengths{};
+                    const auto n=source?size_t{1}:in.count;
+                    if (!n || n>values.size()) return false;
+                    for (size_t i=0;i<n;++i) {
+                        const auto& b=source?in.source.sample:*in.parents[i];
+                        values[i]=b.values.data();
+                        lengths[i]=b.size;
+                    }
+                    Sample candidate{};
+                    candidate.kind=port.kind;
+                    candidate.size=port.components;
+                    candidate.values.fill(std::numeric_limits<double>::quiet_NaN());
+                    HookGuard guarded;
+                    if (process(owner->value,values.data(),lengths.data(),n,
+                                candidate.values.data(),port.components)!=1 ||
+                        !matchesPort(port,candidate)) return false;
+                    sample=candidate;
+                    return true;
+                }};
+                if (source) m.source_port=inputs[0];
+                else m.parent_ports=inputs;
+                m.output_port=port;
+                return m;
+            }});
+        }
+        for (const auto& n:config.nodes) {
+            const auto it=outputs.find({n.implementation,n.version});
+            if (it==outputs.end()) return AS_GRAPH_INVALID_V1;
+            handle->output.emplace(n.name,it->second);
+        }
+        Limits limits;
+        if (deadline) limits.deadline_ns=deadline;
+        handle->engine=startGraph(config,implementations,limits);
+        *out=handle.release();
+        return AS_GRAPH_OK_V1;
+    } catch (const std::invalid_argument&) { return AS_GRAPH_INVALID_V1; }
+    catch (...) { return AS_GRAPH_FAILED_V1; }
+}
+
+extern "C" void as_graph_close_v1(ASGraphV1* graph) {
+    if (!within_host_hook) delete graph;
+}
 
 extern "C" int as_graph_push_v1(ASGraphV1* graph,const ASGraphStampV1* stamp,
                                  const ASGraphPortV1* port,const double* values,size_t count) {
+    if (within_host_hook) return AS_GRAPH_BUSY_V1;
     if(!graph) return AS_GRAPH_INVALID_V1;
     try {
         std::unique_lock<std::mutex> guard(graph->mutex,std::try_to_lock);
@@ -109,6 +206,7 @@ extern "C" int as_graph_push_v1(ASGraphV1* graph,const ASGraphStampV1* stamp,
 extern "C" int as_graph_read_v1(ASGraphV1* graph,const char* node,size_t size,int historical,
                                   ASGraphStampV1* stamp,ASGraphPortV1* port,double* values,
                                   size_t capacity,uint64_t* state_ns) {
+    if (within_host_hook) return AS_GRAPH_BUSY_V1;
     if(!graph || !node || !size || size>AS_GRAPH_MAX_NAME_V1 || (historical!=0&&historical!=1) ||
        !stamp || !port || !values || !state_ns) return AS_GRAPH_INVALID_V1;
     try {
