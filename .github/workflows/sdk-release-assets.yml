@@ -1,0 +1,130 @@
+name: SDK release assets
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/sdk-release-assets.yml'
+      - 'Kernel/**'
+      - 'Examples/Consumer/**'
+      - 'Scripts/qualify-sdk-*.py'
+      - 'Scripts/Validation/qualify-sdk-release.py'
+      - 'Scripts/stage-sdk-candidate.py'
+      - 'aerospatial_tools/**'
+  workflow_dispatch:
+    inputs:
+      old_tag:
+        description: Published legacy SDK tag (leave empty for packaging)
+        required: false
+        type: string
+      old_manifest_sha_linux:
+        required: false
+        type: string
+      old_manifest_sha_windows:
+        required: false
+        type: string
+      old_manifest_sha_macos:
+        required: false
+        type: string
+      new_tag:
+        description: Published current SDK tag (leave empty for packaging)
+        required: false
+        type: string
+      new_manifest_sha_linux:
+        required: false
+        type: string
+      new_manifest_sha_windows:
+        required: false
+        type: string
+      new_manifest_sha_macos:
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  release-matrix:
+    name: SDK release assets on ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            old_digest: old_manifest_sha_linux
+            new_digest: new_manifest_sha_linux
+          - runner: windows-latest
+            old_digest: old_manifest_sha_windows
+            new_digest: new_manifest_sha_windows
+          - runner: macos-latest
+            old_digest: old_manifest_sha_macos
+            new_digest: new_manifest_sha_macos
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    env:
+      BASELINE_REVISION: a0929f934da5e2a516437254f87556d68eeb62e2
+      CANDIDATE_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+      RELEASE_REPO: ${{ github.repository }}
+      OLD_TAG: ${{ inputs.old_tag }}
+      NEW_TAG: ${{ inputs.new_tag }}
+      OLD_PIN: ${{ inputs[matrix.old_digest] }}
+      NEW_PIN: ${{ inputs[matrix.new_digest] }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.CANDIDATE_REVISION }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BASELINE_REVISION }}
+          path: legacy-source
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Build SDK assets and test the exact release bundles
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            scratch="$(cygpath -m "$RUNNER_TEMP")"
+          else
+            scratch="$RUNNER_TEMP"
+          fi
+          test "$(git -C legacy-source rev-parse HEAD)" = "$BASELINE_REVISION"
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_REVISION"
+          for role in old new; do
+            source=Kernel
+            if [[ "$role" == old ]]; then source=legacy-source/Kernel; fi
+            cmake -S "$source" -B "$scratch/build-$role" -DCMAKE_BUILD_TYPE=Release \
+              -DBUILD_TESTING=OFF -DAEROSPATIAL_SHARED_SDK=ON -DCMAKE_INSTALL_PREFIX="$scratch/sdk-$role"
+            cmake --build "$scratch/build-$role" --config Release --target aerospatial_native aerospatial_sdk --parallel 4
+            cmake --install "$scratch/build-$role" --config Release
+          done
+          client="$scratch/legacy-consumer"
+          cmake -S Examples/Consumer -B "$client" -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$scratch/sdk-old" -DAEROSPATIAL_LEGACY_INCLUDE="$scratch/sdk-old/include"
+          cmake --build "$client" --config Release --target legacy_sdk_runtime
+          out="$scratch/sdk-release-output"
+          mkdir "$out"
+          if [[ -n "${OLD_TAG}${NEW_TAG}${OLD_PIN}${NEW_PIN}" ]]; then
+            python Scripts/Validation/qualify-sdk-release.py published "$RELEASE_REPO" "$client/legacy-bin" \
+              --old "$OLD_TAG" "$BASELINE_REVISION" "$OLD_PIN" 4 \
+              --new "$NEW_TAG" "$CANDIDATE_REVISION" "$NEW_PIN" 6 | tee "$out/published-matrix.json"
+          else
+            old_tag=native-sdk-1.4.0
+            new_tag="native-sdk-1.6.0-preview-${CANDIDATE_REVISION:0:12}"
+            python Scripts/Validation/qualify-sdk-release.py bundle "$scratch/sdk-old" "$out/old" "$old_tag" "$BASELINE_REVISION" 4 | tee "$out/old-input.json"
+            python Scripts/Validation/qualify-sdk-release.py bundle "$scratch/sdk-new" "$out/new" "$new_tag" "$CANDIDATE_REVISION" 6 | tee "$out/new-input.json"
+            old_pin="$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["manifest_sha256"])' "$out/old-input.json")"
+            new_pin="$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["manifest_sha256"])' "$out/new-input.json")"
+            python Scripts/Validation/qualify-sdk-release.py local "$out/old" "$out/new" "$client/legacy-bin" \
+              --old "$old_tag" "$BASELINE_REVISION" "$old_pin" 4 \
+              --new "$new_tag" "$CANDIDATE_REVISION" "$new_pin" 6 | tee "$out/local-matrix.json"
+          fi
+      - name: Upload verified inputs or public download evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: sdk-release-evidence-${{ matrix.runner }}-${{ env.CANDIDATE_REVISION }}
+          path: ${{ runner.temp }}/sdk-release-output
+          if-no-files-found: error
+          retention-days: 14

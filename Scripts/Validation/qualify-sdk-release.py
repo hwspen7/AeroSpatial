@@ -1,0 +1,276 @@
+#!/usr/bin/env python3
+"""Prepare release assets and verify exact local or public release downloads."""
+import argparse
+import hashlib
+import importlib.util
+import json
+from pathlib import Path, PurePosixPath
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+ROOT=Path(__file__).resolve().parents[2]
+sys.path.insert(0,str(ROOT))
+SCHEMA='aerospatial.sdk-release-asset/1'
+ARCHIVE_LIMIT=256*1024**2
+API_LIMIT=2*1024**2
+MANIFEST_LIMIT=16*1024
+ALLOWED_REDIRECT_HOSTS={'api.github.com','github.com','release-assets.githubusercontent.com',
+                        'objects.githubusercontent.com'}
+
+
+def module(name):
+    path=ROOT/'Scripts'/f'{name}.py'
+    spec=importlib.util.spec_from_file_location(name,path)
+    result=importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(result)
+    return result
+
+
+def require(condition,reason):
+    if not condition:
+        raise ValueError(reason)
+
+
+def validate_tag(value):
+    require(re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,79}',value) and '..' not in value
+            and not value.endswith(('.', '.lock')), 'invalid release tag')
+
+
+def expectation(tag,revision,manifest_sha,minor):
+    validate_tag(tag)
+    require(re.fullmatch(r'[0-9a-f]{40}',revision),'invalid release revision')
+    require(re.fullmatch(r'[0-9a-f]{64}',manifest_sha),'invalid expected manifest SHA-256')
+    require(re.fullmatch(r'[0-9]{1,3}',str(minor)) and 0<=int(minor)<=999,'invalid SDK minor')
+    return tag,revision,manifest_sha,int(minor)
+
+
+def host():
+    system=platform.system()
+    cpu=platform.machine().lower()
+    cpu={'amd64':'x86_64','aarch64':'arm64'}.get(cpu,cpu)
+    require(system in ('Windows','Darwin','Linux') and cpu in ('x86_64','arm64'),
+            'unsupported SDK verification host')
+    return system,cpu
+
+
+def names():
+    system,cpu=host()
+    return f'sdk-{system.lower()}-{cpu}.tar.gz',f'sdk-{system.lower()}-{cpu}.json'
+
+
+def file_sha(path,limit):
+    path=Path(path)
+    require(path.is_file() and not path.is_symlink() and 0<path.stat().st_size<=limit,
+            'unexpected SDK asset type or size')
+    with path.open('rb') as stream:
+        return hashlib.file_digest(stream,'sha256').hexdigest()
+
+
+def bundle(prefix,output,tag,revision,minor):
+    expectation(tag,revision,'0'*64,minor)
+    require(not output.exists(),'output directory already exists')
+    abi=module('qualify-sdk-abi')
+    library=abi.installed_artifact(prefix)
+    _,digest=abi.fingerprint(library)
+    abi.qualify(library,minor)
+    require(abi.fingerprint(library)[1]==digest,'SDK changed while probing source')
+    archive_name,manifest_name=names()
+    with tempfile.TemporaryDirectory(dir=output.parent,prefix='.sdk-bundle-') as tmp:
+        staging=Path(tmp)/'candidate'
+        module('stage-sdk-candidate').stage(prefix,staging,revision)
+        archive=staging/'sdk.tar.gz'
+        signed_digest=file_sha(archive,ARCHIVE_LIMIT)
+        check_root=Path(tmp)/'extracted'
+        extract(archive,check_root)
+        require(abi.fingerprint(abi.installed_artifact(check_root))[1]==digest,
+                'archived SDK differs from tested install')
+        manifest=dict(schema=SCHEMA,release_tag=tag,revision=revision,abi_minor=minor,
+                      platform=host()[0],architecture=host()[1],archive=archive_name,
+                      archive_sha256=signed_digest,library_sha256=digest)
+        output.mkdir(exist_ok=False)
+        with archive.open('rb') as src,(output/archive_name).open('xb') as dest:
+            shutil.copyfileobj(src,dest)
+        manifest_path=output/manifest_name
+        with manifest_path.open('x',encoding='utf-8') as stream:
+            json.dump(manifest,stream,sort_keys=True)
+            stream.write('\n')
+        return dict(status='release-input-staged',archive=archive_name,manifest=manifest_name,
+                    manifest_sha256=file_sha(manifest_path,MANIFEST_LIMIT),
+                    archive_sha256=signed_digest,revision=revision,published=False)
+
+
+def extract(archive,output):
+    with tarfile.open(archive,'r:gz') as packed:
+        total=0
+        entries=[]
+        seen=set()
+        aliases=set()
+        for member in packed:
+            name=PurePosixPath(member.name)
+            require('\\' not in member.name and ':' not in member.name and not name.is_absolute()
+                    and name.parts and '..' not in name.parts and name not in seen,
+                    'unsafe or duplicate SDK archive path')
+            require(len(entries)<2048 and (member.isfile() or member.isdir() or member.issym()),
+                    'unsupported SDK archive entry')
+            if member.isfile():
+                total+=member.size
+            if member.issym():
+                target=PurePosixPath(member.linkname)
+                require(target.parts and not target.is_absolute() and '..' not in target.parts
+                        and '\\' not in member.linkname and ':' not in member.linkname,'unsafe SDK library alias')
+                aliases.add(name)
+            require(total<=ARCHIVE_LIMIT,'unpacked SDK archive exceeds limit')
+            entries.append(member)
+            seen.add(name)
+        require(0<total<=ARCHIVE_LIMIT,'empty SDK archive')
+        require(not any(ancestor in aliases for name in seen for ancestor in name.parents),
+                'SDK archive has an entry under a library alias')
+        output.mkdir(exist_ok=False)
+        packed.extractall(output,members=entries,filter='data')
+
+
+def verify(origin,expected,output,probe_dir):
+    tag,revision,manifest_sha,minor=expected
+    archive_name,manifest_name=names()
+    manifest_path=origin/manifest_name
+    require(file_sha(manifest_path,MANIFEST_LIMIT)==manifest_sha,'release manifest digest mismatch')
+    document=json.loads(manifest_path.read_text(encoding='utf-8'))
+    require(isinstance(document,dict) and document.get('schema')==SCHEMA
+            and document.get('release_tag')==tag and document.get('revision')==revision
+            and type(document.get('abi_minor')) is int and document['abi_minor']==minor
+            and document.get('platform')==host()[0] and document.get('architecture')==host()[1]
+            and document.get('archive')==archive_name,'release manifest identity mismatch')
+    for key in ('archive_sha256','library_sha256'):
+        require(isinstance(document.get(key),str) and re.fullmatch(r'[0-9a-f]{64}',document[key]),
+                f'invalid {key}')
+    archive=origin/archive_name
+    require(file_sha(archive,ARCHIVE_LIMIT)==document['archive_sha256'],'release archive digest mismatch')
+    extract(archive,output)
+    invoke=[sys.executable,ROOT/'Scripts'/'qualify-sdk-abi.py','--pinned-install-tree',
+            str(minor),document['library_sha256'],output,'--legacy-probe-dir',probe_dir]
+    import os
+    env=dict(os.environ)
+    env['PYTHONPATH']=os.pathsep.join(filter(None,(str(ROOT),env.get('PYTHONPATH'))))
+    result=subprocess.run(invoke,capture_output=True,text=True,timeout=120,env=env)
+    require(result.returncode==0,'native release asset probe failed: '+(result.stderr+result.stdout)[:4096])
+    reports=json.loads(result.stdout)
+    require(len(reports)==1 and reports[0].get('legacy_runtime_client'),
+            'legacy client evidence missing for release asset')
+    return dict(tag=tag,revision=revision,manifest_sha256=manifest_sha,
+                archive_sha256=document['archive_sha256'],native=reports[0])
+
+
+class FixedGitHubRedirect(HTTPRedirectHandler):
+    def redirect_request(self,req,fp,code,msg,headers,newurl):
+        parsed=urlsplit(newurl)
+        require(parsed.scheme=='https' and parsed.hostname in ALLOWED_REDIRECT_HOSTS
+                and parsed.port in (None,443) and not parsed.username and not parsed.password,
+                'unexpected GitHub redirect origin')
+        return super().redirect_request(req,fp,code,msg,headers,newurl)
+
+
+def download(url,dest,limit):
+    request=Request(url,headers={'User-Agent':'AeroSpatial-release-verification','Accept':'application/json'
+                                 if url.startswith('https://api.github.com/') else '*/*'})
+    with build_opener(FixedGitHubRedirect()).open(request,timeout=30) as source:
+        if dest is None:
+            blob=source.read(limit+1)
+            require(len(blob)<=limit,'GitHub metadata exceeds limit')
+            return json.loads(blob)
+        count=0
+        with dest.open('xb') as output:
+            for block in iter(lambda:source.read(1024**2),b''):
+                count+=len(block)
+                require(count<=limit,'downloaded SDK asset exceeds limit')
+                output.write(block)
+
+
+def fetched_release(repo,expected,folder):
+    tag,revision,_,_=expected
+    api=f'https://api.github.com/repos/{repo}'
+    info=download(f'{api}/releases/tags/{tag}',None,API_LIMIT)
+    require(info.get('draft') is False and info.get('tag_name')==tag and info.get('published_at'),
+            'expected a published GitHub release or prerelease')
+    target=download(f'{api}/git/ref/tags/{tag}',None,API_LIMIT)['object']
+    # Annotated and lightweight tags are both supported, with a finite walk.
+    for _ in range(4):
+        if target.get('type')!='tag':
+            break
+        sha=target.get('sha','')
+        require(re.fullmatch(r'[0-9a-f]{40}',sha),'invalid annotated GitHub tag digest')
+        target=download(f'{api}/git/tags/{sha}',None,API_LIMIT)['object']
+    require(target.get('type')=='commit' and target.get('sha')==revision,
+            'published release tag does not resolve to the pinned SDK revision')
+    assets=info.get('assets',[])
+    archive_name,manifest_name=names()
+    folder.mkdir(exist_ok=False)
+    for name,limit in ((manifest_name,MANIFEST_LIMIT),(archive_name,ARCHIVE_LIMIT)):
+        candidates=[asset for asset in assets if asset.get('name')==name]
+        url=f'https://github.com/{repo}/releases/download/{tag}/{name}'
+        require(len(candidates)==1 and candidates[0].get('state')=='uploaded'
+                and candidates[0].get('browser_download_url')==url
+                and type(candidates[0].get('size')) is int and 0<candidates[0]['size']<=limit,
+                f'published release asset is missing or invalid: {name}')
+        download(url,folder/name,limit)
+        require((folder/name).stat().st_size==candidates[0]['size'],'GitHub asset size mismatch')
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    cmds=parser.add_subparsers(required=True,dest='operation')
+    pack=cmds.add_parser('bundle')
+    pack.add_argument('install_tree',type=Path)
+    pack.add_argument('output',type=Path)
+    pack.add_argument('tag')
+    pack.add_argument('revision')
+    pack.add_argument('minor',type=int)
+    for name in ('published','local'):
+        command=cmds.add_parser(name)
+        if name=='published':
+            command.add_argument('repo')
+        else:
+            command.add_argument('old_assets',type=Path)
+            command.add_argument('new_assets',type=Path)
+        command.add_argument('legacy_probe_dir',type=Path)
+        for role in ('old','new'):
+            command.add_argument(f'--{role}',required=True,nargs=4,
+                metavar=('TAG','REVISION','MANIFEST_SHA256','EXPECTED_MINOR'))
+    args=parser.parse_args()
+    try:
+        if args.operation=='bundle':
+            report=bundle(args.install_tree,args.output,args.tag,args.revision,args.minor)
+        else:
+            if args.operation=='published':
+                require(re.fullmatch(r'[A-Za-z0-9-]{1,39}/[A-Za-z0-9_.-]{1,100}',args.repo)
+                        and args.repo.split('/')[1] not in ('.','..'),'invalid GitHub repository')
+            old,new=expectation(*args.old),expectation(*args.new)
+            require(old[0]!=new[0] and old[1]!=new[1] and old[3]<new[3],'invalid old/new release matrix')
+            with tempfile.TemporaryDirectory(prefix='sdk-release-review-') as tmp:
+                space=Path(tmp)
+                if args.operation=='published':
+                    folders=(space/'old-download',space/'new-download')
+                    for expected,folder in zip((old,new),folders):
+                        fetched_release(args.repo,expected,folder)
+                else:
+                    folders=(args.old_assets,args.new_assets)
+                rows=[verify(folder,expected,space/role,args.legacy_probe_dir)
+                      for folder,expected,role in zip(folders,(old,new),('old','new'))]
+            report=dict(status='passed',source=('published-github-release' if args.operation=='published'
+                                                else 'local-unpublished-assets'),platform=host()[0],
+                        architecture=host()[1],results=rows)
+        print(json.dumps(report,sort_keys=True))
+        return 0
+    except (ValueError,RuntimeError,OSError,AttributeError,KeyError,TypeError,tarfile.TarError,
+            subprocess.SubprocessError) as error:
+        parser.exit(1,f'SDK release gate: {error}\n')
+
+
+if __name__=='__main__':
+    raise SystemExit(main())
