@@ -108,15 +108,52 @@ def audit_airpods(doc):
                   correct_by_direction=dict(correct))
 
 
+def audit_passive_camera(doc):
+    """Check only the metadata of stationary, non-actuated observations."""
+    metrics=dict(powered_performance=None,worst_static_error_deg=None,observations_checked=0)
+    if not provenance(doc,'aerospatial.passive-camera-orientation/1'):
+        return result(['physical passive trace, commit and operator review required'],**metrics)
+    if (doc.get('standard_output_disabled') is not True or
+            doc.get('independently_observed') is not True or
+            type(doc.get('output_events')) is not int or doc['output_events']!=0 or
+            type(doc.get('stale_updates')) is not int or doc['stale_updates']!=0):
+        return result(['require stationary independent observations and zero output/stale updates'],**metrics)
+    rows=doc.get('observations')
+    if not isinstance(rows,list) or not 31<=len(rows)<=10000:
+        return result(['insufficient passive observations'],**metrics)
+    earliest=None
+    previous=None
+    worst=0.
+    for row in rows:
+        if (not isinstance(row,dict) or row.get('physical_sample') is not True or
+                not number(row.get('reported_deg'),-180,180) or
+                not number(row.get('reference_deg'),-180,180) or stamp(row.get('time_ns')) is None):
+            return result(['malformed passive observation'],**metrics)
+        t=stamp(row['time_ns'])
+        if previous is not None and not 0<t-previous<=NS:
+            return result(['stale, repeated or missing passive observations'],**metrics)
+        if earliest is None:
+            earliest=t
+        previous=t
+        worst=max(worst,abs((row['reported_deg']-row['reference_deg']+180)%360-180))
+    metrics.update(worst_static_error_deg=worst,observations_checked=len(rows))
+    problems=[]
+    if previous-earliest<30*NS:
+        problems.append('need 30 seconds of continuously observed static metadata')
+    if worst>5:
+        problems.append('static observation exceeded five-degree error')
+    return result(problems,**metrics)
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('kind',choices=('airpods',))
+    parser.add_argument('kind',choices=('airpods','passive-camera'))
     parser.add_argument('observations',type=Path)
     parser.add_argument('raw_log',type=Path)
     args=parser.parse_args()
     try:
         document=json.loads(_read_bytes(args.observations))
-        report=audit_airpods(document)
+        report=(audit_airpods if args.kind=='airpods' else audit_passive_camera)(document)
         with args.raw_log.open('rb') as raw:
             actual=hashlib.file_digest(raw,'sha256').hexdigest()
         if not isinstance(document,dict) or document.get('raw_log_sha256')!=actual:

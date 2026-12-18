@@ -216,3 +216,32 @@ PYTHONPATH=. python Scripts/qualification-passive-device.py airpods observations
 
 The checker verifies declared observations and the raw digest, not the
 authenticity or quality of a physical capture by itself.
+
+## H-05: passive stationary camera orientation evidence
+
+This kit covers only the standard build with powered output disabled. It
+does not exercise any movement or evaluate powered response, load,
+stabilization, or flight. Leave those unqualified. If the required
+read-only metadata is absent in that build, report the run as blocked;
+do not enable an output to obtain it.
+
+On a stationary civilian camera, collect at least 30 seconds of
+read-only angle metadata and an independently observed static reference in
+the same frame. Record matching observations with monotonic decimal-string
+`time_ns`, `reported_deg`, `reference_deg` and `physical_sample`.
+Use at least 31 samples with none repeated or more than one second apart.
+Review the trace for zero stale updates and zero output events. The passive
+metadata gate allows at most five degrees of absolute static disagreement.
+An independently recorded angle is not a commanded setpoint.
+
+Fill a private copy of the `passive-camera` object in
+`Fixtures/h04-h06-passive-templates.json` with the actual app commit,
+observations and exact log digest. Run:
+
+```sh
+PYTHONPATH=. python Scripts/qualification-passive-device.py passive-camera observations.json raw-trace.jsonl
+```
+
+The output always leaves powered performance null and hardware attestation
+false. A software regression, simulated scene or disconnected physical
+actuator is not powered-response validation.

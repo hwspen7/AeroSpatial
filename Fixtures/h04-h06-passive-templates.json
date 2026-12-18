@@ -12,5 +12,19 @@
     "stationary_hold": [],
     "reconnects": [],
     "direction_trials": []
+  },
+  "passive-camera": {
+    "schema": "aerospatial.passive-camera-orientation/1",
+    "physical_device": false,
+    "simulated": true,
+    "device_model": null,
+    "app_commit": null,
+    "raw_log_sha256": null,
+    "independent_review": null,
+    "standard_output_disabled": false,
+    "independently_observed": false,
+    "output_events": null,
+    "stale_updates": null,
+    "observations": []
   }
 }
