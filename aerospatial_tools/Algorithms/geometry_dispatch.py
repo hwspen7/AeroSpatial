@@ -1,5 +1,5 @@
 """Evidence-carrying CPU/CUDA selection for passive XYZ transforms."""
-from contextlib import ExitStack
+from contextlib import contextmanager, ExitStack
 from dataclasses import dataclass
 import re
 from threading import Lock
@@ -7,7 +7,8 @@ from time import perf_counter_ns
 
 import numpy as np
 
-from aerospatial_tools.process_memory import ResourceBudgetExceeded, budget_allocation, check_host_budgets
+from aerospatial_tools.process_memory import (HardResourceLimitUnavailable, ResourceBudgetExceeded,
+                                              budget_allocation, check_host_budgets)
 from aerospatial_tools.dense_mesh import _project_prepared, _projection_inputs, rigid, transform_points
 
 
@@ -81,6 +82,40 @@ class GeometryDispatch:
     device_free_bytes: int | None
     cuda_observed_used_before_bytes: int | None = None
     cuda_observed_used_after_bytes: int | None = None
+    cuda_kernel_cap_bytes: int | None = None
+    cuda_kernel_charged_before_bytes: int | None = None
+    cuda_kernel_charged_after_bytes: int | None = None
+
+
+@contextmanager
+def _pinned_cuda_context(expected):
+    try:
+        from numba import config, cuda
+        if config.ENABLE_CUDASIM or not cuda.is_available():
+            raise AcceleratorUnavailable('pinned physical CUDA context unavailable')
+        # Device enumeration reads UUIDs with the driver API, not by
+        # creating unverified contexts on the default adapter first.
+        if len(cuda.gpus)>64 or cuda.gpus.current is not None:
+            raise AcceleratorUnavailable('require no pre-existing active CUDA context')
+        matches=[device for device in cuda.gpus if type(device.uuid) is str
+                 and device.uuid.casefold()==expected.casefold()]
+        if len(matches)!=1:
+            raise AcceleratorUnavailable('exact pinned NVIDIA adapter not visible')
+    except AcceleratorUnavailable:
+        raise
+    except Exception as exc:
+        raise AcceleratorUnavailable('cannot enumerate pinned physical CUDA device') from exc
+    with ExitStack() as active:
+        try:
+            active.enter_context(matches[0])
+            actual=cuda.current_context().device.uuid
+            if type(actual) is not str or actual.casefold()!=expected.casefold():
+                raise AcceleratorUnavailable('active CUDA context changed physical identity')
+        except AcceleratorUnavailable:
+            raise
+        except Exception as exc:
+            raise AcceleratorUnavailable('cannot activate pinned physical CUDA device') from exc
+        yield
 
 
 def _physical_cuda():
@@ -116,8 +151,9 @@ def _policy(preference,minimum_cuda_points,maximum_cuda_bytes,device_headroom_by
 
 def _dispatch(count,estimate,operation,valid,*,preference,minimum_cuda_points,maximum_cuda_bytes,
               device_headroom_bytes,residency_budget=None,resource_budget=None):
-    def run(backend,reason,free=None,before=None):
+    def run(backend,reason,free=None,before=None,hard_before=None):
         observed_before=observed_after=None
+        hard_after=None
         start=perf_counter_ns()
         result=operation(backend)
         elapsed=perf_counter_ns()-start
@@ -128,8 +164,21 @@ def _dispatch(count,estimate,operation,valid,*,preference,minimum_cuda_points,ma
             after_reason,after=_physical_cuda()
             observed_before=before.used_bytes
             observed_after=residency_budget.confirm(before,after if after_reason=='physical-cuda' else None)
+        if hard_before is not None:
+            try:
+                hard_after=resource_budget.check_device()
+                current_reason,current=_physical_cuda()
+                if (current_reason!='physical-cuda' or not current.accounting_valid
+                        or current.uuid.casefold()!=hard_before.device_uuid.casefold()
+                        or current.total_bytes>hard_after.limit_bytes):
+                    raise HardResourceLimitUnavailable('active CUDA identity or cap changed')
+            except HardResourceLimitUnavailable as exc:
+                raise AcceleratorBudgetViolation('kernel device memory authority lost; result rejected') from exc
         check_host_budgets(None,resource_budget)
-        return GeometryDispatch(result,backend,reason,elapsed,estimate,free,observed_before,observed_after)
+        return GeometryDispatch(result,backend,reason,elapsed,estimate,free,observed_before,observed_after,
+                                None if hard_after is None else hard_after.limit_bytes,
+                                None if hard_before is None else hard_before.charged_bytes,
+                                None if hard_after is None else hard_after.charged_bytes)
 
     if preference=='cpu':
         return run('cpu','explicit-cpu')
@@ -139,24 +188,39 @@ def _dispatch(count,estimate,operation,valid,*,preference,minimum_cuda_points,ma
         if preference=='cuda':
             raise AcceleratorUnavailable('cuda-workspace-budget')
         return run('cpu','cuda-workspace-budget')
-    if resource_budget is not None and resource_budget.maximum_device_observed_bytes is None:
+    pinned=None if resource_budget is None else resource_budget.hard_device_uuid
+    if resource_budget is not None and resource_budget.maximum_device_observed_bytes is None and pinned is None:
         if preference=='cuda':
             raise AcceleratorUnavailable('shared budget disallows device memory')
         return run('cpu','shared budget disallows device memory')
     with _CUDA, ExitStack() as lease:
+        hard_before=None
+        if pinned is not None:
+            try:
+                hard_before=resource_budget.check_device()
+                if hard_before.headroom_bytes<estimate+device_headroom_bytes:
+                    raise AcceleratorUnavailable('kernel device domain headroom exceeded')
+                lease.enter_context(resource_budget.reserve('CUDA geometry',host_bytes=0,device_bytes=estimate))
+                lease.enter_context(_pinned_cuda_context(pinned))
+            except (HardResourceLimitUnavailable,ResourceBudgetExceeded) as exc:
+                raise AcceleratorUnavailable('kernel device memory authority or headroom unavailable') from exc
         reason,snapshot=_physical_cuda()
+        if pinned is not None and (reason!='physical-cuda' or not snapshot.accounting_valid
+                                  or snapshot.uuid.casefold()!=pinned.casefold()
+                                  or snapshot.total_bytes>hard_before.limit_bytes):
+            raise AcceleratorUnavailable('active physical CUDA identity or limit does not match kernel dmem')
         free=None if snapshot is None else snapshot.free_bytes
         if free is not None and free<estimate+device_headroom_bytes:
             reason='cuda-device-headroom'
         if reason=='physical-cuda' and residency_budget is not None:
             reason=residency_budget.preflight(snapshot,estimate) or reason
-        if reason=='physical-cuda' and resource_budget is not None:
+        if reason=='physical-cuda' and resource_budget is not None and pinned is None:
             try:
                 lease.enter_context(resource_budget.reserve('CUDA geometry',host_bytes=0,device_bytes=estimate))
             except ResourceBudgetExceeded:
                 reason='shared device workspace exceeded'
         if reason=='physical-cuda':
-            return run('cuda',reason,free,snapshot if residency_budget is not None else None)
+            return run('cuda',reason,free,snapshot if residency_budget is not None else None,hard_before)
     if preference=='cuda':
         raise AcceleratorUnavailable(reason)
     return run('cpu',reason,free)

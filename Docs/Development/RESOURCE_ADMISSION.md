@@ -28,15 +28,16 @@ mapping uses an in-process optimizer so it cannot escape the accounting by
 spawning a child. Native allocators can still report failure; an OS memory
 kill is not a recoverable status from inside that process.
 
-Optional CUDA admission requires both an explicit device workspace limit
-and a separate observed device occupancy ceiling. Physical CUDA driver
-measurements include other work in the current device accounting domain.
-Automatic dispatch can use CPU when no verified CUDA allocation can be
-admitted; a CUDA result whose post-execution measurement fails is rejected.
-The kernel process address-space option with a device reservation is
-rejected because the process limit has no authority over VRAM. Non-Linux
-hard enforcement, kernel job stress acceptance, NPU driver memory and true
-hardware device cap qualification require separate evidence.
+Optional CUDA admission requires an explicit device workspace limit and a
+separate observed device occupancy ceiling or the NVIDIA kernel authority
+described below. Physical device-level measurements may include other
+work in the current device accounting domain. Automatic dispatch can use
+CPU when ordinary observed CUDA admission fails; loss of an explicitly
+requested kernel authority refuses CUDA admission, and failed checks after
+execution reject the result. Host hard limits have no authority over VRAM.
+Pairing a host hard limit with a device budget requires separate device
+authority. Non-Linux hard enforcement, NPU driver memory and actual device
+cap qualification require separate evidence.
 
 ```sh
 PYTHONPATH=. OPENBLAS_NUM_THREADS=1 python -m unittest \
@@ -115,3 +116,42 @@ requires a terminal `oom-kill` result, increasing hierarchical
 cleans up only its own timed units. Missing controller support, an ordinary
 timeout, or inconsistent evidence fails rather than substituting a simulated
 result. Do not enable this on a self-hosted or shared production machine.
+
+### NVIDIA device-kernel authority for ordinary CUDA geometry
+
+A trusted supervisor can preconfigure a real Linux dmem cgroup for an
+exact non-MIG NVIDIA GPU. Select that pre-existing authority through
+`ResourceBudget(..., hard_device_group_path=GROUP, hard_device_uuid=GPU_UUID,
+hard_device_bytes=MAXIMUM)` and provide a distinct device workspace amount.
+The application does not configure the driver or write any cgroup setting.
+The unprivileged worker must not be able to alter the authoritative cgroup
+directories, controls or membership. Its live process membership is
+corroborated from the actual mounted kernel hierarchy, and only the exact
+region associated with the NVML-reported physical PCI address is accepted.
+The NVIDIA driver's exact-byte query must agree with the leaf `dmem.max`;
+finite ancestor caps and current ancestor charges further constrain
+admission. The work must use the pinned physical CUDA context and the driver
+must report cap-aware memory for that context. Changed identity or loss of
+authority prevents publication. Host authority, logical workspace and
+sampled residency remain separate.
+
+This applies only to ordinary device allocations in the selected NVIDIA
+CUDA geometry route. It does not guarantee managed/UVM memory, vGPU, MIG,
+NPU or arbitrary external CUDA libraries. Use a dedicated unprivileged
+worker, configured by the operator before the first CUDA context, with the
+trusted NVIDIA driver in a system library directory. The module refuses
+driver overrides from the worker's environment. Unsupported driver
+versions, incomplete controller hierarchies, editable paths, missing
+physical proof and unexpected settings all fail closed. See
+[NVIDIA's limits and affected memory queries](https://docs.nvidia.com/deploy/mps/latest/mpsv3-memory-partitioning.html),
+[NVML's exact-byte query contract](https://docs.nvidia.com/deploy/nvml-api/latest/api/structnvmlGetMemoryLimits__v1__t.html)
+and the [kernel DMEM controller](https://docs.kernel.org/admin-guide/cgroup-v2.html#dmem).
+
+For an operator-provisioned physical test worker, set
+`AEROSPATIAL_TEST_DMEM_GROUP`, `AEROSPATIAL_TEST_DMEM_UUID` and
+`AEROSPATIAL_TEST_DMEM_CAP_BYTES` to the actual policy and run
+`python -m unittest ToolkitTests.Algorithms.test_device_memory_domain -v`.
+That mode verifies authoritative reads and exercises a real below-limit
+CUDA transform. Separately retain real CUDA allocation refusal under
+controlled physical pressure before claiming hardware qualification. An
+ordinary checkout validates refusal on an unprovisioned job.
