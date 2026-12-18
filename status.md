@@ -800,3 +800,7 @@ Candidate: [`59647d40b2b1b913ae9863c7f7f5350c78166910`](https://github.com/hwspe
 ## Approved macOS scope change
 
 The previous 13.0 qualification record remains historical. The approved desktop scope is now macOS Golden Gate 27 on Apple silicon, with a 27.0 deployment floor; the current stable patch is 27.3 per [Apple](https://support.apple.com/en-us/100100). SDK runtime evidence for the previous contract is not carried forward. This change does not authorize publication or an update to the connected Mac.
+
+| Audit item | State | Evidence |
+| --- | --- | --- |
+| macOS Golden Gate SDK floor | 0 | Deployment set to 27.0; older, newer and wrong-architecture binary metadata are rejected. Both exact generations must pass the native arm64 27.0.x package gate. The official current stable patch 27.3 requires separate native evidence. No package publication authorized. |

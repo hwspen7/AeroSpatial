@@ -222,19 +222,22 @@ class SDKReleaseAssets(unittest.TestCase):
 
         floor = runpy.run_path(str(SCRIPT))["macho_macos_minimum"]
 
-        def command(version=13 << 16, platform=1, tools=0):
-            return struct.pack("<6I", 0x32, 24, platform, version, 26 << 16, tools)
+        def command(version=27 << 16, platform=1, tools=0):
+            return struct.pack("<6I", 0x32, 24, platform, version, 27 << 16, tools)
 
         def macho(commands, cpu=0x0100000c, count=None, filetype=6):
             data = b"".join(commands)
             count = len(commands) if count is None else count
             return io.BytesIO(struct.pack("<8I", 0xfeedfacf, cpu, 0, filetype, count, len(data), 0, 0) + data)
 
-        self.assertEqual(floor(macho([command()]), "arm64"), "13.0.0")
+        self.assertEqual(floor(macho([command()]), "arm64"), "27.0.0")
         legacy = struct.pack("<4I", 0x24, 16, 12 << 16, 26 << 16)
-        self.assertEqual(floor(macho([legacy], cpu=0x01000007), "x86_64"), "12.0.0")
-        with self.assertRaisesRegex(ValueError, r"26\.0\.0.*13\.0\.0"):
-            floor(macho([command(26 << 16)]), "arm64")
+        for metadata in (command(13 << 16), command(26 << 16), command((27 << 16) + (1 << 8)),
+                         command(28 << 16), legacy):
+            with self.subTest(metadata=metadata), self.assertRaisesRegex(ValueError, r"must equal 27\.0\.0"):
+                floor(macho([metadata]), "arm64")
+        with self.assertRaisesRegex(ValueError, "architecture"):
+            floor(macho([command()], cpu=0x01000007), "x86_64")
         for invalid in (macho([command(platform=2)]), macho([command(tools=1)]),
                         macho([command(), command()]), macho([command()], count=0),
                         macho([command()], cpu=0x01000007), macho([command()], filetype=2),

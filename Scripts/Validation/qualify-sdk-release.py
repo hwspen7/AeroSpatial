@@ -157,10 +157,9 @@ def check_linux_runtime(library):
 def macho_macos_minimum(stream, architecture):
     """Read the pinned dylib's declared macOS minimum without loading it."""
     header=stream.read(32)
-    cpus={'x86_64':0x01000007,'arm64':0x0100000c}
-    require(len(header)==32 and architecture in cpus,'invalid macOS SDK header or architecture')
+    require(len(header)==32 and architecture=='arm64','invalid macOS SDK header or architecture; Apple silicon is required')
     magic,cpu,_,kind,count,length,_,_=struct.unpack('<8I',header)
-    require(magic==0xfeedfacf and cpu==cpus[architecture] and kind==6,
+    require(magic==0xfeedfacf and cpu==0x0100000c and kind==6,
             'expected a thin Mach-O dylib matching the SDK architecture')
     require(0<count<=65536 and 8*count<=length<=8*1024**2,'invalid Mach-O load-command table')
     commands=stream.read(length)
@@ -184,7 +183,7 @@ def macho_macos_minimum(stream, architecture):
             'expected one unambiguous Mach-O macOS deployment target')
     minimum=minima[0]
     version=f'{minimum>>16}.{(minimum>>8)&255}.{minimum&255}'
-    require(minimum<=(13<<16),f'macOS SDK deployment target {version} exceeds supported 13.0.0')
+    require(minimum==(27<<16),f'macOS SDK deployment target {version} must equal 27.0.0')
     return version
 
 
