@@ -12,7 +12,7 @@ final class DJIAdapter: NSObject, DroneAdapter {
                                     source: .dji, connected: false, flying: false)
     var onSnapshot: ((AircraftSnapshot) -> Void)?
     var onStatus: ((String) -> Void)?
-    private var pendingPitchCommand = false
+    private var pitchState = PitchSession()
     private var pollTimer: Timer?
     private var videoPublisher: VideoPacketPublisher?
     private let videoCallbackQueue = DispatchQueue(label: "AeroSpatial.DJI.EncodedVideo", qos: .userInitiated)
@@ -82,11 +82,10 @@ final class DJIAdapter: NSObject, DroneAdapter {
     private weak var currentAircraft: DJIAircraft?
     private var review: BenchReview?
     private var reviewedFirmware = ""
-    private var pendingID: UUID?
 
     var pitchAuthorized: Bool {
         let now = ProcessInfo.processInfo.systemUptime
-        return events.healthy && BenchSafety.allowsExperimentalGimbal && accepting && snapshot.connected &&
+        return !pitchState.requiresReconnect && events.healthy && BenchSafety.allowsExperimentalGimbal && accepting && snapshot.connected &&
             !snapshot.flying && currentAircraft?.gimbal != nil &&
             snapshot.uptime >= connectedAt && ObservationPolicy.fresh(snapshot.uptime, at: now) &&
             ObservationPolicy.fresh(snapshot.gimbalUptime, at: now, limit: 0.5) &&
@@ -98,7 +97,7 @@ final class DJIAdapter: NSObject, DroneAdapter {
     // Trusted bench harness only. No UI, fixture, model match or SDK registration can mint a grant.
     func installBenchReview(_ candidate: BenchReview, measuredFirmware: String) -> Bool {
         let now = ProcessInfo.processInfo.systemUptime
-        guard BenchSafety.allowsExperimentalGimbal, accepting, snapshot.connected,
+        guard !pitchState.requiresReconnect, BenchSafety.allowsExperimentalGimbal, accepting, snapshot.connected,
               !snapshot.flying, currentAircraft?.gimbal != nil, currentAircraft?.flightController != nil,
               candidate.observedAt >= connectedAt,
               ObservationPolicy.fresh(snapshot.gimbalUptime, at: now, limit: 0.5),
@@ -162,7 +161,7 @@ final class DJIAdapter: NSObject, DroneAdapter {
         connectedAt = .infinity
         currentAircraft = nil
         connectionID = UUID()
-        pendingID = nil
+        pitchState = PitchSession()
         review = nil
         snapshot.gimbalUptime = nil
         snapshot.batteryUptime = nil
@@ -177,9 +176,15 @@ final class DJIAdapter: NSObject, DroneAdapter {
         snapshot.headingDegrees = nil
         snapshot.gimbalPitchDegrees = nil
         snapshot.batteryPercent = nil
-        pendingPitchCommand = false
         onSnapshot?(snapshot)
         // Aircraft stays under physical remote control. This does not disconnect the remote.
+    }
+
+    func invalidatePendingPitch() {
+        guard pitchState.invalidate() else { return }
+        review = nil
+        onDeviceEvidence?(nil)
+        onStatus?("Unconfirmed gimbal command. Reconnect and obtain a new bench review.")
     }
 
     func setGimbalPitch(_ pitch: Double, completion: @escaping (Result<Void, Error>) -> Void) {
@@ -192,22 +197,17 @@ final class DJIAdapter: NSObject, DroneAdapter {
             completion(.failure(AdapterError.disconnected))
             return
         }
-        guard !pendingPitchCommand else {
+        guard let ticket = pitchState.begin() else {
             completion(.failure(AdapterError.busy))
             return
         }
-        let ticket = UUID()
-        pendingID = ticket
-        pendingPitchCommand = true
         let bounded = max(-85, min(0, pitch))
         let rotation = DJIGimbalRotation(
             pitchValue: NSNumber(value: bounded), rollValue: nil, yawValue: nil,
             time: 0.2, mode: .absoluteAngle, ignore: false)
         gimbal.rotate(with: rotation) { [weak self] error in
             Task { @MainActor [weak self] in
-                guard self?.pendingID == ticket else { return }
-                self?.pendingID = nil
-                self?.pendingPitchCommand = false
+                guard self?.pitchState.complete(ticket) == true else { return }
                 if let error = error {
                     completion(.failure(error))
                     self?.onStatus?("Gimbal command rejected: \(error.localizedDescription)")

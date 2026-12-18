@@ -6,11 +6,11 @@ using namespace aerospatial;
 struct ASCueEngine {
     std::mutex mutex;
     Engine engine{Limits{1,4096,400000000}};
-    ASVector3 target{};
+    std::shared_ptr<ASVector3> target=std::make_shared<ASVector3>();
     bool configure() {
         return engine.attach({1,AS_CLOCK_IPHONE,Kind::head,{},{},{}}) &&
-            engine.add({"cue",{},[this](const Inputs& in,Sample& out){
-                return direction("cue",target).process(in,out);
+            engine.add({"cue",{},[target=target](const Inputs& in,Sample& out){
+                return direction("cue",*target).process(in,out);
             }}) && engine.start();
     }
 };
@@ -27,7 +27,7 @@ extern "C" int as_cue_engine_step(ASCueEngine *e,uint64_t seq,uint64_t time,uint
     if (!e || !ypr || !target || !out) return 0;
     try {
         std::lock_guard<std::mutex> lock(e->mutex);
-        e->target = {target[0],target[1],target[2]};
+        *e->target = {target[0],target[1],target[2]};
         Observation obs{{1,AS_CLOCK_IPHONE,seq,time,time,receipt,uncertainty},
                         {Kind::head,3,{ypr[0],ypr[1],ypr[2]}}};
         if (e->engine.push(obs)!=Result::ok || !e->engine.latest("cue",obs)) return 0;

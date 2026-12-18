@@ -26,3 +26,28 @@ final class RobustClockTests: XCTestCase {
         }))
     }
 }
+
+extension RobustClockTests {
+    func testSlidingFitRefreshesAfterWindowFills() async {
+        for window in [5, 47, 48] {
+            let registry = OnlineClockRegistry(window: window)
+            for i in 1...96 {
+                let result = await registry.observe(domain: 1, sourceSeconds: Double(i),
+                                                    hostSeconds: 10 + Double(i))
+                XCTAssertEqual(result, .accepted)
+            }
+            let value = await registry.translate(domain: 1, sourceSeconds: 96)
+            XCTAssertEqual(Double(value?.alignedNanoseconds ?? 0), 106_000_000_000, accuracy: 2)
+        }
+    }
+    func testControlPairRejectsSkewAndFutureSamples() {
+        var sync = SensorSynchronizer()
+        XCTAssertTrue(sync.append(AircraftSnapshot(uptime: 1, source: .dji, connected: true, flying: false)))
+        XCTAssertTrue(sync.append(HeadSample(uptime: 1.3, pose: HeadPose(yaw: 0, pitch: 0, roll: 0))))
+        XCTAssertNil(sync.paired(at: 1.2))
+        XCTAssertNil(sync.paired(at: 1.31))
+        XCTAssertTrue(sync.append(AircraftSnapshot(uptime: 1.32, source: .dji, connected: true, flying: false)))
+        XCTAssertEqual(sync.paired(at: 1.33)?.head.uptime, 1.3)
+        XCTAssertNil(sync.paired(at: 2))
+    }
+}

@@ -10,6 +10,7 @@
 #include <stdexcept>
 #include <thread>
 
+int as_clock_preview(ASClockQuality*,uint32_t,uint64_t,uint64_t,uint64_t,uint64_t);
 namespace aerospatial {
 namespace {
 using Clock = std::chrono::steady_clock;
@@ -21,7 +22,13 @@ bool valid(const Sample& s) {
     switch (s.kind) {
         case Kind::imu: if (s.size != 6) return false; break;
         case Kind::position: if (s.size != 4 || s.values[3] <= 0) return false; break;
-        case Kind::pose: if (s.size != 7) return false; break;
+        case Kind::pose: {
+            if (s.size != 7) return false;
+            double norm=0;
+            for (size_t i=3;i<7;++i) norm+=s.values[i]*s.values[i];
+            if (std::abs(norm-1)>1e-6) return false;
+            break;
+        }
         case Kind::head: if (s.size != 3) return false; break;
         case Kind::cue: if (s.size != 3) return false; break;
         case Kind::features: break;
@@ -42,6 +49,8 @@ struct Node {
     Module module;
     Metric metric;
     std::vector<size_t> dependencies;
+    Observation history{};
+    uint64_t epoch{};
 };
 void releaseHook(const std::function<void()>& hook) noexcept {
     try { if (hook) hook(); } catch (...) {}
@@ -71,7 +80,8 @@ struct Engine::State {
     std::vector<std::thread> workers;
     const std::vector<size_t>* layer = nullptr;
     size_t next = 0, remaining = 0;
-    bool quitting = false, failed = false;
+    bool quitting = false, failed = false, retiring = false;
+    size_t retiring_workers = 0;
 
     explicit State(Limits config, ASResourceGovernor* shared) : limits(config),
         budget(shared ? as_resource_governor_retain(shared) : as_resource_governor_create(config.payload_bytes),as_resource_governor_destroy),
@@ -136,7 +146,15 @@ struct Engine::State {
         std::unique_lock<std::mutex> lock(work);
         for (;;) {
             ready.wait(lock,[&]{return quitting || (layer && next < layer->size());});
-            if (quitting) return;
+            if (quitting) {
+                if (retiring_workers && !--retiring_workers) {
+                    lock.unlock();
+                    std::lock_guard<std::mutex> guard(control);
+                    cleanup();
+                    retiring = false;
+                }
+                return;
+            }
             const auto i = (*layer)[next++];
             lock.unlock();
             auto& node = nodes[i];
@@ -149,6 +167,9 @@ struct Engine::State {
                 ok = node.module.process({current,inputs.data(),node.dependencies.size()},outputs[i])
                     && valid(outputs[i]);
             } catch (...) { ok = false; }
+            node.epoch = node.module.transaction ? node.module.transaction->epoch() : 0;
+            for (auto dep:node.dependencies) node.epoch=std::max(node.epoch,nodes[dep].epoch);
+            if (!node.epoch) node.epoch=current.stamp.mapped_ns;
             as_runtime_metrics_record(node.metric.get(),elapsed(begin));
             lock.lock();
             if (!ok) failed = true;
@@ -156,6 +177,7 @@ struct Engine::State {
         }
     }
     void shutdown() {
+        if (retiring) return;
         running = published = false;
         {
             std::lock_guard<std::mutex> lock(work);
@@ -165,6 +187,13 @@ struct Engine::State {
         ready.notify_all();
         for (auto& thread : workers) thread.join();
         workers.clear();
+        cleanup();
+    }
+    void cleanup() {
+        for (auto& node:nodes) {
+            node.history={};
+            if (node.module.transaction) node.module.transaction->finish(false);
+        }
         for (auto it=started.rbegin();it!=started.rend();++it) releaseHook(nodes[*it].module.stop);
         started.clear();
         for (auto it=opened.rbegin();it!=opened.rend();++it) releaseHook(devices.at(*it).device.close);
@@ -176,6 +205,7 @@ struct Engine::State {
     }
     Result dispatch(const Observation& obs) {
         if (!running) return Result::stopped;
+        published=false;
         const auto& t = obs.stamp;
         auto it = devices.find(t.stream);
         if (it == devices.end() || it->second.device.kind != obs.sample.kind ||
@@ -183,41 +213,70 @@ struct Engine::State {
             ++stats.rejected;
             return Result::invalid;
         }
-        ASClockReport check{};
-        if (as_clock_quality_observe(it->second.clock.get(),t.domain,t.source_ns,t.mapped_ns,
-            t.arrival_ns,t.uncertainty_ns,&check) != AS_CLOCK_ACCEPTED) {
+        if (as_clock_preview(it->second.clock.get(),t.domain,t.source_ns,t.mapped_ns,
+            t.arrival_ns,t.uncertainty_ns) != AS_CLOCK_ACCEPTED) {
             ++stats.rejected;
             return Result::clock;
         }
-        it->second.last = t.sequence;
         const auto begin = Clock::now();
+        const auto expiry=begin+std::chrono::nanoseconds(std::min<uint64_t>(limits.deadline_ns,INT64_MAX/2));
         current = obs;
         published = false;
         std::unique_lock<std::mutex> lock(work);
         failed = false;
+        size_t processed=0;
         for (const auto& row : it->second.route) {
             layer = &row;
             next = 0;
             remaining = row.size();
             ready.notify_all();
-            done.wait(lock,[&]{return remaining == 0;});
+            const bool complete=done.wait_until(lock,expiry,[&]{return remaining == 0;});
+            if (!complete || Clock::now()>expiry) {
+                // A blocked trusted callback cannot be killed safely. Quarantine
+                // this generation. The last exiting worker owns rollback/teardown.
+                running=false;
+                retiring=true;
+                quitting=true;
+                layer=nullptr;
+                retiring_workers=workers.size();
+                for (auto& thread:workers) thread.detach();
+                workers.clear();
+                ready.notify_all();
+                ++stats.failed;
+                as_runtime_metrics_record(latency.get(),elapsed(begin));
+                return Result::deadline;
+            }
+            ++processed;
             layer = nullptr;
             if (failed) break;
         }
         as_runtime_metrics_record(latency.get(),elapsed(begin));
+        if (!failed) {
+            ASClockReport check{};
+            failed=as_clock_quality_observe(it->second.clock.get(),t.domain,t.source_ns,t.mapped_ns,
+                t.arrival_ns,t.uncertainty_ns,&check)!=AS_CLOCK_ACCEPTED;
+        }
+        for (size_t n=0;n<processed;++n) {
+            for (auto i:it->second.route[n]) {
+                auto& node=nodes[i];
+                if (node.module.transaction) node.module.transaction->finish(!failed);
+                if (!failed) node.history={t,outputs[i],node.epoch};
+            }
+        }
         if (failed) { ++stats.failed; return Result::failed; }
+        it->second.last=t.sequence;
         published = true;
         ++stats.completed;
         return Result::ok;
     }
 };
 
-Engine::Engine(Limits l,ASResourceGovernor* shared) : state(std::make_unique<State>(l,shared)) {}
+Engine::Engine(Limits l,ASResourceGovernor* shared) : state(std::make_shared<State>(l,shared)) {}
 Engine::~Engine() { stop(); }
 bool Engine::attach(Device d) {
     auto& s = *state;
     std::lock_guard<std::mutex> lock(s.control);
-    if (s.running || !d.stream || !d.domain || d.domain > 3 || s.devices.size() >= 64 ||
+    if (s.retiring || s.running || !d.stream || !d.domain || d.domain > 3 || s.devices.size() >= 64 ||
         d.kind < Kind::imu || d.kind > Kind::features) return false;
     const auto id = d.stream;
     return s.devices.emplace(id,Source{std::move(d)}).second;
@@ -225,9 +284,11 @@ bool Engine::attach(Device d) {
 bool Engine::add(Module m) {
     auto& s = *state;
     std::lock_guard<std::mutex> lock(s.control);
-    if (s.running || !m.process || m.abi != 1 || m.name.empty() || m.name.size()>96 ||
+    if (s.retiring || s.running || !m.process || m.abi != 1 || m.name.empty() || m.name.size()>96 ||
         s.ids.count(m.name) || s.nodes.size()>=64 || m.parents.size()>64 || m.streams.size()>64 ||
         m.backend < Backend::cpu || m.backend > Backend::npu) return false;
+    if (m.bind) m.bind(m);
+    if (m.transaction && !m.bind && m.transaction.use_count()!=1) return false;
     Metric metric(as_runtime_metrics_create(s.limits.deadline_ns),as_runtime_metrics_destroy);
     if (!metric) return false;
     s.nodes.reserve(s.nodes.size()+1);
@@ -238,10 +299,10 @@ bool Engine::add(Module m) {
 bool Engine::start() {
     auto& s = *state;
     std::lock_guard<std::mutex> lock(s.control);
-    if (s.running) return false;
+    if (s.retiring || s.running) return false;
     try {
         if (!s.compile()) return false;
-        const auto required = sizeof(Observation)+sizeof(Sample)*s.nodes.size();
+        const auto required = sizeof(Observation)+2*sizeof(Sample)*s.nodes.size();
         s.permit.reset(as_resource_permit_acquire(s.budget.get(),AS_RESOURCE_WORK, required));
         if (!s.permit) return false;
         if (required > s.limits.payload_bytes) { s.permit.reset(); return false; }
@@ -266,7 +327,7 @@ bool Engine::start() {
             if (m.start && !m.start()) throw std::runtime_error("module");
         }
         s.quitting = false;
-        for (uint32_t i=0;i<s.limits.workers;++i) s.workers.emplace_back([&s]{s.worker();});
+        for (uint32_t i=0;i<s.limits.workers;++i) s.workers.emplace_back([owner=state]{owner->worker();});
         s.running = true;
         return true;
     } catch (...) { s.shutdown(); return false; }
@@ -285,6 +346,7 @@ Result Engine::poll(uint32_t stream) {
     std::unique_lock<std::mutex> lock(s.control,std::try_to_lock);
     if (!lock) { ++s.busy; return Result::busy; }
     if (!s.running) return Result::stopped;
+    s.published=false;
     auto it = s.devices.find(stream);
     if (it == s.devices.end() || !it->second.device.read) return Result::invalid;
     Observation obs{};
@@ -300,7 +362,22 @@ bool Engine::latest(const std::string& name, Observation& out) const {
     const auto it = s.ids.find(name);
     if (!s.published || it == s.ids.end() ||
         !s.devices.at(s.current.stamp.stream).active[it->second]) return false;
-    out = {s.current.stamp,s.outputs[it->second]};
+    out = s.nodes[it->second].history;
+    return true;
+}
+bool Engine::latestAt(const std::string& name,Observation& out,uint64_t now,uint64_t age) const {
+    Observation candidate{};
+    if (!latest(name,candidate) || now<candidate.estimate_ns ||
+        now<candidate.stamp.arrival_ns || now-candidate.estimate_ns>age) return false;
+    out=candidate;
+    return true;
+}
+bool Engine::lastSuccess(const std::string& name,Observation& out) const {
+    auto& s=*state;
+    std::lock_guard<std::mutex> lock(s.control);
+    const auto it=s.ids.find(name);
+    if (!s.running || it==s.ids.end() || !s.nodes[it->second].history.stamp.sequence) return false;
+    out=s.nodes[it->second].history;
     return true;
 }
 Report Engine::report() const {

@@ -3,6 +3,7 @@
 #include <cmath>
 #include <deque>
 #include <mutex>
+#include <memory>
 #include <new>
 
 namespace {
@@ -33,7 +34,7 @@ struct ASFusion {
 
 namespace {
 ASStatus observe(ASFusion *fusion, uint64_t sequence, double time,
-                 ASVector3 position, double std, double gate, bool allow_delayed) {
+                 ASVector3 position, double std, double gate, bool allow_delayed, bool split_step=false) {
     if (!fusion) return AS_INVALID_ARGUMENT;
     std::lock_guard<std::mutex> guard(fusion->lock);
     if (!sequence || sequence <= fusion->stats.last_position_sequence ||
@@ -51,8 +52,7 @@ ASStatus observe(ASFusion *fusion, uint64_t sequence, double time,
         ++fusion->stats.rejected_time;
         return AS_INVALID_ARGUMENT;
     }
-    // A delayed observation is admissible only on a retained IMU checkpoint.
-    // Never interpolate an unknown source time or silently apply it to 'now'.
+    // Legacy replay remains exact. Timed replay can split a bracketed IMU step.
     size_t index = fusion->history.size();
     for (size_t i = 0; i < fusion->history.size(); ++i) {
         if (std::abs(fusion->history[i].state.last_time_s - time) <= kTimeToleranceSeconds) {
@@ -60,15 +60,22 @@ ASStatus observe(ASFusion *fusion, uint64_t sequence, double time,
             break;
         }
     }
+    const bool split = index == fusion->history.size() && split_step;
+    if (split) {
+        for (size_t i=1; i<fusion->history.size(); ++i) {
+            if (fusion->history[i-1].state.last_time_s < time &&
+                time < fusion->history[i].state.last_time_s) { index=i; break; }
+        }
+    }
     if (index == fusion->history.size()) {
         ++fusion->stats.rejected_time;
         return AS_INVALID_ARGUMENT;
     }
-    if (fusion->history[index].correction_count >= kMaximumCorrectionsPerStep) {
+    if (!split && fusion->history[index].correction_count >= kMaximumCorrectionsPerStep) {
         ++fusion->stats.rejected_invalid;
         return AS_INVALID_ARGUMENT;
     }
-    if (index + 1 == fusion->history.size()) {
+    if (!split && index + 1 == fusion->history.size()) {
         // The common current-time path is allocation-free: one ESKF update,
         // one fixed-size correction slot, and no history-wide copy.
         ASInertialState updated = fusion->state;
@@ -97,6 +104,17 @@ ASStatus observe(ASFusion *fusion, uint64_t sequence, double time,
         // Transactional replay: an outlier or numerical failure must not mutate
         // any later checkpoint, covariance, sequence number or current state.
         auto revised = fusion->history;
+        if (split) {
+            // predict() treats the interval ending at i as constant-force/rate.
+            // Apply that same model to each subinterval and replay all later fixes.
+            HistoryStep partial{};
+            partial.state = revised[index-1].state;
+            partial.force = revised[index].force;
+            partial.gyro = revised[index].gyro;
+            if (as_inertial_predict(&partial.state,time,partial.force,partial.gyro,fusion->noise)!=AS_OK)
+                return AS_INVALID_ARGUMENT;
+            revised.insert(revised.begin()+index,partial);
+        }
         double innovation = 0;
         ASStatus status = as_inertial_update_position(&revised[index].state, position,
                                                         std, gate, &innovation);
@@ -132,6 +150,7 @@ ASStatus observe(ASFusion *fusion, uint64_t sequence, double time,
             }
             step.state = predicted;
         }
+        if (revised.size()>kMaximumHistory) revised.pop_front();
         fusion->history.swap(revised);
         fusion->state = fusion->history.back().state;
         fusion->stats.last_nis = innovation;
@@ -228,4 +247,21 @@ extern "C" int as_fusion_snapshot(const ASFusion *fusion, ASInertialState *state
     *state = fusion->state;
     *report = fusion->stats;
     return 1;
+}
+
+extern "C" ASStatus as_fusion_position_timed(ASFusion *fusion, uint64_t sequence, double time,
+                                            ASVector3 position, double std, double gate) {
+    return observe(fusion,sequence,time,position,std,gate,true,true);
+}
+extern "C" ASFusion *as_fusion_clone(const ASFusion *source) {
+    if (!source) return nullptr;
+    std::lock_guard<std::mutex> guard(source->lock);
+    try {
+        auto copy = std::make_unique<ASFusion>();
+        copy->noise = source->noise;
+        copy->stats = source->stats;
+        copy->history = source->history;
+        copy->state = source->state;
+        return copy.release();
+    } catch (...) { return nullptr; }
 }

@@ -6,14 +6,14 @@ extension AppModel {
     func previewBeacon() {
         calculateHeadRelativeCue()
         guard let cue = headRelativeCue, cue.distanceMeters > 0 else {
-            show("Fresh location and head alignment required.")
+            show("Precise location, level head and fresh alignment required.")
             return
         }
         var elevation = 0.0
         if !measuredHeight.isEmpty {
             guard let location, let angle = listenerHeight?.elevation(
                 now: ProcessInfo.processInfo.systemUptime, location: location,
-                aircraft: aircraft, distance: cue.distanceMeters) else {
+                aircraft: aircraft, distance: cue.distanceMeters, accuracy: pilot.horizontalAccuracy ?? .infinity) else {
                 listenerHeight = nil
                 show("Recalibrate stationary height with fresh altitude, or clear the height field.")
                 return
@@ -41,7 +41,8 @@ extension AppModel {
             guard let meters = Double(measuredHeight), let location,
                   aircraft.connected, ObservationPolicy.fresh(aircraft.uptime, at: now),
                   ObservationPolicy.fresh(pilot.lastPositionUptime, at: now),
-                  let reference = ListenerHeight(meters: meters, time: now, origin: location) else {
+                  let uncertainty = pilot.horizontalAccuracy,
+                  let reference = ListenerHeight(meters: meters, time: now, origin: location, accuracy: uncertainty) else {
                 show("Enter a measured height in meters with fresh positions, or clear for horizontal cues.")
                 return
             }
@@ -64,11 +65,17 @@ extension AppModel {
         }
         let now = ProcessInfo.processInfo.systemUptime
         if let reference = listenerHeight, !reference.valid(now: now, location: pilotFix,
-            aircraft: aircraft) { listenerHeight = nil }
-        headRelativeCue = spatialAwareness.cue(
+            aircraft: aircraft, accuracy: pilot.horizontalAccuracy ?? .infinity) { listenerHeight = nil }
+        let candidate = spatialAwareness.cue(
             head: head, now: ProcessInfo.processInfo.systemUptime,
             pilot: pilotFix, pilotFixUptime: pilotUptime,
             target: target, targetFixUptime: aircraft.uptime)
+        guard let candidate, ListenerHeight.directionReliable(accuracy: pilot.horizontalAccuracy,
+                range: candidate.distanceMeters, pose: head.pose) else {
+            headRelativeCue = nil
+            return
+        }
+        headRelativeCue = candidate
     }
 
     func calculateRelativePosition() {
@@ -82,8 +89,15 @@ extension AppModel {
             return
         }
         // Relative to the phone compass, not gaze. Absolute AirPods yaw is not geographic heading.
-        relativePosition = Geodesy.relativePosition(from: location, to: target,
+        let candidate = Geodesy.relativePosition(from: location, to: target,
                                                      observerHeadingDegrees: heading)
+        guard let candidate, let accuracy = pilot.horizontalAccuracy,
+              accuracy <= min(5, candidate.distanceMeters * 0.25),
+              (pilot.headingAccuracyDegrees ?? .infinity) <= 20 else {
+            relativePosition = nil
+            return
+        }
+        relativePosition = candidate
     }
 
 }

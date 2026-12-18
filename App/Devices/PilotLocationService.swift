@@ -9,6 +9,7 @@ final class PilotLocationService: NSObject, CLLocationManagerDelegate {
     private var requested = false
     private var position: GeoPoint?
     private var heading: Double?
+    private(set) var horizontalAccuracy: Double?
     private(set) var lastPositionUptime: TimeInterval?
     private(set) var lastHeadingUptime: TimeInterval?
     private(set) var headingAccuracyDegrees: Double?
@@ -31,6 +32,7 @@ final class PilotLocationService: NSObject, CLLocationManagerDelegate {
     }
 
     private func invalidate() {
+        horizontalAccuracy = nil
         position = nil
         heading = nil
         lastPositionUptime = nil
@@ -70,10 +72,17 @@ final class PilotLocationService: NSObject, CLLocationManagerDelegate {
     }
 
     private func updateLocation(_ location: CLLocation) {
-        guard requested, location.horizontalAccuracy > 0,
-              location.horizontalAccuracy <= 100 else { return }
+        guard requested else { return }
+        guard location.horizontalAccuracy > 0, location.horizontalAccuracy <= 100 else {
+            horizontalAccuracy = nil
+            position = nil
+            lastPositionUptime = nil
+            onUpdate?(nil, heading)
+            return
+        }
         guard let time = ObservationPolicy.hostTime(measured: location.timestamp, wall: Date(),
                 uptime: ProcessInfo.processInfo.systemUptime), time >= (lastPositionUptime ?? 0) else { return }
+        horizontalAccuracy = location.horizontalAccuracy
         lastPositionUptime = time
         position = GeoPoint(latitude: location.coordinate.latitude,
                             longitude: location.coordinate.longitude)

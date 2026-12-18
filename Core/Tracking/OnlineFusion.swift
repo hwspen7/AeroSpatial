@@ -68,6 +68,16 @@ public final class OnlineFusion {
             standardDeviationMeters, maximumNIS))
     }
 
+    /// Use only after mapping the source clock. A bracketed fix splits
+    /// the retained IMU interval under a constant body input assumption.
+    public func observeTimedPosition(sequence: UInt64, at timeSeconds: Double,
+                                     position: SpatialVector, standardDeviationMeters: Double,
+                                     maximumNIS: Double = 11.3449) -> Outcome {
+        Self.outcome(as_fusion_position_timed(handle, sequence, timeSeconds,
+            ASVector3(x: position.east, y: position.north, z: position.up),
+            standardDeviationMeters, maximumNIS))
+    }
+
     public func snapshot() -> Snapshot? {
         var state = ASInertialState()
         var report = ASFusionReport()

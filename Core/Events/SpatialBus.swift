@@ -1,6 +1,14 @@
 import AeroSpatialNative
 import Foundation
 
+/// IDs match the native runtime. Label the timestamp carried by the
+/// envelope, not the hardware that produced a host-stamped event.
+public enum SensorClock {
+    public static let headphones = UInt32(AS_CLOCK_AIRPODS)
+    public static let host = UInt32(AS_CLOCK_IPHONE)
+    public static let aircraft = UInt32(AS_CLOCK_AIRCRAFT)
+}
+
 /// Thread-safe in-process event transport. Not a flight-command channel.
 public final class SpatialBus: @unchecked Sendable {
     private let native: OpaquePointer
@@ -46,7 +54,7 @@ public final class SpatialBus: @unchecked Sendable {
     /// Uses cached native topic handles; does not re-lock the global topic index.
     @discardableResult
     public func publish(stream: SpatialStream, timestampNanoseconds: UInt64,
-                        clockDomain: UInt32 = 1, kind: UInt32 = 0,
+                        clockDomain: UInt32 = SensorClock.host, kind: UInt32 = 0,
                         quality: SpatialQuality = [.valid], traceID: UInt64 = 0,
                         payload: Data) -> UInt32 {
         guard let publisher = publishers[stream] else { return UInt32(ASBUS_INVALID.rawValue) }

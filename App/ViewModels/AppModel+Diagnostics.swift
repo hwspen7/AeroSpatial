@@ -14,6 +14,9 @@ extension AppModel {
         let report: [String: Any] = [
             "schema": 1,
             "session_profile": profile.report,
+            "host_clock_domain": 2,
+            "pair_skew_s": pairedSkew ?? -1,
+            "maximum_pair_skew_s": 0.25,
             "evidence_class": "device_observation_not_attestation",
             "includes_camera_capture_time": false,
             "source": mode.rawValue,
@@ -34,6 +37,8 @@ extension AppModel {
             "host_receipt_to_decode_max_ns": frame.maximumReceiptToDecodeNanoseconds,
             "decoder_submitted": decode.submitted,
             "decoder_decoded": decode.decoded,
+            "decoder_callback_failures": decode.callbackFailures,
+            "decoder_expired": decode.expired,
             "decoder_failed": decode.rejected,
             "decoder_queue_dropped": decode.queueDropped,
             "encoded_callback_admitted": video?.queued ?? 0,

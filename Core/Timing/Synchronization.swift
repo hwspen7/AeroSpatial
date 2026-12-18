@@ -55,6 +55,22 @@ public struct SensorSynchronizer: Sendable {
         aircraftBuffer.removeAll()
     }
 
+    /// Control requires two actual nonfuture samples, with their original
+    /// timestamps preserved for the independent freshness and command gates.
+    public func paired(at time: Double, maximumSkew: Double = 0.25)
+        -> (head: HeadSample, aircraft: AircraftSnapshot, skew: Double)? {
+        guard time.isFinite, maximumSkew.isFinite, maximumSkew >= 0 else { return nil }
+        let h = headBuffer.upperBound(time: time) { $0.uptime }
+        let a = aircraftBuffer.upperBound(time: time) { $0.uptime }
+        guard h > 0, a > 0 else { return nil }
+        let head = headBuffer[h-1], aircraft = aircraftBuffer[a-1]
+        let skew = abs(head.uptime - aircraft.uptime)
+        guard skew <= maximumSkew, aircraft.connected,
+              time - head.uptime <= maximumHeadOffset,
+              time - aircraft.uptime <= maximumAircraftAge else { return nil }
+        return (head, aircraft, skew)
+    }
+
     public func aligned(at time: TimeInterval) -> AlignedObservation {
         guard time.isFinite else {
             return AlignedObservation(uptime: time, head: nil, aircraft: nil, interpolatedHead: false)
