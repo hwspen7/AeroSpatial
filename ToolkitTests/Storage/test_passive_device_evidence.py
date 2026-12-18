@@ -51,3 +51,33 @@ class AirPodsAcceptance(unittest.TestCase):
         del doc['stationary_hold'][20:26]
         self.assertNotEqual(kit.audit_airpods(doc)['decision'],'observation-gates-met')
         self.assertNotEqual(kit.audit_airpods(dict(self.fixture(),simulated=True))['decision'],'observation-gates-met')
+
+
+class PassiveCameraOrientation(unittest.TestCase):
+    def fixture(self):
+        base=2**53
+        metadata=[dict(time_ns=str(base+i*1_000_000_000//2),reported_deg=3,reference_deg=2,
+                       physical_sample=True) for i in range(61)]
+        return dict(schema='aerospatial.passive-camera-orientation/1',physical_device=True,simulated=False,
+            device_model='fixture only',app_commit='c'*40,raw_log_sha256='d'*64,
+            independent_review='fixture is not physical evidence',standard_output_disabled=True,
+            independently_observed=True,output_events=0,stale_updates=0,observations=metadata)
+
+    def test_passive_consistency_never_reports_powered_acceptance(self):
+        report=kit.audit_passive_camera(self.fixture())
+        self.assertEqual(report['decision'],'observation-gates-met')
+        self.assertEqual(report['worst_static_error_deg'],1)
+        self.assertFalse(report['attestation'])
+        self.assertIsNone(report['powered_performance'])
+
+    def test_any_output_stale_or_inconsistent_metadata_blocks_acceptance(self):
+        for fields in (dict(standard_output_disabled=False),dict(output_events=1),dict(stale_updates=1),
+                       dict(independently_observed=False)):
+            self.assertNotEqual(kit.audit_passive_camera(dict(self.fixture(),**fields))['decision'],
+                                'observation-gates-met')
+        doc=self.fixture()
+        doc['observations'][30]['reported_deg']=22
+        self.assertNotEqual(kit.audit_passive_camera(doc)['decision'],'observation-gates-met')
+        doc=self.fixture()
+        del doc['observations'][20:26]
+        self.assertNotEqual(kit.audit_passive_camera(doc)['decision'],'observation-gates-met')
