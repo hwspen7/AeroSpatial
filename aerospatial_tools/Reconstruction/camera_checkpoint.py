@@ -4,6 +4,7 @@ import hmac
 import json
 import os
 from pathlib import Path
+import re
 import sqlite3
 from time import perf_counter_ns
 
@@ -17,11 +18,14 @@ _APPLICATION_ID = 0x41535643  # ASVC
 class CameraCheckpoint:
     """One atomic SQLite row; a stale owner cannot replace a newer commit."""
 
-    def __init__(self, path):
+    def __init__(self, path, *, read_only=False, require_existing=False):
+        self.read_only = read_only
         path = Path(path)
         if path.is_symlink() or path.exists() and not path.is_file():
             raise ValueError('checkpoint must be a regular local file')
         if not path.exists():
+            if read_only or require_existing:
+                raise ValueError('an existing checkpoint is required')
             try:
                 fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
             except FileExistsError:
@@ -31,10 +35,16 @@ class CameraCheckpoint:
         if path.is_symlink() or not path.is_file() or (os.name=='posix' and path.stat().st_mode & 0o077):
             raise ValueError('checkpoint must be private (mode 0600 on POSIX)')
         try:
-            self._db = sqlite3.connect(path, timeout=.25)
+            uri = path.absolute().as_uri() + ('?mode=ro' if read_only else '?mode=rw')
+            self._db = sqlite3.connect(uri, uri=True, timeout=.25)
         except sqlite3.Error as exc:
             raise OSError('cannot open camera checkpoint') from exc
         try:
+            self._db.execute('PRAGMA trusted_schema=OFF')
+            if read_only:
+                if self._db.execute('PRAGMA application_id').fetchone()[0] != _APPLICATION_ID:
+                    raise ValueError('not an AeroSpatial camera checkpoint')
+                return
             # Single SQLite rollback journal. A transaction must reach durable
             # commit before the worker publishes a corresponding acknowledgement.
             self._check_container()
@@ -50,7 +60,8 @@ class CameraCheckpoint:
                     id INTEGER PRIMARY KEY CHECK (id=1), version INTEGER NOT NULL,
                     generation INTEGER NOT NULL CHECK (generation>0),
                     payload BLOB NOT NULL, acknowledgement TEXT NOT NULL, digest BLOB NOT NULL)''')
-                self._db.execute(f'PRAGMA application_id={_APPLICATION_ID}')
+                if self._db.execute('PRAGMA application_id').fetchone()[0] != _APPLICATION_ID:
+                    self._db.execute(f'PRAGMA application_id={_APPLICATION_ID}')
         except (sqlite3.Error, ValueError) as exc:
             self._db.close()
             raise OSError(f'cannot initialize camera checkpoint: {exc}') from exc
@@ -76,6 +87,12 @@ class CameraCheckpoint:
         return h.digest()
 
     def load(self):
+        record = self.load_versioned()
+        return None if record is None else record[:3]
+
+    def load_versioned(self, *, maximum_payload_bytes=_MAX_STATE):
+        if type(maximum_payload_bytes) is not int or maximum_payload_bytes < 0:
+            raise ValueError('invalid checkpoint read budget')
         try:
             with self._db:
                 self._db.execute('BEGIN')
@@ -86,7 +103,7 @@ class CameraCheckpoint:
                     return None
                 version, gen, size, count, check = row
                 if (version != _FORMAT or type(gen) is not int or not 0 < gen < 2**63
-                        or type(size) is not int or not 0 < size <= _MAX_STATE
+                        or type(size) is not int or not 0 < size <= min(_MAX_STATE, maximum_payload_bytes)
                         or type(count) is not int or not 0 < count <= _MAX_ACK or check != 32):
                     raise ValueError('unsupported or oversized camera checkpoint')
                 payload, ack, digest = self._db.execute('''SELECT payload,acknowledgement,digest
@@ -94,15 +111,21 @@ class CameraCheckpoint:
                 if (not isinstance(payload, bytes) or not isinstance(ack, str) or not isinstance(digest, bytes)
                         or not hmac.compare_digest(self._digest(gen,payload,ack), digest)):
                     raise ValueError('camera checkpoint checksum mismatch')
-                response = json.loads(ack)
+                try:
+                    response = json.loads(ack, parse_constant=_reject_json_constant)
+                except (ValueError, RecursionError) as exc:
+                    raise ValueError('invalid camera checkpoint acknowledgement JSON') from exc
                 if (not isinstance(response,dict) or response.get('status') not in ('accepted','reset')
                         or type(response.get('segment')) is not int or not 0 < response['segment'] <= gen+1):
                     raise ValueError('invalid camera checkpoint acknowledgement')
-                return gen, payload, response
+                return gen, payload, response, f'{gen}:{digest.hex()}'
         except sqlite3.Error as exc:
             raise OSError('camera checkpoint read failed') from exc
 
     def commit(self, expected, payload, response, *, deadline_ns=None):
+        if self.read_only:
+            raise ValueError('cannot commit to a read-only checkpoint')
+
         def set_busy_timeout():
             # SQLite's busy timer is millisecond-based and cooperative. This
             # avoids the default 250 ms lock wait on a short admission budget.
@@ -139,3 +162,15 @@ class CameraCheckpoint:
         except sqlite3.Error as exc:
             raise OSError('camera checkpoint commit failed') from exc
         return generation
+
+
+def _reject_json_constant(_):
+    raise ValueError('non-finite checkpoint number')
+
+
+def validated_snapshot_token(value):
+    if type(value) is not str or re.fullmatch(r'[1-9][0-9]{0,18}:[0-9a-f]{64}', value) is None:
+        raise ValueError('invalid checkpoint snapshot token')
+    if int(value.split(':', 1)[0]) >= 2**63:
+        raise ValueError('invalid checkpoint snapshot generation')
+    return value

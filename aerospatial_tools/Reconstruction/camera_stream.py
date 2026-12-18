@@ -138,8 +138,24 @@ def _resume(payload):
     return estimator, schema, scale, calibration, exposure
 
 
+def restore_record(payload, response):
+    """Decode the verified checkpoint and reconcile metadata with its anchor."""
+    result = _resume(payload)
+    _, _, scale, calibration, exposure = result
+    if response['status'] == 'reset':
+        last_stamp = response.get('anchor_exposure_ns')
+    else:
+        exposures = response.get('exposure_ns')
+        last_stamp = exposures[-1] if isinstance(exposures,list) and exposures else None
+    if (scale != response.get('scale') or calibration != response.get('calibration')
+            or str(exposure) != last_stamp):
+        raise ValueError('checkpoint state contradicts its acknowledgement')
+    return result
+
+
 def serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_ns=None,
-          max_precommit_ns=None, ready_event=False, allow_reset=False, checkpoint=None):
+          max_precommit_ns=None, ready_event=False, allow_reset=False, checkpoint=None,
+          expected_checkpoint=None):
     """Consume one local filename per line; emit one result before reading the next."""
     if max_service_ns is not None and (type(max_service_ns) is not int or not 0 < max_service_ns <= 60_000_000_000):
         raise ValueError('invalid service budget')
@@ -151,7 +167,17 @@ def serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_ns
         if type(max_precommit_ns) is not int or not 0 < max_precommit_ns <= 60_000_000_000:
             raise ValueError('invalid durable precommit budget')
     budget = max_precommit_ns if checkpoint is not None else max_service_ns
-    recovered = checkpoint.load() if checkpoint is not None else None
+    if expected_checkpoint is not None:
+        from aerospatial_tools.camera_checkpoint import validated_snapshot_token
+        validated_snapshot_token(expected_checkpoint)
+        if checkpoint is None:
+            raise ValueError('a snapshot token requires an existing checkpoint')
+        pinned = checkpoint.load_versioned()
+        if pinned is None or pinned[3] != expected_checkpoint:
+            raise ValueError('checkpoint snapshot changed; inspect it again')
+        recovered = pinned[:3]
+    else:
+        recovered = checkpoint.load() if checkpoint is not None else None
     if recovered is None:
         estimator, schema, scale, calibration, last_exposure = _open_segment(initial)
         segment = 1
@@ -159,16 +185,8 @@ def serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_ns
         last_response = None
     else:
         generation, payload, last_response = recovered
-        estimator, schema, scale, calibration, last_exposure = _resume(payload)
+        estimator, schema, scale, calibration, last_exposure = restore_record(payload, last_response)
         segment = last_response['segment']
-        if last_response['status']=='reset':
-            last_stamp = last_response.get('anchor_exposure_ns')
-        else:
-            exposures = last_response.get('exposure_ns')
-            last_stamp = exposures[-1] if isinstance(exposures,list) and exposures else None
-        if (scale!=last_response.get('scale') or calibration!=last_response.get('calibration')
-                or str(last_exposure)!=last_stamp):
-            raise ValueError('checkpoint state contradicts its acknowledgement')
     if ready_event:
         event = dict(status='ready', scale=scale, calibration=calibration, segment=segment)
         if checkpoint is not None:
@@ -239,6 +257,7 @@ def main():
                         help='accept a reset:filename.npz request containing a new calibrated anchor')
     parser.add_argument('--checkpoint', type=Path,
                         help='opt in to local durable recovery; stores the last frame and pose')
+    parser.add_argument('--expected-checkpoint', help='resume only the exact inspected generation and digest')
     parser.add_argument('--opencv-threads', type=int, default=1)
     args = parser.parse_args()
     if args.max_compute_ms is not None and not 1 <= args.max_compute_ms <= 60000:
@@ -248,6 +267,8 @@ def main():
     if args.max_precommit_ms is not None:
         if args.checkpoint is None or not 1 <= args.max_precommit_ms <= 60000:
             parser.error('--max-precommit-ms requires --checkpoint and must be between 1 and 60000')
+    if args.expected_checkpoint is not None and args.checkpoint is None:
+        parser.error('--expected-checkpoint requires --checkpoint')
     if not 1 <= args.opencv_threads <= 16:
         parser.error('OpenCV thread count must be between 1 and 16')
     if not args.inbox.is_dir():
@@ -265,8 +286,9 @@ def main():
             parser.error('--checkpoint cannot guarantee a bounded service deadline')
         from aerospatial_tools.camera_checkpoint import CameraCheckpoint
         try:
-            with CameraCheckpoint(args.checkpoint) as state:
-                serve(args.initial, args.inbox, sys.stdin, sys.stdout, checkpoint=state, **options)
+            with CameraCheckpoint(args.checkpoint, require_existing=args.expected_checkpoint is not None) as state:
+                serve(args.initial, args.inbox, sys.stdin, sys.stdout, checkpoint=state,
+                      expected_checkpoint=args.expected_checkpoint, **options)
         except (OSError, ValueError, EOFError, BadZipFile, CompressionError) as exc:
             parser.exit(1, f'camera checkpoint: {exc}\n')
 

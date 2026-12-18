@@ -1,0 +1,81 @@
+"""List resumable local camera sessions, without opening any session for writing."""
+import argparse
+import os
+from pathlib import Path
+import re
+import stat
+from zipfile import BadZipFile
+from zlib import error as CompressionError
+
+from aerospatial_tools.camera_checkpoint import CameraCheckpoint
+from aerospatial_tools.camera_stream import restore_record
+
+
+_ENTRY_LIMIT = 1024
+_SESSION_LIMIT = 32
+_SCAN_BYTES = 384 * 1024**2
+_NAME = re.compile(r'([A-Za-z0-9][A-Za-z0-9_.-]{0,63})\.sqlite3\Z')
+
+
+def discover(directory):
+    """Return validated resume choices, not a guessed 'most recent' camera."""
+    directory = Path(directory)
+    mode = directory.lstat().st_mode
+    if not stat.S_ISDIR(mode) or (os.name=='posix' and mode & 0o077):
+        raise ValueError('expected a private local checkpoint directory (mode 0700 on POSIX)')
+    choices = []
+    total_bytes = 0
+    with os.scandir(directory) as entries:
+        for count, entry in enumerate(entries, 1):
+            if count > _ENTRY_LIMIT:
+                raise ValueError('checkpoint directory entry limit exceeded')
+            name = _NAME.fullmatch(entry.name)
+            if name is None or not entry.is_file(follow_symlinks=False):
+                continue
+            try:
+                info = entry.stat(follow_symlinks=False)
+            except FileNotFoundError:
+                continue
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                continue
+            if len(choices) == _SESSION_LIMIT:
+                raise ValueError('checkpoint directory session limit exceeded')
+            total_bytes += info.st_size
+            if total_bytes > _SCAN_BYTES:
+                raise ValueError('checkpoint directory read budget exceeded')
+            choices.append((name[1], Path(entry.path), info.st_size))
+
+    results = []
+    for name,path,maximum_payload in sorted(choices):
+        item = dict(session_id=name, checkpoint=path.name)
+        try:
+            with CameraCheckpoint(path, read_only=True) as checkpoint:
+                record = checkpoint.load_versioned(maximum_payload_bytes=maximum_payload)
+            if record is None:
+                item['status'] = 'empty'
+            else:
+                generation, data, ack, token = record
+                _, _, scale, calibration, exposure = restore_record(data, ack)
+                item.update(status='resumable', snapshot=token, generation=generation,
+                            segment=ack['segment'], scale=scale, calibration=calibration,
+                            last_exposure_ns=str(exposure))
+        except (ValueError, OSError, EOFError, BadZipFile, CompressionError):
+            # Do not repair, consume or silently substitute a different source.
+            item['status'] = 'unavailable'
+        results.append(item)
+    return results
+
+
+def main():
+    import json
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('directory',type=Path)
+    args = parser.parse_args()
+    try:
+        print(json.dumps(dict(sessions=discover(args.directory)),allow_nan=False))
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))
+
+
+if __name__=='__main__':
+    main()
