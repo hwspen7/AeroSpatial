@@ -548,3 +548,19 @@ option is selected. The recorded maximum is the largest before/after sample,
 not a peak during the kernel. This is not a hard driver cap, a reservation
 against other clients, per-PID accounting, thermal/power evidence, or proof of
 NPU execution. A physical device qualification remains separate.
+
+### Read-only aligned two-session map view
+
+Run `python -m aerospatial_tools.submap_alignment catalog.db --source source
+--target target` to inspect the measured transform and both immutable
+snapshot digests. The opt-in `--aligned-view --source-snapshot SOURCE_SHA
+--target-snapshot TARGET_SHA` produces an inert JSON view in the **named
+target coordinate frame** with archive provenance. It re-verifies alignment
+and refuses stale snapshots, repeated/ambiguous descriptors, and any unique
+feature pair whose transformed positions disagree beyond the duplicate
+tolerance. Target coordinates are preserved exactly. Unmatched source geometry
+is transformed but kept distinct, even if a different target landmark happens
+to be very close. The result contains no raw feature descriptors and grants no
+tracking or reset authorization. Source maps and catalog remain untouched.
+Cross-session live acceptance and online map updates still require their own
+verified estimator continuity, bootstrap and authorization policy.
