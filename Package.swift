@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "AeroSpatialCore",
-    platforms: [.iOS(.v17), .macOS(.v13)],
+    platforms: [.iOS(.v17), .macOS("27.0")],
     products: [
         .library(name: "AeroSpatialCore", targets: ["AeroSpatialCore"]),
         .executable(name: "aerospatial-replay", targets: ["AeroSpatialReplay"]),

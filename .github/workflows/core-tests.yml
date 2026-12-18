@@ -437,7 +437,7 @@ jobs:
       fail-fast: false
       matrix:
         runner: [ubuntu-latest, windows-latest, macos-latest]
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner == 'macos-latest' && 'xcode-27' || matrix.runner }}
     timeout-minutes: 20
     env:
       BASELINE_REVISION: a0929f934da5e2a516437254f87556d68eeb62e2
@@ -468,6 +468,11 @@ jobs:
           fi
           test "$(git -C legacy-source rev-parse HEAD)" = "$BASELINE_REVISION"
           test "$(git rev-parse HEAD)" = "$CANDIDATE_REVISION"
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            export MACOSX_DEPLOYMENT_TARGET=27.0
+            sw_vers
+            test "$(uname -m)" = arm64
+          fi
           echo "Installed development builds, not release artifacts"
           echo "ABI 1.4 source: $BASELINE_REVISION"
           echo "ABI 1.6 source: $(git rev-parse HEAD)"

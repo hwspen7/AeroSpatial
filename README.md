@@ -221,7 +221,9 @@ The folders are named by **responsibility**, not programming language. No genera
 
 ## Run the foundation without an aircraft
 
-**On macOS or Linux, with Swift 5.9+, CMake 3.16+, a C++17 compiler and Python 3.10+:**
+The supported desktop macOS SDK line is **macOS Golden Gate 27 on Apple silicon**, with a 27.0 deployment floor. Older macOS versions and Intel Macs are outside this SDK support contract. The newest stable patch and the minimum runtime have separate acceptance evidence. This policy does not change the iOS deployment target.
+
+**On supported macOS or Linux, with Swift 5.9+, CMake 3.16+, a C++17 compiler and Python 3.10+:**
 
 ```bash
 ./Scripts/run-checks.sh

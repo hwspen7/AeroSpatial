@@ -99,12 +99,13 @@ def main(argv=None):
         return 0
     if args.command == "minimum-macos-loader":
         if platform.system() != "Darwin" or platform.machine().lower() != "arm64":
-            parser.exit(1, "Minimum macOS runtime verification requires a real macOS 13.0 arm64 host\n")
+            parser.exit(1, "Minimum macOS runtime verification requires a real macOS 27.0.x arm64 host\n")
         try:
             os_release = subprocess.check_output(["/usr/bin/sw_vers", "-productVersion"],
                                                  text=True, timeout=10).strip()
-            if re.fullmatch(r"13\.0(?:\.[0-9]+)?", os_release) is None:
-                parser.exit(1, f"Expected macOS 13.0 runtime, found {os_release}\n")
+            if re.fullmatch(r"27\.0(?:\.[0-9]+)?", os_release) is None:
+                parser.exit(1, f"Expected macOS 27.0.x runtime, found {os_release}\n")
+            os_build = subprocess.check_output(["/usr/bin/sw_vers", "-buildVersion"], text=True, timeout=10).strip()
             result = subprocess.run(
                 [sys.executable, "Scripts/Validation/qualify-sdk-release.py", "local",
                  str(args.old_assets), str(args.new_assets), str(args.legacy_probe_dir),
@@ -114,7 +115,7 @@ def main(argv=None):
             receipt = json.loads(result.stdout)
         except (ValueError, OSError, subprocess.SubprocessError) as error:
             parser.exit(1, f"Minimum macOS runtime check failed: {error}\n")
-        print(json.dumps(dict(os_release=os_release, native=receipt, passed=True), sort_keys=True))
+        print(json.dumps(dict(os_release=os_release, os_build=os_build, architecture="arm64", native=receipt, passed=True), sort_keys=True))
         return 0
     return _test_contract(_CONTRACTS[args.command])
 
