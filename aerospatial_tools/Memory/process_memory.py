@@ -1,5 +1,9 @@
-"""Read actual current RSS for cooperative process or process-tree admission."""
+"""Read actual host RSS for cooperative process or process-tree admission."""
 from dataclasses import dataclass
+import sys
+
+
+RSS_SCOPES = ('process','tree','process-peak')
 
 
 class ResidentMemoryLimit(ValueError):
@@ -28,6 +32,25 @@ def current_rss_bytes():
         return _resident(psutil.Process())
     except (OSError,psutil.Error) as exc:
         raise OSError('cannot measure current resident memory') from exc
+
+
+def peak_rss_bytes():
+    """Linux kernel high-water estimate for this process, not a hard memory cap."""
+    if not sys.platform.startswith('linux'):
+        raise OSError('process-peak resident memory scope requires Linux procfs')
+    try:
+        with open('/proc/self/status','rb') as status:
+            raw=status.read(65537)
+    except OSError as exc:
+        raise OSError('cannot measure process-peak resident memory') from exc
+    rows=[line.split() for line in raw.splitlines() if line.startswith(b'VmHWM:')]
+    if (len(raw)>65536 or len(rows)!=1 or len(rows[0])!=3 or rows[0][2]!=b'kB'
+            or not rows[0][1].isdigit() or len(rows[0][1])>16):
+        raise OSError('invalid process-peak resident memory measurement')
+    peak=int(rows[0][1])*1024
+    if not 0<peak<2**63:
+        raise OSError('invalid process-peak resident memory measurement')
+    return peak
 
 
 def current_tree_rss_bytes():
@@ -76,22 +99,27 @@ class ResidentMemoryGuard:
     def __post_init__(self):
         if type(self.limit_bytes) is not int or not 0<self.limit_bytes<2**63:
             raise ValueError('invalid resident memory limit')
-        if self.scope not in ('process','tree'):
+        if self.scope not in RSS_SCOPES:
             raise ValueError('invalid resident memory scope')
 
     def check(self):
-        observed=current_tree_rss_bytes() if self.scope=='tree' else current_rss_bytes()
+        if self.scope=='process-peak':
+            observed=max(peak_rss_bytes(),current_rss_bytes())
+        elif self.scope=='tree':
+            observed=current_tree_rss_bytes()
+        else:
+            observed=current_rss_bytes()
         if observed>self.limit_bytes:
-            label=' process-tree' if self.scope=='tree' else ''
+            label={'tree':' process-tree','process-peak':' process-peak'}.get(self.scope,'')
             raise ResidentMemoryLimit(f'resident memory{label} {observed} B exceeds {self.limit_bytes} B')
         return observed
 
 
 def resident_memory_guard(limit_bytes,scope):
-    if scope not in ('process','tree'):
+    if scope not in RSS_SCOPES:
         raise ValueError('invalid resident memory scope')
     if limit_bytes is None:
         if scope!='process':
-            raise ValueError('process-tree resident memory scope requires an explicit limit')
+            raise ValueError(f'{scope} resident memory scope requires an explicit limit')
         return None
     return ResidentMemoryGuard(limit_bytes,scope=scope)

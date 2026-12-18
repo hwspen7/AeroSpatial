@@ -23,6 +23,67 @@ class ResidentMemoryTests(unittest.TestCase):
             guard.check()
         self.assertEqual(data[0],37)
 
+    def test_camera_peak_policy_detects_pages_released_between_admissions(self):
+        import sys
+        from textwrap import dedent
+        if not sys.platform.startswith('linux'):
+            with self.assertRaisesRegex(OSError,'Linux'):
+                ResidentMemoryGuard(2**62,scope='process-peak').check()
+            return
+        child=subprocess.run([sys.executable,'-c',dedent(r"""
+            import io, json, mmap
+            from pathlib import Path
+            from ToolkitTests.Spatial.test_p2_camera_checkpoint import CameraCheckpointTests
+            from aerospatial_tools.camera_checkpoint import CameraCheckpoint
+            from aerospatial_tools.camera_stream import serve
+            from aerospatial_tools.process_memory import current_rss_bytes,ResidentMemoryGuard
+
+            fixture=CameraCheckpointTests()
+            fixture.setUp()
+            try:
+                def vmhwm():
+                    rows=Path('/proc/self/status').read_text().splitlines()
+                    return int(next(s for s in rows if s.startswith('VmHWM:')).split()[1])*1024
+                limit=max(current_rss_bytes(),vmhwm())+48*1024**2
+                output=io.StringIO()
+                class Feed(io.StringIO):
+                    calls=0
+                    def readline(self,*args):
+                        self.calls+=1
+                        if self.calls==2:
+                            with mmap.mmap(-1,128*1024**2) as temporary:
+                                for i in range(0,len(temporary),mmap.PAGESIZE):
+                                    temporary[i]=61
+                                assert current_rss_bytes()>limit
+                            assert vmhwm()>limit
+                            assert ResidentMemoryGuard(limit).check()<=limit
+                        return super().readline(*args)
+                with CameraCheckpoint(fixture.state) as checkpoint:
+                    serve(fixture.initial,fixture.root,Feed('one.npz\ntwo.npz\n'),output,
+                          checkpoint=checkpoint,max_rss_bytes=limit,rss_scope='process-peak')
+                    accepted,rejected=map(json.loads,output.getvalue().splitlines())
+                    assert accepted['status']=='accepted',accepted
+                    assert rejected['status']=='rejected' and 'process-peak' in rejected['reason'],rejected
+                    assert checkpoint.load()[0]==1
+                    assert checkpoint.load()[2]==accepted
+            finally:
+                fixture.doCleanups()
+        """)],capture_output=True,text=True,timeout=30)
+        self.assertEqual(child.returncode,0,child.stderr)
+
+    def test_peak_policy_is_explicit_and_mapping_worker_checks_before_decode(self):
+        import sys
+        from aerospatial_tools.camera_stream import serve
+        with self.assertRaisesRegex(ValueError,'limit'):
+            serve(None,None,None,None,rss_scope='process-peak')
+        child=subprocess.run([sys.executable,'-c',
+            "from aerospatial_tools.metric_slam import _solve_image; "
+            "_solve_image(b'unreadable',.08,max_rss_bytes=1,rss_scope='process-peak')"],
+            capture_output=True,text=True,timeout=20)
+        self.assertNotEqual(child.returncode,0)
+        self.assertIn('process-peak' if sys.platform.startswith('linux') else 'Linux',child.stderr)
+        self.assertNotIn('malformed',child.stderr)
+
     def test_invalid_limit_is_never_treated_as_unbounded(self):
         for value in (False,0,-1,1.5,2**64):
             with self.assertRaises(ValueError):

@@ -71,6 +71,22 @@ shared pages can be counted twice, a detached process is not included,
 and a short peak between admission checks can be missed. It is not a
 kernel-enforced process-tree cap or an accelerator memory claim.
 
+On Linux, `--rss-scope process-peak --max-rss-mib 512` explicitly uses
+the maximum of current RSS and the kernel-reported process high-water mark
+([procfs documentation](https://docs.kernel.org/6.17/filesystems/proc.html)).
+Use `rss_scope="process-peak"` for offline video, inference, and map APIs.
+This can reject a result after memory was allocated and released entirely
+between admission checks. An already committed camera reply remains valid;
+an over-budget subsequent request cannot advance its checkpoint. The
+measurement is a lifetime, approximate process high-water mark and does
+not reset after a rejection. Use a clean worker at a verified durable
+checkpoint after investigating the breach. A process map optimizer applies
+the threshold independently before deserializing and after solving.
+This scope deliberately does not sum separate process peaks, promise
+kernel enforcement, measure GPU/NPU memory, or silently substitute a value
+when platform telemetry is unavailable. The default remains current process
+RSS; use tree scope separately for current descendant coverage.
+
 ### CPU/CUDA scheduling and device qualification
 
 Dense mesh supports `--backend cpu|auto|cuda` and an optional
