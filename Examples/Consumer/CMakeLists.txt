@@ -9,3 +9,17 @@ add_executable(graph_c graph_c.c)
 set_target_properties(graph_c PROPERTIES LINKER_LANGUAGE CXX)
 target_link_libraries(graph_c PRIVATE AeroSpatial::Engine)
 add_test(NAME installed_graph_c COMMAND graph_c)
+
+# Opt-in only: compile an independent client against historical headers
+# without linking either SDK artifact at build time.
+set(AEROSPATIAL_LEGACY_INCLUDE "" CACHE PATH "Installed historical SDK include directory")
+if(AEROSPATIAL_LEGACY_INCLUDE)
+    add_executable(legacy_sdk_runtime sdk_legacy_runtime.cpp)
+    target_compile_features(legacy_sdk_runtime PRIVATE cxx_std_17)
+    target_include_directories(legacy_sdk_runtime PRIVATE "${AEROSPATIAL_LEGACY_INCLUDE}")
+    if(CMAKE_DL_LIBS)
+        target_link_libraries(legacy_sdk_runtime PRIVATE ${CMAKE_DL_LIBS})
+    endif()
+    set_target_properties(legacy_sdk_runtime PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/legacy-bin>")
+endif()
