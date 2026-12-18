@@ -1,4 +1,6 @@
 #include "modules.hpp"
+#include <algorithm>
+#include <utility>
 #include <cmath>
 namespace aerospatial {
 namespace {
@@ -95,5 +97,26 @@ Module direction(std::string name, ASVector3 target) {
         return in.source.sample.kind == Kind::head
             && directionValue(in.source.sample.values.data(),target,out);
     }};
+}
+BackendSelection selectBackend(Module preferred, Module cpu) {
+    const auto same = [](const std::optional<PortSchema>& a, const std::optional<PortSchema>& b) {
+        return bool(a)==bool(b) && (!a || samePort(*a,*b));
+    };
+    if (!preferred.process || !cpu.process || cpu.backend!=Backend::cpu ||
+        preferred.backend<Backend::cpu || preferred.backend>Backend::npu ||
+        preferred.abi!=cpu.abi || preferred.name!=cpu.name || preferred.parents!=cpu.parents ||
+        preferred.streams!=cpu.streams || !same(preferred.source_port,cpu.source_port) ||
+        !same(preferred.output_port,cpu.output_port) ||
+        preferred.parent_ports.size()!=cpu.parent_ports.size() ||
+        !std::equal(preferred.parent_ports.begin(),preferred.parent_ports.end(),cpu.parent_ports.begin(),samePort))
+        return {BackendChoice::incompatible,{}};
+    const auto available=[](const Module& m) {
+        if (!m.available) return m.backend==Backend::cpu;
+        try { return m.available(m.backend); }
+        catch (...) { return false; } // A failed probe must not run the backend.
+    };
+    if (available(preferred)) return {BackendChoice::primary,std::move(preferred)};
+    if (!available(cpu)) return {BackendChoice::unavailable,{}};
+    return {BackendChoice::cpu_fallback,std::move(cpu)};
 }
 } // namespace aerospatial

@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -20,6 +21,21 @@ struct Sample {
     PoseFrame frame = PoseFrame::localENU;
     PositionUnit unit = PositionUnit::meters;
 };
+// Semantic schema for typed edges. Frame IDs come from the host's frame
+// registry. An exact match is required; the graph never converts implicitly.
+enum class SignalUnit : uint32_t { meters, pose_m_wxyz, specific_force_and_rate,
+                                   degrees, radians, cue_deg_m, descriptor };
+struct PortSchema {
+    Kind kind{};
+    uint32_t components{};
+    SignalUnit unit{};
+    uint32_t frame_id{};
+    uint32_t version{};
+};
+bool validSample(const Sample& sample) noexcept;
+bool validPort(const PortSchema& schema) noexcept;
+bool samePort(const PortSchema& left, const PortSchema& right) noexcept;
+bool matchesPort(const PortSchema& schema, const Sample& sample) noexcept;
 struct Stamp {
     uint32_t stream{}, domain{};
     uint64_t sequence{}, source_ns{}, mapped_ns{}, arrival_ns{}, uncertainty_ns{};
@@ -35,6 +51,7 @@ struct Device {
     std::function<bool()> open;
     std::function<bool(Observation&)> read; // nonblocking, false means no sample
     std::function<void()> close;
+    std::optional<PortSchema> port{};
 };
 struct Inputs {
     const Observation& source;
@@ -62,6 +79,11 @@ struct Module {
     std::vector<uint32_t> streams{};
     std::function<void(Module&)> bind{};
     std::shared_ptr<Transaction> transaction{};
+    std::optional<PortSchema> source_port{};
+    std::optional<PortSchema> output_port{};
+    // Empty preserves a legacy dynamic edge. A typed consumer requires a
+    // declared output on every parent and exact positional compatibility.
+    std::vector<PortSchema> parent_ports{};
 };
 struct Limits {
     uint32_t workers = 2;

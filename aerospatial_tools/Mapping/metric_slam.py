@@ -90,6 +90,9 @@ class MetricMap:
         self._dirty = False
         self.coalesced = 0
         self.discarded = 0
+        self.refinement_failures = 0
+        self.last_refinement_error = None
+        self._unreported_refinement_error = None
         self.tolerance = tolerance_m
         self.max_points, self.max_frames = max_points, max_frames
         self.db = sqlite3.connect(path)
@@ -121,9 +124,10 @@ class MetricMap:
     def __enter__(self):
         return self
 
-    def __exit__(self, *_):
+    def __exit__(self, exc_type, *_):
         try:
-            self.flush()
+            if exc_type is None:
+                self.flush()
         finally:
             self._executor.shutdown()
             self.db.close()
@@ -203,11 +207,63 @@ class MetricMap:
             if reviewing:
                 self.db.execute("INSERT INTO visual_review(time_ns,status) VALUES(?,'candidate')", (time_ns,))
         if self.loop_interval and (count+1) % self.loop_interval == 0:
-            self._schedule()
+            self._schedule_safely()
         return Registration(time_ns, r, t, len(accepted), rejected, new, rms)
+
+    def relocalize(self, time_ns, points, *, calibration):
+        """Read-only pose recovery from known metric landmark correspondences.
+
+        This is not descriptor search. The caller supplies independently
+        associated landmark IDs and reviews the result before starting a segment.
+        """
+        if (type(time_ns) is not int or not 0 < time_ns < 2**63 or not isinstance(points, dict)
+                or not 6 <= len(points) <= 256
+                or any(type(k) is not str or not 1 <= len(k) <= 128 for k in points)
+                or self.db.in_transaction):
+            raise ValueError('invalid relocalization observation')
+        order = sorted(points)
+        xyz = np.asarray([points[k] for k in order], dtype=float)
+        if xyz.shape != (len(order), 3) or not np.isfinite(xyz).all() or np.abs(xyz).max() > 100000:
+            raise ValueError('invalid relocalization metric points')
+        self.db.execute('BEGIN')
+        try:
+            if self.db.execute('SELECT calibration FROM metric_info WHERE id=1').fetchone()[0] != calibration:
+                raise ValueError('relocalization calibration mismatch')
+            table = 'confirmed_points' if self.reviewing else 'metric_points'
+            placeholder = ','.join('?' for _ in order)
+            reference = {k:(x,y,z) for k,x,y,z in self.db.execute(
+                f'SELECT id,x,y,z FROM {table} WHERE id IN ({placeholder})',order)}
+        finally:
+            self.db.rollback()   # Release the read snapshot without changing it.
+        matched = [i for i,k in enumerate(order) if k in reference]
+        minimum = max(6,math.ceil(.70*len(order)))
+        if len(matched) < minimum:
+            raise ValueError('insufficient known relocalization landmarks')
+        world = np.asarray([reference[order[i]] for i in matched])
+        if not np.isfinite(world).all() or np.abs(world).max() > 1e7:
+            raise ValueError('invalid stored relocalization geometry')
+        rotation,position,mask,rms = _register(xyz[matched],world,self.tolerance)
+        inliers = int(mask.sum())
+        if inliers < minimum:
+            raise ValueError('insufficient relocalization consensus')
+        return Registration(time_ns,rotation,position,inliers,len(order)-inliers,0,rms)
 
     def _version(self):
         return self.db.total_changes, self.db.execute('PRAGMA data_version').fetchone()[0]
+
+    def _record_refinement_error(self, exc):
+        self.refinement_failures += 1
+        self.last_refinement_error = f'{type(exc).__name__}: {exc}'[:240]
+        category = type(exc) if isinstance(exc, sqlite3.Error) else ValueError
+        self._unreported_refinement_error = category, self.last_refinement_error
+
+    def _schedule_safely(self):
+        try:
+            self._schedule()
+        except Exception as exc:
+            # This is not an observation failure: the foreground transaction
+            # has already committed. Do not send its producer a false NACK.
+            self._record_refinement_error(exc)
 
     def _schedule(self):
         if self._job:
@@ -241,24 +297,31 @@ class MetricMap:
             return
         self._job = None
         dirty, self._dirty = self._dirty, False
-        result, poses, points = job.result()
-        with self.db:
-            self.db.execute('BEGIN IMMEDIATE')
-            if version != self._version():
-                self.discarded += 1
-                dirty = True
-            elif result:
-                self.db.executemany('UPDATE metric_poses SET x=?,y=?,z=?,rotation=? WHERE time_ns=?',poses)
-                self.db.executemany('UPDATE metric_points SET x=?,y=?,z=? WHERE id=?',points)
+        try:
+            result, poses, points = job.result()
+            with self.db:
+                self.db.execute('BEGIN IMMEDIATE')
+                if version != self._version():
+                    self.discarded += 1
+                    dirty = True
+                elif result:
+                    self.db.executemany('UPDATE metric_poses SET x=?,y=?,z=?,rotation=? WHERE time_ns=?',poses)
+                    self.db.executemany('UPDATE metric_points SET x=?,y=?,z=? WHERE id=?',points)
+        except Exception as exc:
+            self._record_refinement_error(exc)
+            return
         if dirty:
-            self._schedule()
+            self._schedule_safely()
         else:
             self._last_refinement = result
 
     def flush(self):
-        """Drain the single worker and publish only matching revisions."""
+        """Drain the worker; explicitly report background failure once."""
         while self._job:
             self._collect(wait=True)
+        if self._unreported_refinement_error is not None:
+            (category, message), self._unreported_refinement_error = self._unreported_refinement_error, None
+            raise category('map refinement failed: ' + message)
         return self._last_refinement
 
     @property
@@ -267,7 +330,7 @@ class MetricMap:
 
     def optimize(self):
         self.flush()
-        self._schedule()
+        self._schedule_safely()
         return self.flush()
 
     def rgbd(self, time_ns, gray, depth_m, intrinsics):

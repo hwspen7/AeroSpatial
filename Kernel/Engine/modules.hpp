@@ -20,4 +20,12 @@ Module transform(std::string name, std::string pose, ASPose3 child);
 // Returns listener-relative azimuth, elevation in degrees and distance in meters.
 Module direction(std::string name, ASVector3 target_enu);
 bool directionValue(const double head_ypr[3], ASVector3 target_enu, Sample& output);
+enum class BackendChoice { primary, cpu_fallback, unavailable, incompatible };
+struct BackendSelection {
+    BackendChoice choice{};
+    std::optional<Module> module{};
+};
+// Select before attaching or starting the graph. Runtime output failures
+// never trigger automatic device switching or duplicate state mutation.
+BackendSelection selectBackend(Module preferred, Module cpu);
 } // namespace aerospatial

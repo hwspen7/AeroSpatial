@@ -2,6 +2,8 @@
 
 See the [P0 and P1 recheck](P0_P1_RECHECK.md) for the later 24 findings and their tests.
 
+The [P2 foundation register](P2_FOUNDATIONS.md) records typed joins, backend selection, segment recovery and offline trajectory diagnostics.
+
 This table covers all 18 engine workstreams and all eight findings from the
 application review. Two further findings came from running the new iOS tests and
 reviewing the Swift scenario build. The baseline is `cfd38a4`. Read the checks for the current

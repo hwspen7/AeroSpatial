@@ -1,0 +1,139 @@
+#include "test_common.h"
+#include "temporal_join.hpp"
+#include "modules.hpp"
+#include <stdexcept>
+#include <thread>
+#include <vector>
+using namespace aerospatial;
+
+constexpr PortSchema angles{Kind::head,3,SignalUnit::degrees,11,1};
+constexpr PortSchema radians{Kind::head,3,SignalUnit::radians,11,1};
+constexpr PortSchema feature{Kind::features,4,SignalUnit::descriptor,22,2};
+constexpr PortSchema imu{Kind::imu,6,SignalUnit::specific_force_and_rate,33,1};
+constexpr JoinLimits limits{4,42,10,100};
+static std::vector<JoinPort> ports() { return {{1,2,feature},{2,1,angles},{3,3,imu}}; }
+static Observation sample(uint32_t stream,uint64_t n,uint64_t t,PortSchema p,uint64_t uncertainty=1) {
+    return {{stream,stream==1?2u:stream==2?1u:3u,n,t,t,t+1,uncertainty},
+            {p.kind,p.components,{1,2,3,4,5,6}}};
+}
+static bool accepts_mismatched_edge(PortSchema source, PortSchema required, PortSchema output, PortSchema input) {
+    Engine graph;
+    REQUIRE(graph.attach({2,1,source.kind,{},{},{},source}));
+    Module first{"upstream",{},[&](const Inputs& in,Sample& value){value=in.source.sample;return true;}};
+    first.source_port=required;first.output_port=output;
+    Module second{"consumer",{"upstream"},[](const Inputs& in,Sample& value){value=*in.parents[0];return true;}};
+    second.parent_ports={input};
+    REQUIRE(graph.add(first));
+    REQUIRE(graph.add(second));
+    return graph.start();
+}
+int main() {
+    {
+        REQUIRE(accepts_mismatched_edge(angles,angles,angles,angles));
+        REQUIRE(!accepts_mismatched_edge(angles,radians,angles,angles));
+        REQUIRE(!accepts_mismatched_edge(angles,angles,angles,radians));
+        auto wrong=angles; ++wrong.frame_id;
+        REQUIRE(!accepts_mismatched_edge(angles,angles,angles,wrong));
+        wrong=angles; ++wrong.version;
+        REQUIRE(!accepts_mismatched_edge(angles,angles,angles,wrong));
+        Engine graph;
+        REQUIRE(graph.attach({2,1,Kind::head,{},{},{},angles}));
+        Module wrong_output{"wrong",{},[](const Inputs&,Sample& out){out={Kind::features,3,{1,2,3}};return true;}};
+        wrong_output.output_port=angles;
+        REQUIRE(graph.add(wrong_output));
+        REQUIRE(graph.start());
+        REQUIRE(graph.push(sample(2,1,100,angles))==Result::failed);
+        Observation out{};
+        REQUIRE(!graph.latest("wrong",out));
+        // Failed typed output may not consume the source sequence.
+        REQUIRE(graph.push(sample(2,1,100,angles))==Result::failed);
+    }
+    {
+        const auto passthrough=[](const Inputs& in,Sample& out){out=in.source.sample;return true;};
+        Module gpu{"typed",{},passthrough};
+        gpu.backend=Backend::gpu;
+        gpu.source_port=angles;
+        gpu.output_port=angles;
+        Module cpu=gpu;
+        cpu.backend=Backend::cpu;
+        gpu.available=[](Backend){return false;};
+        auto selected=selectBackend(gpu,cpu);
+        REQUIRE(selected.choice==BackendChoice::cpu_fallback && selected.module->backend==Backend::cpu);
+        gpu.available=[](Backend value){return value==Backend::gpu;};
+        REQUIRE(selectBackend(gpu,cpu).choice==BackendChoice::primary);
+        gpu.available=[](Backend)->bool{throw std::runtime_error("probe failed");};
+        REQUIRE(selectBackend(gpu,cpu).choice==BackendChoice::cpu_fallback);
+        cpu.available=[](Backend){return false;};
+        REQUIRE(selectBackend(gpu,cpu).choice==BackendChoice::unavailable);
+        REQUIRE(selectBackend(cpu,cpu).choice==BackendChoice::unavailable);
+        cpu.output_port=radians;
+        REQUIRE(selectBackend(gpu,cpu).choice==BackendChoice::incompatible);
+    }
+    {
+        TemporalJoin join(ports(),limits);
+        JoinBatch result;
+        REQUIRE(join.push(sample(2,1,96,angles),angles,42)==JoinOffer::accepted);
+        REQUIRE(join.push(sample(3,1,102,imu),imu,42)==JoinOffer::accepted);
+        REQUIRE(join.push(sample(1,1,100,feature),feature,42)==JoinOffer::accepted);
+        REQUIRE(join.push(sample(2,2,102,angles),angles,42)==JoinOffer::accepted);
+        REQUIRE(join.next(109,result)==JoinNext::empty);
+        REQUIRE(join.next(110,result)==JoinNext::joined && result.count==3 && result.anchor_ns==100);
+        REQUIRE(result.watermark_ns==110 && result.reference_clock_id==42 && result.worst_bound_ns==4);
+        REQUIRE(result.observations[1].stamp.sequence==2 && result.observations[2].stamp.domain==3);
+        REQUIRE(join.next(109,result)==JoinNext::invalid_watermark && result.count==0);
+        REQUIRE(join.push(sample(2,3,110,angles),angles,42)==JoinOffer::late);
+        REQUIRE(join.push(sample(2,3,120,angles),radians,42)==JoinOffer::invalid);
+        REQUIRE(join.push(sample(2,3,120,angles),angles,43)==JoinOffer::invalid);
+        REQUIRE(join.push(sample(2,2,120,angles),angles,42)==JoinOffer::regression);
+        REQUIRE(join.push(sample(2,3,120,angles),angles,42)==JoinOffer::accepted);
+        REQUIRE(join.push(sample(1,2,121,feature),feature,42)==JoinOffer::accepted);
+        REQUIRE(join.push(sample(3,2,127,imu,8),imu,42)==JoinOffer::accepted);
+        REQUIRE(join.next(131,result)==JoinNext::empty && result.count==0);
+        REQUIRE(join.stats().dropped_anchors==1 && join.stats().joined==1);
+        REQUIRE(join.stats().late==1 && join.stats().invalid==2 && join.stats().regressions==1);
+    }
+    {
+        auto schema=ports();
+        schema[0].domain=AS_CLOCK_IPHONE;
+        auto* g=as_resource_governor_create(sizeof(Observation)*3*limits.capacity_per_port);
+        REQUIRE(g);
+        {
+            TemporalJoin join(schema,limits,g);
+            ASResourceReport bytes{};
+            REQUIRE(as_resource_governor_report(g,&bytes));
+            REQUIRE(bytes.live_bytes==sizeof(Observation)*3*limits.capacity_per_port);
+            bool exhausted=false;
+            try { TemporalJoin other(schema,limits,g); } catch(const std::runtime_error&) { exhausted=true; }
+            REQUIRE(exhausted);
+            for(uint64_t n=1;n<=4;++n)
+                REQUIRE(join.push(sample(1,n,100+n,feature),feature,42)==JoinOffer::accepted);
+            REQUIRE(join.push(sample(1,5,105,feature),feature,42)==JoinOffer::full);
+            JoinBatch out{};
+            REQUIRE(join.next(114,out)==JoinNext::empty);
+            REQUIRE(join.stats().dropped_anchors==4 && join.stats().full==1 && join.stats().high_water==4);
+            REQUIRE(join.push(sample(1,5,200,feature),feature,42)==JoinOffer::accepted);
+            REQUIRE(join.push(sample(1,6,UINT64_MAX-2,feature),feature,42)==JoinOffer::invalid);
+        }
+        ASResourceReport bytes{};
+        REQUIRE(as_resource_governor_report(g,&bytes) && bytes.live_bytes==0);
+        as_resource_governor_destroy(g);
+    }
+    {
+        // Independent producers may arrive in any cross-stream order. A
+        // closed watermark plus explicit tie breaking makes joins repeatable.
+        TemporalJoin join(ports(),JoinLimits{32,42,10,100});
+        std::thread one([&]{for(uint64_t n=1;n<=32;++n)
+            REQUIRE(join.push(sample(1,n,n*30,feature),feature,42)==JoinOffer::accepted);});
+        std::thread two([&]{for(uint64_t n=1;n<=32;++n)
+            REQUIRE(join.push(sample(2,n,n*30+2,angles),angles,42)==JoinOffer::accepted);});
+        std::thread three([&]{for(uint64_t n=1;n<=32;++n)
+            REQUIRE(join.push(sample(3,n,n*30-2,imu),imu,42)==JoinOffer::accepted);});
+        one.join();two.join();three.join();
+        JoinBatch result{};
+        for(uint64_t n=1;n<=32;++n) {
+            REQUIRE(join.next(1000,result)==JoinNext::joined && result.anchor_ns==n*30);
+            REQUIRE(result.observations[1].stamp.sequence==n && result.observations[2].stamp.sequence==n);
+        }
+        REQUIRE(join.next(1000,result)==JoinNext::empty && result.count==0 && join.stats().queued==0);
+    }
+}
