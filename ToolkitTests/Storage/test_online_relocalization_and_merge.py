@@ -14,6 +14,7 @@ from aerospatial_tools.metric_slam import MetricMap
 from aerospatial_tools.submap_alignment import align_sessions
 from aerospatial_tools.submap_catalog import AmbiguousSubmap, SubmapCatalog
 from aerospatial_tools.online_map_merge import merge_sessions
+from aerospatial_tools.submap_refresh import refresh_snapshot, snapshot_token
 
 
 class OnlineMapMergeTests(unittest.TestCase):
@@ -47,14 +48,30 @@ class OnlineMapMergeTests(unittest.TestCase):
                                        for i,point in enumerate(controls)])
         self.registration=self.directory/'registration.json'
 
-    def put(self,name,points,words):
+    def make_map(self,name,points,words):
         path=self.directory/(name+'.sqlite3')
         labels=[f'p-{n:03}' for n in range(len(points))]
         with MetricMap(path,'rig') as store:
             for tick in (1,2):
                 store.observe(tick,dict(zip(labels,points)),descriptors=dict(zip(labels,map(bytes,words))))
+        return path
+
+    def put(self,name,points,words):
+        path=self.make_map(name,points,words)
         with SubmapCatalog(self.catalog) as view:
             view.add(path,session_id=name,frame_id='frame-'+name,calibration='rig',cell_m=5.0)
+
+    def assertMergedCatalog(self):
+        with SubmapCatalog(self.catalog,read_only=True) as view:
+            # The original remains inspectable as lineage evidence, while the
+            # active query must keep returning the merged target after reopen.
+            self.assertEqual(snapshot_token(view,'source')['snapshot'],self.source_hash)
+            self.assertEqual(view.db.execute('PRAGMA integrity_check').fetchone(),('ok',))
+            self.assertEqual(view.db.execute('SELECT source,target FROM map_merge').fetchall(),
+                             [('source','target')])
+            pose=view.query(4,self.positions[20:],self.words[20:],calibration='rig')
+            self.assertEqual((pose.session_id,pose.frame_id),('target','frame-target'))
+            np.testing.assert_allclose(pose.pose.position,self.translation,atol=2e-7)
 
     def merge(self,view,**extra):
         evidence=json.dumps(self.evidence,allow_nan=False).encode()
@@ -86,6 +103,59 @@ class OnlineMapMergeTests(unittest.TestCase):
         with SubmapCatalog(self.catalog) as view:
             with self.assertRaisesRegex(ValueError,'already.*merged'):
                 self.merge(view)
+
+    def test_retired_source_refresh_is_rejected_by_preview_and_apply(self):
+        capture=self.make_map('new-source',self.positions+[.001,0,0],self.words)
+        args=dict(session='source',frame='frame-source',expected_sha=self.source_hash)
+        with SubmapCatalog(self.catalog,read_only=True) as view:
+            preview=refresh_snapshot(view,capture,**args)
+        self.assertNotEqual(preview.next_snapshot,self.source_hash)
+        with SubmapCatalog(self.catalog) as view:
+            self.merge(view)
+        before=self.catalog.read_bytes()
+        with SubmapCatalog(self.catalog,read_only=True) as view:
+            with self.assertRaisesRegex(ValueError,'merged source'):
+                refresh_snapshot(view,capture,**args)
+            self.assertFalse(view.db.in_transaction)
+        with SubmapCatalog(self.catalog) as view:
+            with self.assertRaisesRegex(ValueError,'merged source'):
+                refresh_snapshot(view,capture,**args,apply=True,expected_next_sha=preview.next_snapshot)
+            self.assertFalse(view.db.in_transaction)
+        self.assertEqual(self.catalog.read_bytes(),before)
+        self.assertMergedCatalog()
+
+    def check_merge_during_refresh(self, *, apply):
+        capture=self.make_map('new-source',self.positions+[.001,0,0],self.words)
+        args=dict(session='source',frame='frame-source',expected_sha=self.source_hash)
+        with SubmapCatalog(self.catalog,read_only=True) as view:
+            preview=refresh_snapshot(view,capture,**args)
+        self.assertNotEqual(preview.next_snapshot,self.source_hash)
+        expected_after_merge=[]
+
+        class CapturedAfterMerge:
+            # Refresh has released the initial catalog read transaction when
+            # it resolves the actual input path. Commit a real merge there,
+            # before the refresh can begin its second SQLite transaction.
+            def __fspath__(path_self):
+                with SubmapCatalog(self.catalog) as competing:
+                    self.merge(competing)
+                expected_after_merge.append(self.catalog.read_bytes())
+                return str(capture)
+
+        with SubmapCatalog(self.catalog,read_only=not apply) as view:
+            with self.assertRaisesRegex(ValueError,'merged source'):
+                refresh_snapshot(view,CapturedAfterMerge(),**args,apply=apply,
+                                 expected_next_sha=preview.next_snapshot)
+            self.assertFalse(view.db.in_transaction)
+        self.assertEqual(len(expected_after_merge),1)
+        self.assertEqual(self.catalog.read_bytes(),expected_after_merge[0])
+        self.assertMergedCatalog()
+
+    def test_merge_during_apply_cannot_mutate_newly_retired_source(self):
+        self.check_merge_during_refresh(apply=True)
+
+    def test_merge_during_preview_rejects_newly_retired_source(self):
+        self.check_merge_during_refresh(apply=False)
 
     def test_bad_or_stale_evidence_never_mutates(self):
         with SubmapCatalog(self.catalog) as view:
@@ -131,6 +201,7 @@ class OnlineMapMergeTests(unittest.TestCase):
 import os,sys
 from aerospatial_tools.submap_catalog import SubmapCatalog
 from aerospatial_tools.online_map_merge import merge_sessions
+from aerospatial_tools.submap_refresh import refresh_snapshot, snapshot_token
 catalog, path, source, target, digest=sys.argv[1:]
 with SubmapCatalog(catalog,require_existing=True) as view:
     view.db.create_function('process_exit',0,lambda: os._exit(93))

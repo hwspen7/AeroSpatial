@@ -12,7 +12,8 @@ import numpy as np
 from aerospatial_tools.landmark_search import MAX_REFERENCE, NoFeatureMatch, _revision, unique_matching
 from aerospatial_tools.submap_alignment import _estimate, _snapshot
 from aerospatial_tools.submap_catalog import (_CELLS, _LANDMARKS, _WINDOW_LANDMARKS,
-                                               SubmapCatalog, _checksum, _identity, _read_map, _tiles)
+                                               SubmapCatalog, _checksum, _identity, _inactive_sessions,
+                                               _read_map, _tiles)
 
 
 @dataclass(frozen=True)
@@ -42,6 +43,11 @@ def snapshot_token(catalog, session):
         db.rollback()
 
 
+def _require_active_source(db, session):
+    if session in _inactive_sessions(db):
+        raise ValueError('cannot refresh a merged source; its snapshot is retained as merge lineage')
+
+
 def _check_capacity(db, session, calibration, size, windows, work):
     total=db.execute('SELECT coalesce(sum(landmarks),0) FROM map_session WHERE id<>?',(session,)).fetchone()[0]
     window_count,window_work=db.execute('''SELECT coalesce(sum(window_count),0),coalesce(sum(work),0)
@@ -53,7 +59,7 @@ def _check_capacity(db, session, calibration, size, windows, work):
 
 def refresh_snapshot(catalog, source, *, session, frame, expected_sha, apply=False,
                      expected_next_sha=None):
-    """Require stationary shared geometry; never infer removal from missing landmarks."""
+    """Refresh active snapshots with stationary geometry; merged originals stay immutable."""
     session,frame=_identity(session),_identity(frame)
     if (type(expected_sha) is not str or not re.fullmatch('[0-9a-f]{64}',expected_sha)
             or type(apply) is not bool or catalog.db.in_transaction or apply and catalog.read_only):
@@ -61,6 +67,7 @@ def refresh_snapshot(catalog, source, *, session, frame, expected_sha, apply=Fal
     db=catalog.db
     db.execute('BEGIN')
     try:
+        _require_active_source(db,session)
         stamp=_revision(db)
         old_frame,cal,old_digest,old,old_features=_snapshot(db,session)
         cell,old_review=db.execute('SELECT cell_m,reviewed FROM map_session WHERE id=?',(session,)).fetchone()
@@ -100,6 +107,9 @@ def refresh_snapshot(catalog, source, *, session, frame, expected_sha, apply=Fal
     if apply:
         with db:
             db.execute('BEGIN IMMEDIATE')
+            # Merging retires a source without modifying its digest; the
+            # digest comparison cannot detect that concurrent state change.
+            _require_active_source(db,session)
             current=db.execute('SELECT digest FROM map_session WHERE id=?',(session,)).fetchone()
             if current!=(bytes.fromhex(old_digest),):
                 raise ValueError('stale refresh; catalog snapshot changed')
@@ -109,6 +119,7 @@ def refresh_snapshot(catalog, source, *, session, frame, expected_sha, apply=Fal
     else:
         db.execute('BEGIN')
         try:
+            _require_active_source(db,session)
             if _revision(db)!=stamp:
                 raise ValueError('catalog changed during refresh preview; retry')
             _check_capacity(db,session,cal,len(new),len(tiles),work)
