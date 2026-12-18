@@ -222,3 +222,38 @@ The separate witness remained live. This proves the measured Linux process
 group limit. The Apple runner also compiled the native thermal sampler.
 Neither result supplies a physical accelerator placement or a VRAM
 allocator-pressure result.
+
+## Verified kernel memory admission and independent recorded replay
+
+Source commit: `551c9eb0ed8ec31d537d983b3bcf739a4b48a52b`.
+The strict combined software gate finished with no skips:
+
+```text
+Ran 415 tests in 93.164s
+OK
+```
+
+The NVIDIA authority tests require consistent kernel membership, effective
+region caps, NVML device identity, and a pinned real CUDA context. The host
+without NVIDIA authority and the simulator reject before CUDA allocation.
+The real allocator pressure and independent device results remain externally
+verified gates.
+
+Official ETH Research Collection EuRoC data
+([record](https://www.research-collection.ethz.ch/handle/20.500.11850/690084)):
+the exact original archive member matched CRC32 `1abe6a0d` and SHA-256
+`a920fe5b5e69a6ad19b32f1cfaf90ac2f59d45dfd1ca18cc9722e07684ba45fa`.
+The three recorded short windows passed the 0.03 m RMSE gate. The sparse
+worker check with independent trajectory ground truth ran:
+
+```sh
+python Scripts/qualification-euroc.py VERIFIED_INPUT 471 --frames 61 --stereo sparse --worker --max-rmse-m .08 --max-service-ms 250
+```
+
+```json
+{"passed":true,"count":60,"total":60,"world_error_m":0.06705476230154801,"rmse_limit_m":0.08,"max_service_ms":145.7541569998284,"service_limit_ms":250.0}
+```
+
+This exercises actual archived images, synchronized IMU input, and independent
+ground truth. It establishes neither target-device capture timing nor a
+physical reconnection result.
