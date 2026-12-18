@@ -1,8 +1,8 @@
 # AeroSpatial Engine • P0–P2 acceptance register
 
 This table covers all 18 engine workstreams and all eight findings from the
-application review. The extra row records a startup crash found while running
-the new iOS tests. The baseline is `cfd38a4`. Read the checks for the current
+application review. Two further findings came from running the new iOS tests and
+reviewing the Swift scenario build. The baseline is `cfd38a4`. Read the checks for the current
 commit in GitHub Actions. A row describes the implemented scope and its
 remaining boundary. No physical tests are inferred from software tests.
 
@@ -35,6 +35,7 @@ remaining boundary. No physical tests are inferred from software tests.
 | A07 | P1 | Main-thread pressure | Generation-scoped motion delivery, bounded DJI FIFO with overflow shutdown, serial inference. ObservationPolicyTests | Final UI and authorization remain MainActor. Instruments profiling pending |
 | A08 | P1 | Missing app integration tests | Hosted XCTest target, simulator execution and SDK-linked compile workflow | Simulator cannot exercise physical DJI and AirPods callbacks |
 | A09 | P0 | Generated app lost privacy keys | Preserve Info.plist, defer motion manager creation, verify generated and installed usage descriptions. IntegrationTests | Local app key and signing still required for device testing |
+| A10 | P1 | Scenario CLI rejected omitted dropout | Parse the optional dropout without mandatory unwrapping. CI exercises one to four arguments, default replay and malformed input | Only deterministic simulated observations |
 
 ## Release checks
 

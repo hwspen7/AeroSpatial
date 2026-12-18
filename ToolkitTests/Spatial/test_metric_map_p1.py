@@ -35,6 +35,27 @@ class MetricMapTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             MetricMap(self.path, 'other')
 
+    def test_noisy_closed_trajectory(self):
+        # This bound applies only to the synthetic correspondences below.
+        rng = np.random.default_rng(829)
+        truth = rng.uniform(-10, 10, (80, 3))
+        errors = []
+        with MetricMap(self.path, 'synthetic', tolerance_m=.04) as m:
+            m.observe(1, {str(i): v for i, v in enumerate(truth)})
+            for frame in range(1, 301):
+                angle = frame / 300 * 2 * np.pi
+                c, s = np.cos(angle), np.sin(angle)
+                t = np.array([3*s, 3*(1-c), np.sin(2*angle)])
+                rotation = np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
+                local = (truth-t) @ rotation + rng.normal(0, .005, truth.shape)
+                subset = rng.choice(80, 48, replace=False)
+                local[subset[:9]] += rng.uniform(1, 5, (9, 3))
+                pose = m.observe(frame+1, {str(k): local[k] for k in subset})
+                self.assertEqual((pose.rejected, pose.inliers), (9, 39))
+                errors.append(np.linalg.norm(pose.position-t))
+            self.assertLess(max(errors), .01)
+            self.assertEqual(len(m.scene()['trajectory']), 301)
+
     def test_read_only_export(self):
         import json
         from aerospatial_tools.scene_export import export_scene
