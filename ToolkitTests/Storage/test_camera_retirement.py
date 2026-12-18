@@ -8,7 +8,7 @@ import tempfile
 import time
 import unittest
 
-from ToolkitTests.Spatial import test_p2_camera_checkpoint as fixtures
+from ToolkitTests.Spatial import test_camera_checkpoint as fixtures
 from aerospatial_tools.camera_checkpoint import CameraCheckpoint
 
 

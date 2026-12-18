@@ -3,7 +3,7 @@
 All C++ components are observation-only: no aircraft authorization, flight actuation,
 timestamp calibration or decoder hardware attestation is provided.
 
-## P0: shared resource budget
+## shared resource budget
 
 `ASResourceGovernor` provides a thread-safe, aggregate payload-byte budget.
 The opt-in constructors `as_bus_create_budgeted`,
@@ -16,7 +16,7 @@ only after the last consumer lease. Unregistered VideoToolbox textures and
 allocator bookkeeping are not charged. Legacy unbudgeted constructors
 remain supported but do not participate in shared enforcement.
 
-## P0: cross-device clock quality
+## cross-device clock quality
 
 `ASClockQuality` independently validates AirPods, iPhone and aircraft
 timestamp domains. Callers must supply an independently established mapping
@@ -26,13 +26,13 @@ observations are rejected without advancing the accepted anchor. Reconnect
 requires explicit domain reset. This is not offset estimation or clock
 calibration.
 
-## P0: C ABI compatibility
+## C ABI compatibility
 
 `as_native_abi_info` advertises ABI version 1.2, structure size and feature
 bits without altering existing C ABI layouts. Consumers should reject an
 unsupported major version or missing feature before calling extensions.
 
-## P1: fuzzing, races and performance
+## fuzzing, races and performance
 
 `LLVMFuzzerTestOneInput` exercises H.264 NAL parsing, H.264 access-unit
 assembly, callback boundary splits, wire CRC and valid record round trips.
@@ -47,7 +47,7 @@ not ignored or converted into a successful skipped job.
 end-to-end durations, counts, deadline breaches and logarithmic p95/p99
 upper bounds. Pairs of timestamps MUST be in the same monotonic domain.
 
-## P2: estimator consistency
+## estimator consistency
 
 `as_inertial_covariance_quality` checks symmetry, finiteness, quaternion
 normalization and strictly positive Cholesky covariance factorization.

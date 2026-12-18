@@ -58,7 +58,9 @@ jobs:
         with:
           python-version: '3.11'
       - name: Validate repository layout and build references
-        run: python Scripts/check-layout.py
+        run: |
+          python Scripts/check-layout.py
+          python Scripts/Validation/check-descriptive-naming.py
       - name: Compile native algorithms
         run: |
           cmake -S Kernel -B build-native -DCMAKE_BUILD_TYPE=Release -DAEROSPATIAL_BUILD_WORK_BENCHMARK=ON -DAEROSPATIAL_SHARED_SDK=ON
@@ -73,7 +75,7 @@ jobs:
           cmake --build build-consumer
           ctest --test-dir build-consumer --output-on-failure
           AEROSPATIAL_SDK="$RUNNER_TEMP/relocated/lib/libaerospatial_sdk.so" PYTHONPATH=. \
-            python -m unittest discover -s ToolkitTests/DeveloperContracts -p test_p2_graph_sdk.py -v
+            python -m unittest ToolkitTests.DeveloperContracts.test_graph_sdk -v
       - name: Qualify the exact installed native SDK artifact
         run: PYTHONPATH=. python Scripts/qualify-sdk-abi.py --artifact 6 "$RUNNER_TEMP/relocated/lib/libaerospatial_sdk.so"
       - name: Fuzz smoke and bounded native resource soak
@@ -253,12 +255,12 @@ jobs:
         run: |
           cmake -S Kernel -B build-spatial -DCMAKE_BUILD_TYPE=Release -DAEROSPATIAL_SHARED_SDK=ON
           cmake --build build-spatial --target aerospatial_sdk --parallel 4
-      - name: Run all spatial P1 numerical truth and regression tests
+      - name: Run all spatial numerical truth and regression tests
         env:
           AEROSPATIAL_SDK: ${{ github.workspace }}/build-spatial/libaerospatial_sdk.so
           PYTHONPATH: .
         run: |
-          python -m unittest discover -s ToolkitTests -p '*_p1.py' -v
+          python Scripts/Validation/run-regression-suite.py spatial
           python -m aerospatial_tools spatial-demo --seed 42
           python -m aerospatial_tools spatial-demo --seed 77
           OPENBLAS_NUM_THREADS=1 python Scripts/qualification-map.py
@@ -267,25 +269,25 @@ jobs:
         env:
           PYTHONPATH: .
           OPENBLAS_NUM_THREADS: '1'
-        run: python -m unittest ToolkitTests.Spatial.test_p2_camera_checkpoint -v
+        run: python -m unittest ToolkitTests.Spatial.test_camera_checkpoint -v
 
       - name: Test authenticated camera checkpoint storage and recovery
         env:
           PYTHONPATH: .
           OPENBLAS_NUM_THREADS: '1'
-        run: python -m unittest ToolkitTests.DeveloperContracts.test_p2_checkpoint_crypto -v
+        run: python -m unittest ToolkitTests.DeveloperContracts.test_checkpoint_crypto -v
 
       - name: Test non-destructive camera session retention preview
         env:
           PYTHONPATH: .
           OPENBLAS_NUM_THREADS: '1'
-        run: python -m unittest ToolkitTests.DeveloperContracts.test_p2_camera_retention -v
+        run: python -m unittest ToolkitTests.DeveloperContracts.test_camera_retention -v
 
       - name: Test rollback-safe camera checkpoint migration and offline backup recovery
         env:
           PYTHONPATH: .
           OPENBLAS_NUM_THREADS: '1'
-        run: python -m unittest ToolkitTests.Storage.test_p2_camera_transfer -v
+        run: python -m unittest ToolkitTests.Storage.test_camera_transfer -v
 
       - name: Test actual resident-memory admission and reversible pressure handling
         env:
@@ -297,13 +299,13 @@ jobs:
         env:
           PYTHONPATH: .
           OPENBLAS_NUM_THREADS: '1'
-        run: python -m unittest ToolkitTests.Spatial.test_p2_relocalization -v
+        run: python -m unittest ToolkitTests.Spatial.test_relocalization -v
 
       - name: Test submap catalog reopening and ambiguity rejection
         env:
           PYTHONPATH: .
           OPENBLAS_NUM_THREADS: '1'
-        run: python -m unittest ToolkitTests.DeveloperContracts.test_p2_submap_catalog -v
+        run: python -m unittest ToolkitTests.DeveloperContracts.test_submap_catalog -v
 
       - name: Test read-only camera relocalization candidate handoff and invalidation
         env:
@@ -315,13 +317,13 @@ jobs:
         env:
           PYTHONPATH: .
           OPENBLAS_NUM_THREADS: '1'
-        run: python -m unittest ToolkitTests.DeveloperContracts.test_p2_submap_alignment -v
+        run: python -m unittest ToolkitTests.DeveloperContracts.test_submap_alignment -v
 
       - name: Test atomic submap refresh and stationary-frame change preview
         env:
           PYTHONPATH: .
           OPENBLAS_NUM_THREADS: '1'
-        run: python -m unittest ToolkitTests.DeveloperContracts.test_p2_submap_refresh -v
+        run: python -m unittest ToolkitTests.DeveloperContracts.test_submap_refresh -v
 
       - name: Test geometry dispatch and physical CUDA qualification exclusion
         env:
@@ -337,10 +339,10 @@ jobs:
           # matching bindings and runtime, without requiring a GPU driver.
           python -m pip install -e '.[cuda]' 'cuda-bindings>=12.9,<13' 'nvidia-cuda-runtime-cu12>=12.9'
           export LD_LIBRARY_PATH="$(python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')/nvidia/cuda_runtime/lib:${LD_LIBRARY_PATH:-}"
-          python -m unittest ToolkitTests.Spatial.test_surface_p1.CudaParity -v
+          python -m unittest ToolkitTests.Spatial.test_surface.CudaParity -v
 
-  p2-developer-contracts:
-    name: P2 developer contracts and replay safety
+  developer-contracts:
+    name: Developer contracts and replay safety
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -351,11 +353,11 @@ jobs:
         env:
           PYTHONPATH: .
         run: |
-          python -m unittest discover -s ToolkitTests -p 'test_p2_*.py' -v
+          python Scripts/Validation/run-regression-suite.py developer
           python -m aerospatial_tools --help
 
-  p3-offline-integration:
-    name: P3 real inference, video evidence and privacy contracts
+  offline-integration:
+    name: Real inference, video evidence and privacy contracts
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -368,7 +370,7 @@ jobs:
         env:
           PYTHONPATH: .
         run: |
-          python -m unittest discover -s ToolkitTests -p 'test_p3_*.py' -v
+          python Scripts/Validation/run-regression-suite.py integration
           python -m aerospatial_tools video-evidence --help
           python -m aerospatial_tools evidence-gate --help
           python Examples/spatial_evidence.py --help

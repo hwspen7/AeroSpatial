@@ -15,7 +15,7 @@
 4. Observe encoded callbacks, decoded access units, `CVPixelBuffer` counts and dimensions in app Diagnostics. A compiler success and an access-unit count alone do not prove decoded frames.
 5. Start/stop and reconnect the stream repeatedly. Confirm stale video stops, no controls are granted from component presence, and new images require a valid keyframe.
 6. Collect CPU/RSS, power/thermal, p95/p99 host receipt-to-decode duration and queue age with Instruments under sustained load. Do not label these as capture-to-display latency without separately measured source PTS.
-7. For P1, determine **whether DJI actually exposes the required raw IMU**, then calibrate source clocks, camera intrinsics/extrinsics and ENU anchor from measured observations. Record real VO and ESKF errors against ground truth, including drift and failure cases. If raw IMU is absent, the IMU-dependent fusion requirement remains blocked and must use an independent validated sensor.
+7. For spatial estimation, determine **whether DJI actually exposes the required raw IMU**, then calibrate source clocks, camera intrinsics/extrinsics and ENU anchor from measured observations. Record real VO and ESKF errors against ground truth, including drift and failure cases. If raw IMU is absent, the IMU-dependent fusion requirement remains blocked and must use an independent validated sensor.
 
 ## Structural bench-evidence check
 
@@ -29,7 +29,7 @@ A successful report means the claimed measurements are structurally complete, **
 
 ## Non-negotiable boundary
 
-P0/P1 hardware acceptance cannot be signed off by simulation, software CI, or repository source inspection. The exact release can be called *software preflight-ready* once its own CI is green. It cannot be called *device-validated* until the actual evidence above is collected and reviewed.
+runtime and spatial hardware acceptance cannot be signed off by simulation, software CI, or repository source inspection. The exact release can be called *software preflight-ready* once its own CI is green. It cannot be called *device-validated* until the actual evidence above is collected and reviewed.
 
 ## Checking an exported profile and a recorded response
 
@@ -64,7 +64,7 @@ stationary listener must enter measured ear height relative to the takeoff plane
 and align while level. Recalibrate after movement, stale measurements, or 120 s.
 Leave the field empty for horizontal-only cues.
 
-## H-01: stationary video and telemetry reconnection
+## Stationary video and telemetry reconnection
 
 Use only the standard build, with physical outputs disabled, no propellers
 and no flight or actuation. Collect a private raw trace on the exact candidate
@@ -81,8 +81,8 @@ not produce this trace.
    the new keyframe, the first subsequently accepted decoded frame, and the
    first genuinely new telemetry observation. Review the source trace to
    distinguish cached telemetry from a new observation. If that distinction or
-   keyframe provenance cannot be observed, leave H-01 pending.
-3. Copy `Fixtures/h01-reconnect-template.json` privately. It is intentionally
+   keyframe provenance cannot be observed, leave Video and telemetry reconnection pending.
+3. Copy `Fixtures/reconnect-evidence-template.json` privately. It is intentionally
    ineligible as committed. Fill it from reviewed device observations only.
    Set the raw trace SHA-256 and run:
 
@@ -98,7 +98,7 @@ and thresholds are bench review gates, not an SDK guarantee. The checker
 proves ordering and file consistency only, not authenticity or device
 acceptance. Keep media, GPS, private IDs and keys out of the repository.
 
-## H-02: independent metric trajectory truth
+## Independent metric trajectory truth
 
 Use a civilian ground bench or passive hand-carried sensor rig. Record a
 private candidate trace from the exact tested commit and a simultaneous
@@ -111,7 +111,7 @@ Keep at least three independent held-out controls and their registration
 residual. An independent estimate of the same trajectory is necessary; a copy
 or postfit of the candidate is not truth.
 
-Copy the three blank objects in `Fixtures/h02-track-template.json` to separate
+Copy the three blank objects in `Fixtures/field-track-evidence-template.json` to separate
 private files. Use original decimal-string monotonic nanoseconds and metric XYZ
 rows. Record source identities, calibration evidence, registration observations,
 and hashes with the raw traces. Set the field-provenance flags only for real,
@@ -131,7 +131,7 @@ No reference instrument, real capture, or verified registration means pending
 acceptance. EuRoC regression is separate. Do not commit raw tracks, private
 locations or equipment identifiers.
 
-## H-03: NVIDIA and Apple acceleration, power and thermal evidence
+## NVIDIA and Apple acceleration, power and thermal evidence
 
 For NVIDIA, execute both commands on the **same GPU-equipped host** with
 Numba CUDA simulation disabled. Use the exact candidate commit, fixed input
@@ -160,7 +160,7 @@ reviewed summaries with `scope: "same-artifact-coreml"`, backend
 placement or missing trustworthy power measurement stays pending.
 
 For each target separately, fill a private copy of
-`Fixtures/h03-accelerator-template.json` only after reviewing real
+`Fixtures/accelerator-evidence-template.json` only after reviewing real
 observations. Use target `nvidia-cuda`, `apple-ane` or `apple-gpu` and the
 observed placement label `cuda-timeline`, `coreml-instruments-neural-engine`,
 or `coreml-instruments-gpu`. Include exact hashes of both reports and the raw
@@ -179,7 +179,7 @@ authenticity or actual device placement on its own. No compatible physical
 hardware or instrumentation means pending; files and simulator output cannot
 establish acceptance.
 
-## H-04: stationary AirPods orientation and listening evidence
+## Stationary AirPods orientation and listening evidence
 
 Use the exact candidate app build and a compatible physical headset. Keep
 this a stationary, passive listening and orientation check, separate from
@@ -206,7 +206,7 @@ normal listening mode at a comfortable level; stop if uncomfortable.
    build cannot emit verified vertical cues, record vertical acceptance as
    pending; don't turn absence into a pass.
 
-Save the `airpods` object from `Fixtures/h04-h06-passive-templates.json`
+Save the `airpods` object from `Fixtures/passive-device-evidence-templates.json`
 as a private evidence file and populate it only with measured results. Set
 the exact app commit and trace SHA-256; run from the root:
 
@@ -217,7 +217,7 @@ PYTHONPATH=. python Scripts/qualification-passive-device.py airpods observations
 The checker verifies declared observations and the raw digest, not the
 authenticity or quality of a physical capture by itself.
 
-## H-05: passive stationary camera orientation evidence
+## Passive stationary camera orientation evidence
 
 This kit covers only the standard build with powered output disabled. It
 does not exercise any movement or evaluate powered response, load,
@@ -235,7 +235,7 @@ metadata gate allows at most five degrees of absolute static disagreement.
 An independently recorded angle is not a commanded setpoint.
 
 Fill a private copy of the `passive-camera` object in
-`Fixtures/h04-h06-passive-templates.json` with the actual app commit,
+`Fixtures/passive-device-evidence-templates.json` with the actual app commit,
 observations and exact log digest. Run:
 
 ```sh
@@ -246,7 +246,7 @@ The output always leaves powered performance null and hardware attestation
 false. A software regression, simulated scene or disconnected physical
 actuator is not powered-response validation.
 
-## H-06: iPhone endurance and durable recovery
+## iPhone endurance and durable recovery
 
 Use a physical test iPhone with the exact candidate build and private,
 disposable test artifacts. Record OS/build, app commit and run configuration.
@@ -275,7 +275,7 @@ requested battery endurance evidence.
   writes), and then verify a fresh acknowledged batch. Require matching hashes,
   zero duplicates/uncommitted publications, and recovery within 30 seconds.
 - Fill the `iphone-endurance` section of
-  `Fixtures/h04-h06-passive-templates.json` in a separate private file. Run:
+  `Fixtures/passive-device-evidence-templates.json` in a separate private file. Run:
 
 ```sh
 PYTHONPATH=. python Scripts/qualification-passive-device.py iphone-endurance observations.json raw-trace.jsonl

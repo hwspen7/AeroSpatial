@@ -1,10 +1,10 @@
-# P2 acceptance matrix — portable software and device integration
+# portable platform acceptance matrix — portable software and device integration
 
 A module is portable-complete only after implementation, negative tests and
 cross-platform CI. A product feature is complete only after the relevant
 hardware, real-world dataset and integration gates pass.
 
-| P2 capability | Portable implementation / tests | Still needed for product acceptance |
+| Platform capability | Portable implementation / tests | Still needed for product acceptance |
 | --- | --- | --- |
 | 19. Public developer SDK | Versioned CMake export, independent consumer, Python ABI negotiation and Swift manifests | Public distribution and cross-version binary matrix |
 | 20. Algorithm lifecycle manager | Existing subprocess worker plus deploy/stop/quarantine lifecycle with SHA-256 recheck and explicit reset | iOS inference quarantine and recovery implemented. Restart under device load, code-signing and OS sandbox |
@@ -21,7 +21,7 @@ hardware, real-world dataset and integration gates pass.
 
 ## Mandatory safety boundary
 
-No P2 module grants flight or gimbal authorization. The existing bench-only
+No platform module grants flight or gimbal authorization. The existing bench-only
 command gate and physical controller remain unchanged. No raw DJI IMU, true
 camera capture timestamps, verified external calibration or actual hardware
 capability is fabricated by this release.

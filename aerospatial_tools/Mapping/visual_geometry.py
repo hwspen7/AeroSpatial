@@ -72,9 +72,9 @@ def estimate_relative_motion(first_image, second_image, camera, *, minimum_inlie
             if a.distance < .72 * b.distance]
     if len(good) < minimum_inliers:
         return None
-    p1 = np.float64([kp1[x.queryIdx].pt for x in good])
-    p2 = np.float64([kp2[x.trainIdx].pt for x in good])
-    return recover_motion_from_correspondences(p1, p2, k, minimum_inliers=minimum_inliers,
+    first_image_points = np.float64([kp1[x.queryIdx].pt for x in good])
+    second_image_points = np.float64([kp2[x.trainIdx].pt for x in good])
+    return recover_motion_from_correspondences(first_image_points, second_image_points, k, minimum_inliers=minimum_inliers,
                                                 reprojection_threshold=reprojection_threshold,
                                                 tentative_count=len(good))
 
@@ -90,29 +90,29 @@ def recover_motion_from_correspondences(first_points, second_points, camera, *,
     import cv2
     import numpy as np
     k = _camera_matrix(camera)
-    p1 = _points(first_points, 2, minimum=8)
-    p2 = _points(second_points, 2, minimum=8)
-    if (len(p1) != len(p2) or not 8 <= minimum_inliers <= len(p1) or
+    first_image_points = _points(first_points, 2, minimum=8)
+    second_image_points = _points(second_points, 2, minimum=8)
+    if (len(first_image_points) != len(second_image_points) or not 8 <= minimum_inliers <= len(first_image_points) or
         not math.isfinite(reprojection_threshold) or not .01 <= reprojection_threshold <= 10):
         raise ValueError('invalid epipolar inputs')
     cv2.setRNGSeed(42)
-    e, inlier = cv2.findEssentialMat(p1, p2, k, method=cv2.RANSAC,
+    e, inlier = cv2.findEssentialMat(first_image_points, second_image_points, k, method=cv2.RANSAC,
                                      prob=.999, threshold=reprojection_threshold)
     if e is None or inlier is None or e.shape != (3, 3):
         return None
-    count, rotation, translation, pose_mask = cv2.recoverPose(e, p1, p2, k, mask=inlier)
+    count, rotation, translation, pose_mask = cv2.recoverPose(e, first_image_points, second_image_points, k, mask=inlier)
     if count < minimum_inliers or rotation is None or translation is None or (
         not np.isfinite(rotation).all() or not np.isfinite(translation).all()
     ):
         return None
-    normalized1 = cv2.undistortPoints(p1.reshape(-1, 1, 2), k, None).reshape(-1, 2)
-    normalized2 = cv2.undistortPoints(p2.reshape(-1, 1, 2), k, None).reshape(-1, 2)
-    h1 = np.column_stack([normalized1, np.ones(len(p1))])
-    h2 = np.column_stack([normalized2, np.ones(len(p2))])
+    normalized1 = cv2.undistortPoints(first_image_points.reshape(-1, 1, 2), k, None).reshape(-1, 2)
+    normalized2 = cv2.undistortPoints(second_image_points.reshape(-1, 1, 2), k, None).reshape(-1, 2)
+    h1 = np.column_stack([normalized1, np.ones(len(first_image_points))])
+    h2 = np.column_stack([normalized2, np.ones(len(second_image_points))])
     residual = np.abs(np.einsum('ni,ij,nj->n', h2, e, h1))
     used = pose_mask.ravel() > 0
     return RelativeMotion(rotation, translation.reshape(3), int(count),
-                          int(tentative_count if tentative_count is not None else len(p1)),
+                          int(tentative_count if tentative_count is not None else len(first_image_points)),
                           float(np.median(residual[used])))
 
 
@@ -169,16 +169,16 @@ def triangulate_observations(first_points, second_points, projection_first,
     import numpy as np
     a = _points(first_points, 2, minimum=1)
     b = _points(second_points, 2, minimum=1)
-    p1 = np.asarray(projection_first, dtype=np.float64)
-    p2 = np.asarray(projection_second, dtype=np.float64)
-    if len(a) != len(b) or p1.shape != (3, 4) or p2.shape != (3, 4) or (
-        not np.isfinite(p1).all() or not np.isfinite(p2).all() or
+    first_matrix = np.asarray(projection_first, dtype=np.float64)
+    second_matrix = np.asarray(projection_second, dtype=np.float64)
+    if len(a) != len(b) or first_matrix.shape != (3, 4) or second_matrix.shape != (3, 4) or (
+        not np.isfinite(first_matrix).all() or not np.isfinite(second_matrix).all() or
         not math.isfinite(maximum_reprojection_error) or maximum_reprojection_error <= 0 or
         not .01 <= minimum_parallax_degrees < 90
     ):
         raise ValueError('invalid triangulation inputs')
     centers = []
-    for p in (p1, p2):
+    for p in (first_matrix, second_matrix):
         _, _, vh = np.linalg.svd(p)
         center = vh[-1]
         if abs(center[3]) < 1e-12:
@@ -186,14 +186,14 @@ def triangulate_observations(first_points, second_points, projection_first,
         centers.append(center[:3] / center[3])
     if np.linalg.norm(centers[1] - centers[0]) < 1e-8:
         return np.empty((0, 3)), tuple()
-    homogeneous = cv2.triangulatePoints(p1, p2, a.T, b.T)
+    homogeneous = cv2.triangulatePoints(first_matrix, second_matrix, a.T, b.T)
     valid = np.abs(homogeneous[3]) > 1e-10
     xyz = np.zeros((len(a), 3), dtype=np.float64)
     xyz[valid] = (homogeneous[:3, valid] / homogeneous[3, valid]).T
     accepted = []
     for i, x in enumerate(xyz):
         if not valid[i] or not np.isfinite(x).all() or (
-            (p1 @ np.r_[x, 1])[2] <= 0 or (p2 @ np.r_[x, 1])[2] <= 0
+            (first_matrix @ np.r_[x, 1])[2] <= 0 or (second_matrix @ np.r_[x, 1])[2] <= 0
         ):
             continue
         rays = [x - c for c in centers]
@@ -201,7 +201,7 @@ def triangulate_observations(first_points, second_points, projection_first,
         angle = math.degrees(math.acos(float(np.clip(cos_angle, -1, 1))))
         if angle < minimum_parallax_degrees:
             continue
-        projections = [p @ np.r_[x, 1] for p in (p1, p2)]
+        projections = [p @ np.r_[x, 1] for p in (first_matrix, second_matrix)]
         if max(np.linalg.norm(q[:2] / q[2] - uv) for q, uv in zip(projections, (a[i], b[i]))) > maximum_reprojection_error:
             continue
         accepted.append(i)

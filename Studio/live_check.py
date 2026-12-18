@@ -13,7 +13,7 @@ from urllib.request import Request, urlopen
 import unittest
 
 from playwright.sync_api import expect, sync_playwright
-from ToolkitTests.Spatial import test_p2_camera_checkpoint as camera_tests
+from ToolkitTests.Spatial import test_camera_checkpoint as camera_tests
 from ToolkitTests.Storage import test_submap_handoff as handoff_tests
 from ToolkitTests.Integration import test_studio_device_ingress as studio_reference_tests
 from aerospatial_tools.camera_stream import serve

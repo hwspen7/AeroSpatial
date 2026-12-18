@@ -1,4 +1,4 @@
-"""H-04 offline test fixtures; no real hardware is exercised."""
+"""AirPods spatial audio offline test fixtures; no real hardware is exercised."""
 from copy import deepcopy
 import importlib.util
 from pathlib import Path

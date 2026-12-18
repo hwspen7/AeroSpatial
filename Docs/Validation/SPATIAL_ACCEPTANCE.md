@@ -1,10 +1,10 @@
-# P1 engineering acceptance matrix
+# Spatial engineering acceptance matrix
 
-P1 software is implemented as independently testable mathematical components.
+Spatial software is implemented as independently testable mathematical components.
 There are **two different completion criteria**: portable implementation/tests,
 and real hardware/data integration. CI success satisfies the former only.
 
-| Original P1 area | Portable implementation | Automated evidence | Device / research gap |
+| Estimation area | Portable implementation | Automated evidence | Device / research gap |
 | --- | --- | --- | --- |
 | 9. Multisensor state estimation | 15D C++ ESKF, Swift adapter, online IMU replay with bounded delayed position updates | Native and Swift stationary/outlier/replay tests | Raw IMU availability, precise GNSS/data clocks, measured noise |
 | 10. Lie groups | SO(3)/SE(3) exponential, logarithm, rigid transforms | Native + Swift roundtrips | Body/camera/world extrinsic calibration |
@@ -32,5 +32,5 @@ metric monocular localization, live aerial navigation or global map accuracy.
   CVPixelBuffer tracking.
 - Fully vetted public plugin API compatibility and OS isolation for extensions.
 
-Use `Docs/Architecture/P1_SPATIAL_ESTIMATION.md` for the mathematical contracts and
+Use `Docs/Architecture/SPATIAL_ESTIMATION.md` for the mathematical contracts and
 `.github/workflows/core-tests.yml` for the reproducible acceptance suite.

@@ -1,6 +1,6 @@
-# P3 engineering acceptance matrix
+# Offline integration engineering acceptance matrix
 
-The P3 scope is defined in `Docs/Development/P3_INTEGRATION.md`; no earlier P3 roadmap
+The offline integration scope is defined in `Docs/Development/OFFLINE_INTEGRATION.md`; no earlier offline integration roadmap
 existed. A passing software test does not establish deployed device operation.
 
 | Deliverable | Software implementation | Portable acceptance | Hardware acceptance |
@@ -14,7 +14,7 @@ existed. A passing software test does not establish deployed device operation.
 | ROS 2 observation bridge | Optional geometry_msgs publisher on external ROS node | Contract test with mocked ROS messages/node | DDS bridge compatibility not measured |
 
 **Safety:** No new flight commands or gimbal actuation endpoints were
-introduced. P3 math, perception, external API and diagnostic results cannot
+introduced. Offline integration math, perception, external API and diagnostic results cannot
 authorize flight or alter the existing command gate.
 
 **Outstanding:** End-to-end Mavic Air 2 and AirPods integration, genuine raw

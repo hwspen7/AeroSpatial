@@ -26,10 +26,10 @@ def run(*, seed=42) -> dict[str, float | int | str]:
     estimate=solve_camera_pose(points,pixels[1],k, minimum_inliers=8)
     if estimate is None:
         raise RuntimeError('PnP failed fixture validation')
-    p0=k@np.c_[np.eye(3),np.zeros(3)]
+    first_projection=k@np.c_[np.eye(3),np.zeros(3)]
     r1,_=cv2.Rodrigues(poses[1,:3])
-    p1=k@np.c_[r1,poses[1,3:]]
-    triangles,indices=triangulate_observations(pixels[0],pixels[1],p0,p1,
+    second_projection=k@np.c_[r1,poses[1,3:]]
+    triangles,indices=triangulate_observations(pixels[0],pixels[1],first_projection,second_projection,
                                                 maximum_reprojection_error=2)
     init=poses.copy();init[1]+=[.01,-.01,.01,.03,-.02,.02]
     estimated_points=points+rng.normal(0,.02,points.shape)

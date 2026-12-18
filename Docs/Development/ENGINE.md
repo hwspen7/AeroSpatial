@@ -153,7 +153,7 @@ with MetricMap("rig.db", rig_id, max_frames=500, loop_interval=25) as m:
   is discarded. Global refinement changes the independent visual product only.
   Rebuild a separate map to re-evaluate a different fusion history.
 - The graph is capped at 1,000 frames. A long covisibility edge can improve
-  the solve without incrementing loops. See the [regression and camera replay guide](../Validation/P0_P1_RECHECK.md)
+  the solve without incrementing loops. See the [regression and camera replay guide](../Validation/ENGINE_REGRESSION_REGISTER.md)
   for the separate feature-level estimator, calibration inputs and tests.
 - Save corresponding depth arrays as `depth/<timestamp_ns>.npy`, one per pose.
   Generate the mesh after refinement to avoid baking earlier drift into the surface.
@@ -178,7 +178,7 @@ Voxel aggregation, registration, meshing and graph optimization use the CPU.
 The following commands require physical CUDA execution and reject simulation.
 
 ```sh
-AEROSPATIAL_TEST_CUDA=1 python -m unittest ToolkitTests.Spatial.test_surface_p1.CudaParity -v
+AEROSPATIAL_TEST_CUDA=1 python -m unittest ToolkitTests.Spatial.test_surface.CudaParity -v
 python -m aerospatial_tools.geometry_bench --backend cuda --repeats 100
 ```
 

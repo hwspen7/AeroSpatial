@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check H-03 accelerator benchmark evidence; does not attest hardware or run it."""
+"""Check Accelerator efficiency accelerator benchmark evidence; does not attest hardware or run it."""
 import argparse
 import hashlib
 import json

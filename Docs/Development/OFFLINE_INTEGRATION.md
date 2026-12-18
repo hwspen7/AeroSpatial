@@ -1,9 +1,9 @@
-# P3 — integration and delivery contracts
+# Offline integration and delivery contracts
 
-P3 was not a previously defined phase in the AeroSpatial roadmap. This
-engineering release defines P3 narrowly as an **offline integration and
+Offline integration was not a previously defined scope in the AeroSpatial roadmap. This
+engineering release defines this scope narrowly as an **offline integration and
 mobile-observability milestone**. It does not assert completion of unresolved
-physical P0–P2 hardware acceptance gates.
+hardware acceptance gates for the engine, estimation and developer platform.
 
 ## 1. Verified local inference
 
@@ -77,7 +77,7 @@ ROS-domain timestamps. Automated tests use a fake ROS node; no real ROS 2
 installation, DDS networking or external-client interoperability is claimed.
 The publisher exposes observation data only, never aircraft commands.
 
-## P3 release quality gates
+## Offline integration release quality gates
 
 1. Complete native C++, Swift, Python regression and sanitizer checks.
 2. Verify real ONNX CPU inference against known numeric results.
@@ -86,7 +86,7 @@ The publisher exposes observation data only, never aircraft commands.
    provenance.
 5. Test privacy-safe export and malformed/oversized session rejection.
 6. Build iOS simulator in Xcode, including the optional Core ML source.
-7. Verify that no P3 module changes the bench-only command authorization.
+7. Verify that no integration module changes the bench-only command authorization.
 
 Hardware acceptance remains separate and must contain measured source clock
 uncertainty, supported controller/firmware, signed iPhone build, live DJI

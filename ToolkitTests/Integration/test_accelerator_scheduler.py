@@ -5,7 +5,7 @@ import tempfile
 import unittest
 
 import numpy as np
-from ToolkitTests.Integration.test_p3_onnx_inference import tiny_relu_onnx
+from ToolkitTests.Integration.test_onnx_inference import tiny_relu_onnx
 from aerospatial_tools.accelerator_scheduler import ScheduledONNXRunner
 from aerospatial_tools.model_catalog import ModelArtifact, ModelCatalog
 

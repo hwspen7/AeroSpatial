@@ -13,7 +13,7 @@ from aerospatial_tools.estimation_quality import evaluate_nees, validate_covaria
 from aerospatial_tools.visual_geometry import recover_motion_from_correspondences
 
 
-class FusionP1Tests(unittest.TestCase):
+class FusionRegressionTests(unittest.TestCase):
     def test_delayed_updates_replay_to_same_state_as_in_order(self):
         first = DelayedPositionFusion(maximum_lag_s=5)
         delayed = DelayedPositionFusion(maximum_lag_s=5)
@@ -65,9 +65,9 @@ class FusionP1Tests(unittest.TestCase):
         first,_=cv2.projectPoints(xyz,np.zeros(3),np.zeros(3),k,None)
         r = np.array([.02,-.04,.01]);t=np.array([-.7,.1,0])
         second,_=cv2.projectPoints(xyz,r,t,k,None)
-        p1=first.reshape(-1,2)+rng.normal(0,.05,(100,2))
-        p2=second.reshape(-1,2)+rng.normal(0,.05,(100,2))
-        result = recover_motion_from_correspondences(p1,p2,k,minimum_inliers=60)
+        first_pixels=first.reshape(-1,2)+rng.normal(0,.05,(100,2))
+        second_pixels=second.reshape(-1,2)+rng.normal(0,.05,(100,2))
+        result = recover_motion_from_correspondences(first_pixels,second_pixels,k,minimum_inliers=60)
         self.assertIsNotNone(result)
         self.assertGreater(result.inliers,60)
         self.assertAlmostEqual(np.linalg.norm(result.translation_direction),1.,places=8)

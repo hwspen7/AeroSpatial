@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 try:
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-    from ToolkitTests.Spatial import test_p2_camera_checkpoint as camera_tests
+    from ToolkitTests.Spatial import test_camera_checkpoint as camera_tests
 except ImportError as exc:
     raise unittest.SkipTest('requires mapping and privacy extras') from exc
 

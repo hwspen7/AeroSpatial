@@ -118,12 +118,12 @@ def main():
     if not np.allclose(np.array(imu_calibration['T_BS']['data']).reshape(4,4),np.eye(4),atol=1e-6,rtol=0):
         raise ValueError('this benchmark expects the EuRoC IMU in the body frame')
     right_from_left=np.linalg.inv(r)@l
-    r0,r1,p0,p1,_,_,_=cv2.stereoRectify(k,d.reshape(1,-1),k2,d2.reshape(1,-1),size,right_from_left[:3,:3].copy(),right_from_left[:3,3].copy().reshape(3,1),
+    r0,r1,left_projection,right_projection,_,_,_=cv2.stereoRectify(k,d.reshape(1,-1),k2,d2.reshape(1,-1),size,right_from_left[:3,:3].copy(),right_from_left[:3,3].copy().reshape(3,1),
                                         flags=cv2.CALIB_ZERO_DISPARITY,alpha=0)
     maps=[cv2.initUndistortRectifyMap(kk,dd,rr,pp,size,cv2.CV_32FC1)
-          for kk,dd,rr,pp in [(k,d,r0,p0),(k2,d2,r1,p1)]]
-    kin=[p0[0,0],p0[1,1],p0[0,2],p0[1,2]]
-    baseline=-p1[0,3]/p1[0,0]
+          for kk,dd,rr,pp in [(k,d,r0,left_projection),(k2,d2,r1,right_projection)]]
+    kin=[left_projection[0,0],left_projection[1,1],left_projection[0,2],left_projection[1,2]]
+    baseline=-right_projection[0,3]/right_projection[0,0]
     if not .005 <= baseline <= 2:
         raise ValueError('calibrated camera baseline is invalid')
     rect=np.eye(4);rect[:3,:3]=r0.T

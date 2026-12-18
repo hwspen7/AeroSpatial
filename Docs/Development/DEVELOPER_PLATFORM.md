@@ -1,6 +1,6 @@
-# P2 developer platform and adaptive spatial interfaces
+# Developer platform and adaptive spatial interfaces
 
-P2 extends the portable AeroSpatial foundation without merging unverified
+The platform extends the portable AeroSpatial foundation without merging unverified
 hardware inputs into aircraft control. C++ handles high-rate numerical decisions,
 Swift owns device-facing typed contracts, and Python owns independent research,
 local artifact governance, repeatable experiments, and integration scaffolding.
@@ -59,7 +59,7 @@ swift test
 cmake -S Kernel -B build-native -DCMAKE_BUILD_TYPE=Release
 cmake --build build-native --parallel
 ctest --test-dir build-native --output-on-failure
-PYTHONPATH=. python -m unittest discover -s ToolkitTests -p 'test_p2_*.py' -v
+PYTHONPATH=. python Scripts/Validation/run-regression-suite.py developer
 PYTHONPATH=. python -m aerospatial_tools model-check MODELS_DIR models.json
 PYTHONPATH=. python -m aerospatial_tools experiment-errors errors.jsonl EXPECTED_SHA256 --seed 42
 PYTHONPATH=. python -m aerospatial_tools retention-plan DERIVED_ARCHIVE --keep 2 --days 30 --now-ns 1770000000000000000

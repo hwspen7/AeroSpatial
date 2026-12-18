@@ -4,37 +4,37 @@ This register uses the 24 issue IDs from the review of `1e7b02f`. The checks bel
 
 | ID | Enforced behavior | Reproduction or regression |
 |---|---|---|
-| P0-01 | Each engine binds a new filter. Stopping one graph leaves another running. | native_engine_contracts, concurrent inputs and restart |
-| P0-02 | The route stages filter, clock, sequence and output. On failure a retry can reuse the same input identity. | native_engine_contracts, failed child after acceleration |
-| P0-03 | A fusion-reviewed map exports the corrected anchor and confirmed states. Rejected and pending tracks and descriptors cannot enter confirmed products. | VisualInertialTests, 50 m jump, ID reuse, SQLite abort and retry |
-| P0-04 | Native tests execute REQUIRE in all builds. A deliberately false check must exit unsuccessfully. | native_release_negative_control, Linux and Windows Release, Debug sanitizers, check-layout.py |
-| P0-05 | Sampled window IDs, counters, interruptions, bounded numeric fields and duration consistency are checked. Structural checks are not attestation. | BenchReviewTests and DeviceAcceptanceTests |
-| P1-01 | The graph replays a delayed measurement and reports measurement and state epochs separately. | native_engine_contracts, native_fusion |
-| P1-02 | Mapped observations can split an IMU interval. Unbracketed or excessively uncertain observations fail. | native_fusion compares all 225 covariance entries with explicit integration, VisualInertialTests at 35 ms |
-| P1-03 | An expired route drops the result and retires the worker generation. The single-step local directional API computes inline, drops expired samples and can retry without changing sequence or clock state. | native_engine_contracts, blocked promise and verified teardown |
-| P1-04 | Current output, age-qualified output and historical success are separate queries. | native_engine and native_engine_contracts, interleaving and clock rejection |
-| P1-05 | Position and pose require local ENU meters, bounded translation and a unit rotation for poses. | native_engine_contracts, zero and non-unit quaternion, unit, frame and range checks |
-| P1-06 | Domain 1 is headphone motion, 2 is host time, 3 is aircraft time. Host receipt stays estimated. Clock alignment carries uncertainty and optional fit revision. | Swift + C++ bridge exports both sensor events and Python checks their packet round trip |
-| P1-07 | Each fourth accepted pair refreshes the rolling fit. Predictions outside the extrapolation bound expire. | RobustClockTests with 5, 47 and 48 samples and a drift change |
-| P1-08 | Control uses two actual nonfuture samples, validates individual ages and limits skew to 250 ms. Display alignment remains independent. | RobustClockTests, stale, skewed and future samples |
-| P1-09 | Opt-in protected grayscale clips are replayed with explicit clock, rig, IMU and depth evidence. | IntegrationTests for luma stride, CameraTests for CLI through PLY |
-| P1-10 | Native rotation and position pass separate innovation gates together. The offline solver jointly fits pixel tracks, inertial increments, velocities and biases. | native_fusion, CameraTests, rotation, bias, translation, outlier and timing cases |
-| P1-11 | Per-frame extrinsics and calibrated depth determine metric scale. Without depth the output contains only relative camera edges. | CameraTests, moving gimbal, low parallax, refusal of phone IMU |
-| P1-12 | Continuous visibility produces covisibility constraints. Revisit counts require disappearance, a verified return and a geometric departure. | RefinementTests and qualification-map.py |
-| P1-13 | One background job, coalesced requests and revision checks keep the solve outside the live write transaction. Submission or worker errors remain visible to explicit flush without rejecting or misreporting a foreground observation. | RefinementTests: blocked worker, stale revision, SQL abort, submit and worker faults, and 100-frame benchmark. |
-| P1-14 | Opening and reading below stored capacity raises an error before export. | RefinementTests, 12 frames and 32 points |
-| P1-15 | Decimated faces require a valid native cell including its boundary and interior. | SurfaceTests, stride-two trench, step, infinity and zero |
-| P1-16 | Disconnect invalidates delivery immediately. Stale epochs, callback failures and queue drops have separate counters. | VideoPacketPublisherTests, IntegrationTests with no next packet and late failure |
-| P1-17 | An unresolved pitch command invalidates its ticket and requires a new connection and review. | IntegrationTests, old and new session tokens |
-| P1-18 | Isolated step review requires session, arm, independent head sample, command identity, callback and two fresh readbacks in either arrival order. | BenchReviewTests, missing or duplicated records and late ACK |
-| P1-19 | Direction is suppressed for tilt over 10 degrees or horizontal error above the smaller of 5 m and a quarter of target range. Height includes both fix errors in the 5 m movement bound. | IntegrationTests, uncertain fix and tilt |
+| Engine state isolation | Each engine binds a new filter. Stopping one graph leaves another running. | native_engine_contracts, concurrent inputs and restart |
+| Transactional retry | The route stages filter, clock, sequence and output. On failure a retry can reuse the same input identity. | native_engine_contracts, failed child after acceleration |
+| Trusted map export | A fusion-reviewed map exports the corrected anchor and confirmed states. Rejected and pending tracks and descriptors cannot enter confirmed products. | VisualInertialTests, 50 m jump, ID reuse, SQLite abort and retry |
+| Release assertion enforcement | Native tests execute REQUIRE in all builds. A deliberately false check must exit unsuccessfully. | native_release_negative_control, Linux and Windows Release, Debug sanitizers, check-layout.py |
+| Diagnostic evidence validation | Sampled window IDs, counters, interruptions, bounded numeric fields and duration consistency are checked. Structural checks are not attestation. | BenchReviewTests and DeviceAcceptanceTests |
+| Delayed observation replay | The graph replays a delayed measurement and reports measurement and state epochs separately. | native_engine_contracts, native_fusion |
+| IMU interval splitting | Mapped observations can split an IMU interval. Unbracketed or excessively uncertain observations fail. | native_fusion compares all 225 covariance entries with explicit integration, VisualInertialTests at 35 ms |
+| Expired work isolation | An expired route drops the result and retires the worker generation. The single-step local directional API computes inline, drops expired samples and can retry without changing sequence or clock state. | native_engine_contracts, blocked promise and verified teardown |
+| Output freshness separation | Current output, age-qualified output and historical success are separate queries. | native_engine and native_engine_contracts, interleaving and clock rejection |
+| Pose input validation | Position and pose require local ENU meters, bounded translation and a unit rotation for poses. | native_engine_contracts, zero and non-unit quaternion, unit, frame and range checks |
+| Clock domain round-trip | Domain 1 is headphone motion, 2 is host time, 3 is aircraft time. Host receipt stays estimated. Clock alignment carries uncertainty and optional fit revision. | Swift + C++ bridge exports both sensor events and Python checks their packet round trip |
+| Rolling clock fit | Each fourth accepted pair refreshes the rolling fit. Predictions outside the extrapolation bound expire. | RobustClockTests with 5, 47 and 48 samples and a drift change |
+| Measured sample age and skew | Control uses two actual nonfuture samples, validates individual ages and limits skew to 250 ms. Display alignment remains independent. | RobustClockTests, stale, skewed and future samples |
+| Calibrated camera ingestion | Opt-in protected grayscale clips are replayed with explicit clock, rig, IMU and depth evidence. | IntegrationTests for luma stride, CameraTests for CLI through PLY |
+| Visual-inertial fusion | Native rotation and position pass separate innovation gates together. The offline solver jointly fits pixel tracks, inertial increments, velocities and biases. | native_fusion, CameraTests, rotation, bias, translation, outlier and timing cases |
+| Metric scale integrity | Per-frame extrinsics and calibrated depth determine metric scale. Without depth the output contains only relative camera edges. | CameraTests, moving gimbal, low parallax, refusal of phone IMU |
+| Verified revisits | Continuous visibility produces covisibility constraints. Revisit counts require disappearance, a verified return and a geometric departure. | RefinementTests and qualification-map.py |
+| Background optimization isolation | One background job, coalesced requests and revision checks keep the solve outside the live write transaction. Submission or worker errors remain visible to explicit flush without rejecting or misreporting a foreground observation. | RefinementTests: blocked worker, stale revision, SQL abort, submit and worker faults, and 100-frame benchmark. |
+| Stored map capacity | Opening and reading below stored capacity raises an error before export. | RefinementTests, 12 frames and 32 points |
+| Mesh depth boundaries | Decimated faces require a valid native cell including its boundary and interior. | SurfaceTests, stride-two trench, step, infinity and zero |
+| Video disconnect epochs | Disconnect invalidates delivery immediately. Stale epochs, callback failures and queue drops have separate counters. | VideoPacketPublisherTests, IntegrationTests with no next packet and late failure |
+| Unresolved session ticket | An unresolved pitch command invalidates its ticket and requires a new connection and review. | IntegrationTests, old and new session tokens |
+| Review ordering and readback | Isolated step review requires session, arm, independent head sample, command identity, callback and two fresh readbacks in either arrival order. | BenchReviewTests, missing or duplicated records and late ACK |
+| Spatial audio confidence | Direction is suppressed for tilt over 10 degrees or horizontal error above the smaller of 5 m and a quarter of target range. Height includes both fix errors in the 5 m movement bound. | IntegrationTests, uncertain fix and tilt |
 
 ## Run the map checks
 
 From the project root, install the mapping extras and compile the shared SDK. For the native filter tests set AEROSPATIAL_SDK to its absolute path. The Foundation workflow also runs the GPU parity test separately under CUDA simulation.
 
 ```sh
-python -m unittest discover -s ToolkitTests -p '*_p1.py' -v
+python Scripts/Validation/run-regression-suite.py spatial
 PYTHONPATH=. OPENBLAS_NUM_THREADS=1 python Scripts/qualification-map.py
 ```
 
@@ -159,10 +159,10 @@ Profile checks require matching window identifiers, at least 30 accepted frames,
 
 A physical decision still needs operator review of original logs, sustained paired streams, timing calibration, controlled propeller-off measurements, independent ground truth and device-specific thermal and resource limits. Synthetic evidence is only for regressions.
 
-The concurrent P0 isolation regression uses a separate one-second test budget
+The concurrent engine isolation regression uses a separate one-second test budget
 so shared-runner scheduling does not masquerade as an isolation failure. It
 checks both engines' final sequences. The production deadline is unchanged;
-the separate P1 blocked-worker test still enforces its five-millisecond budget,
+the separate blocked-worker test still enforces its five-millisecond budget,
 checks that nothing is published, and requires worker teardown. The
 sensor-fusion demonstration's CTest also uses the explicit functional-only
 budget; running the demo without arguments still uses the usual deadline.

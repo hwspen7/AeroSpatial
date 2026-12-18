@@ -7,7 +7,7 @@ import unittest
 
 try:
     import cryptography
-    from ToolkitTests.Spatial import test_p2_camera_checkpoint as fixtures
+    from ToolkitTests.Spatial import test_camera_checkpoint as fixtures
 except ImportError as exc:
     raise unittest.SkipTest('requires mapping and privacy extras') from exc
 

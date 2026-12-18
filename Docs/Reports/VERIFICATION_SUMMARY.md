@@ -1,4 +1,4 @@
-# P0 implementation verification summary
+# Runtime implementation verification summary
 
 **Target:** portable source and experimental DJI Mavic Air 2 adapter.
 **Platform:** Linux local verification, November 9, 2026.
@@ -41,5 +41,5 @@
   full-duration mobile thermal and memory soak tests.
 
 No autonomous flight functionality, flight control commands or in-flight
-hardware tests have been added. **Hardware P0 must not be marked complete**
+hardware tests have been added. **Hardware qualification must not be marked complete**
 until the above measurements have been conducted on actual devices.

@@ -20,7 +20,7 @@ from aerospatial_tools.sparse_map import SparseSpatialMap, Landmark, Keyframe
 from aerospatial_tools.calibration_solver import calibrate_from_corners
 
 
-class SpatialP1Tests(unittest.TestCase):
+class SpatialEstimationTests(unittest.TestCase):
     def setUp(self):
         self.k = np.array([[580, 0, 320], [0, 585, 240], [0, 0, 1]], dtype=np.float64)
         rng = np.random.default_rng(101)
@@ -45,14 +45,14 @@ class SpatialP1Tests(unittest.TestCase):
         self.assertIsNone(solve_camera_pose(self.xyz * [1, 1, 0], pixels, self.k))
 
     def test_triangulation_rejects_no_parallax_and_behind_camera(self):
-        p0 = self.k @ np.c_[np.eye(3), np.zeros(3)]
-        p1 = self.k @ np.c_[np.eye(3), [-.7, 0, 0]]
+        first_projection = self.k @ np.c_[np.eye(3), np.zeros(3)]
+        second_projection = self.k @ np.c_[np.eye(3), [-.7, 0, 0]]
         a = self.project(self.xyz, np.zeros(3), np.zeros(3))
         b = self.project(self.xyz, np.zeros(3), np.array([-.7, 0, 0]))
-        got, indices = triangulate_observations(a, b, p0, p1)
+        got, indices = triangulate_observations(a, b, first_projection, second_projection)
         self.assertEqual(len(indices), len(self.xyz))
         self.assertLess(float(np.max(np.linalg.norm(got - self.xyz, axis=1))), 1e-8)
-        empty, indices = triangulate_observations(a, a, p0, p0)
+        empty, indices = triangulate_observations(a, a, first_projection, first_projection)
         self.assertEqual(len(indices), 0)
         self.assertEqual(len(empty), 0)
 
