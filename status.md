@@ -162,3 +162,52 @@ integration: Ran 15 tests in 0.400s; OK
 ```
 
 No cases skipped. The hosted run on the exact repaired commit remains required.
+
+## Device acquisition and kernel boundary evidence
+
+Source commit: `b5fe6d0d85589e9af94f0304c52ce4310ed8cdf8`.
+The checkout prepared fresh Python dependencies, a clean native build, and
+a separate Swift module cache. The clean standard command before the
+endurance writer addition and the combined follow-up returned:
+
+```text
+Stage naming matches: 0
+100% tests passed out of 41
+Ran 410 tests in 115.030s
+OK
+Ran 411 tests in 105.772s
+OK
+Executed 158 tests, with 0 failures (0 unexpected)
+Ran 6 tests in 22.688s
+OK
+Ran 1 test in 2.686s
+OK
+{"passed": 50, "failed": 0}
+```
+
+The phone capture clock used a native recording fixture and production proof
+bridge; the jittered calibrated example yielded five metric poses. The
+DJI compressed callback carries feed and data; decoder presentation time
+and callback arrival were inspected and lack independently measured exposure
+semantics. A separate externally calibrated exposure recorder can supply
+the explicit proof consumed by the worker. Actual corresponding DJI sensor
+samples and clock controls are required for a physical result.
+
+The Apple collector and negative cases passed five focused tests. On the
+Linux cloud, the native sampler and Python thermal and packaging commands
+exited 2 before creating files. A Mac with real profiler, thermal, and power
+records is required for that physical gate.
+
+For the budget, the real process address-space refusal, shared consumer
+reservations and verified kernel-domain refusal exercised separate boundaries.
+The optional hosted pressure job requires a genuine delegated Linux memory
+controller, zero swap and actual kernel OOM counters. Related focused
+tests returned `Ran 5 tests in 0.108s; OK`; the cloud kernel lacked the
+controller mount and refused before any privileged operation. Physical device
+caps require independent driver authority and cannot be derived from host
+limits or reported occupancy.
+
+The iPhone endurance recorder tests verified durable counting, trace binding,
+and rejection of fabricated or simulator-tagged records. No physical trace
+has been supplied. Collect the physical trace and run the documented
+single-result gate on the connected device evidence.
