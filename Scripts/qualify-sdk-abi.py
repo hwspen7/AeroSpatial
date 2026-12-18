@@ -97,6 +97,20 @@ def qualify(path,expected_minor):
                                           watermark_ns=125,window_ns=20,reference_clock=9)
         check(all(abs(x-y)<1e-12 for x,y in zip(derived,(6,8,10,12,14,16))),'IMU output mismatch')
         result.append('ABI-1.5-IMU-bracket-executed')
+    if expected_minor>=3:
+        with relay(path) as graph:
+            graph.push(stamp,port,(1,2,3))
+            if expected_minor>=6:
+                check(graph.profile('a')['samples']==1,'actual graph worker profile did not record one attempt')
+                result.append('ABI-1.6-graph-profile-executed')
+            else:
+                try:
+                    graph.profile('a')
+                except RuntimeError as error:
+                    check('required features' in str(error),'graph profile missing for an unrelated reason')
+                else:
+                    raise ValueError('graph profiling unexpectedly satisfied on an older ABI')
+                result.append('ABI-1.6-graph-profile-refused')
     digest=hashlib.sha256()
     with path.open('rb') as library:
         for chunk in iter(lambda:library.read(1024*1024),b''):

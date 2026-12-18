@@ -1,4 +1,4 @@
-"""Loopback-only, read-only view of bounded camera worker reply metadata."""
+"""Loopback-only view of bounded camera reply and native graph profile metadata."""
 import argparse
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
@@ -13,64 +13,110 @@ TAIL_LIMIT=256*1024
 WEB_ROOT=Path(__file__).resolve().parent
 
 
-def _snapshot(path, stale_after):
-    result=dict(schema='aerospatial.studio-diagnostics/1',state='unavailable',
-                latest_status=None,age_ms=None,segment=None,frames=None)
+def _latest_json_line(path):
+    if path is None:
+        return 'unavailable',None,None
     try:
         fd=os.open(path,os.O_RDONLY|getattr(os,'O_NONBLOCK',0)|getattr(os,'O_NOFOLLOW',0))
         with os.fdopen(fd,'rb') as file:
             observed=os.fstat(file.fileno())
             if not stat.S_ISREG(observed.st_mode):
-                return result
+                return 'unavailable',None,None
             start=max(0,observed.st_size-TAIL_LIMIT)
             file.seek(start)
             data=file.read(observed.st_size-start)
             current=os.stat(path,follow_symlinks=False)
             if (current.st_dev,current.st_ino)!=(observed.st_dev,observed.st_ino) or current.st_size<observed.st_size:
-                return result
+                return 'unavailable',None,None
         if not data:
-            return dict(result,state='waiting')
+            return 'waiting',None,None
         if not data.endswith(b'\n'):
-            return dict(result,state='partial')
+            return 'partial',None,None
         rows=data.splitlines()
         if start and len(rows)<2:
-            return dict(result,state='invalid')
-        try:
-            event=json.loads(rows[-1])
-        except (ValueError,RecursionError):
-            return dict(result,state='invalid')
-        if not isinstance(event,dict) or type(event.get('status')) is not str:
-            return dict(result,state='invalid')
-        status=event['status']
-        if status not in ('ready','accepted','rejected','reset','relocalization-candidate',
-                          'relocalization-candidate-verified'):
-            return dict(result,state='invalid')
-        segment=event.get('segment')
-        if segment is not None and (type(segment) is not int or not 1<=segment<=2**32-1):
-            return dict(result,state='invalid')
-        frames=None
-        if status=='accepted':
-            captures=event.get('exposure_ns')
-            if (segment is None or not isinstance(captures,list) or not 1<=len(captures)<=5 or
-                    any(type(t) is not str or re.fullmatch(r'[1-9][0-9]{0,18}',t) is None for t in captures)):
-                return dict(result,state='invalid')
-            ticks=[int(t) for t in captures]
-            if ticks[-1]>=2**63 or any(a>=b for a,b in zip(ticks,ticks[1:])):
-                return dict(result,state='invalid')
-            frames=len(captures)
+            return 'invalid',None,None
+        event=json.loads(rows[-1])
+        if not isinstance(event,dict):
+            return 'invalid',None,None
         age=time.time_ns()-observed.st_mtime_ns
         if age<0:
+            return 'invalid',None,None
+        return 'record',event,age
+    except OSError:
+        return 'unavailable',None,None
+    except (ValueError,TypeError,RecursionError):
+        return 'invalid',None,None
+
+
+def _snapshot(path, stale_after):
+    result=dict(schema='aerospatial.studio-diagnostics/1',state='unavailable',
+                latest_status=None,age_ms=None,segment=None,frames=None)
+    state,event,age=_latest_json_line(path)
+    if state!='record':
+        return dict(result,state=state)
+    if type(event.get('status')) is not str:
+        return dict(result,state='invalid')
+    status=event['status']
+    if status not in ('ready','accepted','rejected','reset','relocalization-candidate',
+                      'relocalization-candidate-verified'):
+        return dict(result,state='invalid')
+    segment=event.get('segment')
+    if segment is not None and (type(segment) is not int or not 1<=segment<=2**32-1):
+        return dict(result,state='invalid')
+    frames=None
+    if status=='accepted':
+        captures=event.get('exposure_ns')
+        if (segment is None or not isinstance(captures,list) or not 1<=len(captures)<=5 or
+                any(type(t) is not str or re.fullmatch(r'[1-9][0-9]{0,18}',t) is None for t in captures)):
             return dict(result,state='invalid')
-        return dict(result,state='stale' if age>stale_after*1e9 else 'current',
-                    latest_status=status,age_ms=min(age//1_000_000,2**31-1),segment=segment,frames=frames)
-    except (OSError,ValueError,TypeError,RecursionError):
-        return result
+        ticks=[int(t) for t in captures]
+        if ticks[-1]>=2**63 or any(a>=b for a,b in zip(ticks,ticks[1:])):
+            return dict(result,state='invalid')
+        frames=len(captures)
+    return dict(result,state='stale' if age>stale_after*1e9 else 'current',
+                latest_status=status,age_ms=min(age//1_000_000,2**31-1),segment=segment,frames=frames)
 
 
-def listen(path, *, port=8765, stale_after=3.):
+_PROFILE_KEYS=('samples','breaches','maximum_ns','p95_upper_ns','p99_upper_ns')
+
+
+def _graph_snapshot(path,stale_after):
+    result=dict(schema='aerospatial.studio-graph-profile/1',state='unavailable',nodes=[],
+                counts_are_published_outputs=False)
+    state,event,age=_latest_json_line(path)
+    if state!='record':
+        return dict(result,state=state)
+    if age>stale_after*1e9:
+        return dict(result,state='stale')
+    rows=event.get('nodes')
+    if event.get('schema')!='aerospatial.graph-profile/1' or not isinstance(rows,list) or not 1<=len(rows)<=64:
+        return dict(result,state='invalid')
+    nodes=[]
+    identifiers=set()
+    for row in rows:
+        if not isinstance(row,dict):
+            return dict(result,state='invalid')
+        name=row.get('name')
+        values=[row.get(key) for key in _PROFILE_KEYS]
+        if (type(name) is not str or re.fullmatch(r'[A-Za-z0-9_.-]{1,96}',name) is None
+                or name in identifiers or any(type(v) is not str or re.fullmatch(r'0|[1-9][0-9]{0,19}',v) is None
+                                            for v in values)):
+            return dict(result,state='invalid')
+        samples,breaches,maximum,p95,p99=map(int,values)
+        if (max(samples,breaches,maximum,p95,p99)>=2**64 or breaches>samples or p95>p99
+                or not samples and any((breaches,maximum,p95,p99))):
+            return dict(result,state='invalid')
+        identifiers.add(name)
+        nodes.append(dict(name=name,**dict(zip(_PROFILE_KEYS,values))))
+    return dict(result,state='current',nodes=nodes)
+
+
+
+def listen(path, *, graph_log=None, port=8765, stale_after=3.):
     if not math.isfinite(stale_after) or not .25<=stale_after<=60:
         raise ValueError('stale interval must be between .25 and 60 seconds')
-    path=Path(path)
+    path=Path(path) if path is not None else None
+    graph_log=Path(graph_log) if graph_log is not None else None
     assets={route:(WEB_ROOT/name).read_bytes() for route,name in
             (('/', 'index.html'),('/index.html','index.html'),('/graph.html','graph.html'))}
 
@@ -92,6 +138,9 @@ def listen(path, *, port=8765, stale_after=3.):
                 return
             if self.path=='/api/diagnostics':
                 body=json.dumps(_snapshot(path,stale_after),allow_nan=False).encode()
+                kind='application/json'
+            elif self.path=='/api/graph-profile':
+                body=json.dumps(_graph_snapshot(graph_log,stale_after),allow_nan=False).encode()
                 kind='application/json'
             elif self.path in assets:
                 body=assets[self.path]
@@ -119,12 +168,15 @@ def listen(path, *, port=8765, stale_after=3.):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('camera_log',type=Path,help='local NDJSON replies from the camera worker')
+    parser.add_argument('camera_log',type=Path,nargs='?',help='local NDJSON replies from the camera worker')
+    parser.add_argument('--graph-log',type=Path,help='local NDJSON snapshots from the native graph profiler')
     parser.add_argument('--port',type=int,default=8765)
     parser.add_argument('--stale-after',type=float,default=3.)
     args=parser.parse_args()
+    if args.camera_log is None and args.graph_log is None:
+        parser.error('provide a camera log, a graph log, or both')
     try:
-        with listen(args.camera_log,port=args.port,stale_after=args.stale_after) as server:
+        with listen(args.camera_log,graph_log=args.graph_log,port=args.port,stale_after=args.stale_after) as server:
             print(f'http://127.0.0.1:{server.server_port}/',flush=True)
             server.serve_forever()
     except KeyboardInterrupt:

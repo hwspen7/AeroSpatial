@@ -31,7 +31,8 @@ enum {
     AS_NATIVE_FEATURE_CUE_ENGINE = 1u << 4,
     AS_NATIVE_FEATURE_TYPED_GRAPH = 1u << 5,
     AS_NATIVE_FEATURE_HOST_GRAPH_MODULES = 1u << 6,
-    AS_NATIVE_FEATURE_IMU_BRACKET = 1u << 7
+    AS_NATIVE_FEATURE_IMU_BRACKET = 1u << 7,
+    AS_NATIVE_FEATURE_GRAPH_PROFILE = 1u << 8
 };
 typedef struct {
     uint32_t struct_size;
@@ -195,6 +196,12 @@ int as_graph_push_v1(ASGraphV1 *graph, const ASGraphStampV1 *stamp,
 int as_graph_read_v1(ASGraphV1 *graph, const char *node, size_t node_size, int historical,
                      ASGraphStampV1 *stamp, ASGraphPortV1 *port, double *values,
                      size_t capacity, uint64_t *state_ns);
+
+/* ABI 1.6: read one actual worker-attempt latency profile. Samples include
+   attempted work, not published outputs; histogram percentiles are bounds.
+   This does not expose samples, change graph state or request execution.
+   On error the report is unchanged. */
+int as_graph_profile_v1(ASGraphV1 *graph,const char *node,size_t node_size,ASRuntimeReport *out);
 
 /* ABI 1.5: derive six IMU channels from two adjacent measurements already
    mapped into one calibrated clock. Output is NOT an observed sample and
