@@ -1,0 +1,21 @@
+{
+  "schema": "aerospatial.accelerator-evidence/1",
+  "target": null,
+  "physical_device": false,
+  "simulated": true,
+  "device_model": null,
+  "placement": null,
+  "workload_sha256": null,
+  "cpu_report_sha256": null,
+  "accelerated_report_sha256": null,
+  "trace_sha256": null,
+  "independent_review": null,
+  "seconds": null,
+  "power_samples": null,
+  "average_power_w": null,
+  "project_power_budget_w": null,
+  "thermal_throttled": null,
+  "peak_temperature_c": null,
+  "temperature_limit_c": null,
+  "peak_thermal_state": null
+}
