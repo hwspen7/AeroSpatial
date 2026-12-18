@@ -28,12 +28,25 @@ def _sync_parent(parent):
     return 'synced'
 
 
-def transfer_checkpoint(source,destination,*,expected_token,target_key,source_key=None,publish=False):
+def _durable_move_windows(source,destination):
+    import ctypes
+    from ctypes import wintypes
+    move=ctypes.WinDLL('kernel32',use_last_error=True).MoveFileExW
+    move.argtypes=(wintypes.LPCWSTR,wintypes.LPCWSTR,wintypes.DWORD)
+    move.restype=wintypes.BOOL
+    if not move(str(source.absolute()),str(destination.absolute()),0x8):  # MOVEFILE_WRITE_THROUGH; do not replace.
+        raise ctypes.WinError(ctypes.get_last_error())
+
+
+def transfer_checkpoint(source,destination,*,expected_token,target_key,source_key=None,publish=False,
+                        durable=False):
     """Copy, authenticate, and publish without replacing either source or destination."""
     source,destination=Path(source),Path(destination)
     validated_snapshot_token(expected_token)
     if type(target_key) is not bytes or len(target_key)!=32 or type(publish) is not bool:
         raise ValueError('requires a 32-byte target key and explicit publish flag')
+    if type(durable) is not bool or durable and not publish:
+        raise ValueError('durable transfer requires explicit publication')
     cipher_types()
     if os.path.lexists(destination):
         raise ValueError('destination already exists')
@@ -65,8 +78,18 @@ def transfer_checkpoint(source,destination,*,expected_token,target_key,source_ke
             raise ValueError('destination now has checkpoint sidecars')
         # Linking within one filesystem publishes the verified file atomically
         # without replacing a destination created since the preflight.
-        os.link(stage,destination)
-        result.update(status='published',target_snapshot=staged[3],directory_sync=_sync_parent(parent))
+        if durable:
+            with stage.open('r+b') as output:
+                os.fsync(output.fileno())
+        if durable and os.name=='nt':
+            _durable_move_windows(stage,destination)
+            synced='write-through'
+        else:
+            os.link(stage,destination)
+            synced=_sync_parent(parent)
+        if durable and synced not in ('synced','write-through'):
+            raise OSError('encrypted backup created but publication durability could not be verified')
+        result.update(status='published',target_snapshot=staged[3],directory_sync=synced)
     return result
 
 

@@ -395,8 +395,28 @@ rather than recommended for review. Age is based on the main file's
 modification time, not capture time. Copies can change that timestamp.
 The report protects all ties at the keep-count boundary and includes the
 observed size of each main file, not space reclaimable or a guarantee that a
-writer is inactive. The tool has no delete or apply operation. Review the
-reported candidates and backups separately.
+writer is inactive. A preview by itself does not authorize deletion.
+
+To retire **one** inspected session, stop checkpoint writers in the private
+source directory, obtain its exact token from the session inventory, then run:
+
+```sh
+python -m aerospatial_tools.camera_retention private-sessions --max-age-days 30 --keep-latest 3 \
+  --delete-session session-01 --confirm-delete --expected-checkpoint EXACT_TOKEN \
+  --backup private-archives/session-01.sqlite3 --backup-key-file archive-key.bin
+```
+
+This explicit operation refuses protected, live, stale, unreadable and
+out-of-policy checkpoints. It creates a new encrypted backup, commits and
+flushes it, reopens it, compares generation, payload and acknowledgement,
+then removes the source. It never overwrites an existing backup. The
+persistent hidden lease coordinates this application’s writers; do not
+remove the lease, edit the SQLite file in another program, or share the
+directory with other writers during retirement. If interrupted, inspect
+the source and any backup before retrying with a new backup path.
+An unreadable primary must be retained and recovered into a new destination
+using a verified backup; if no intact backup exists, recovery is unavailable.
+Store the backup key securely and separately.
 
 The default legacy mode stores the last anchor, calibration and pose in
 a private but **unencrypted** local database. New databases can opt into
