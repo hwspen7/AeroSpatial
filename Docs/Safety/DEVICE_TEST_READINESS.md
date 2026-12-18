@@ -130,3 +130,51 @@ reports exact input SHA-256 and numerical results, never physical attestation.
 No reference instrument, real capture, or verified registration means pending
 acceptance. EuRoC regression is separate. Do not commit raw tracks, private
 locations or equipment identifiers.
+
+## H-03: NVIDIA and Apple acceleration, power and thermal evidence
+
+For NVIDIA, execute both commands on the **same GPU-equipped host** with
+Numba CUDA simulation disabled. Use the exact candidate commit, fixed input
+count and the installed `cuda` extra. Capture the two JSON outputs separately.
+
+```sh
+PYTHONPATH=. python Scripts/qualification-backend.py --backend cpu --points 262144 --repeats 100 > cpu.json
+PYTHONPATH=. python Scripts/qualification-backend.py --backend cuda --points 262144 --repeats 100 > accelerated.json
+```
+
+Collect an independent device execution timeline and sustained temperature,
+power, and throttling trace during the same workload. Set the host's
+temperature and power limits from its actual configuration before the run.
+CUDA simulation and CPU fallback never stand in for a device trace.
+
+For Apple, use the same signed app build, validated Core ML artifact and fixed
+input set on the same physical device. Collect CPU-only and intended accelerator
+runs separately, recording at least 100 post-warmup samples each, measured host
+p95 and numerical output differences against CPU with a predeclared tolerance.
+An Instruments Core ML trace must show actual Neural Engine or GPU work for the
+tested workload, not just a requested `MLComputeUnits` policy. Export manually
+reviewed summaries with `scope: "same-artifact-coreml"`, backend
+`cpu-only`, `neural-engine` or `gpu`, exact `model_sha256` and
+`inputs_sha256`, `status`, `samples`, `p95_ms`, `agrees_with_cpu`,
+`maximum_abs_error` and `numeric_tolerance`. Unavailable per-operation
+placement or missing trustworthy power measurement stays pending.
+
+For each target separately, fill a private copy of
+`Fixtures/h03-accelerator-template.json` only after reviewing real
+observations. Use target `nvidia-cuda`, `apple-ane` or `apple-gpu` and the
+observed placement label `cuda-timeline`, `coreml-instruments-neural-engine`,
+or `coreml-instruments-gpu`. Include exact hashes of both reports and the raw
+profiler trace. Require at least 10 minutes and 60 power measurements,
+no observed throttling, no serious/critical Apple thermal state, measured
+power within the predeclared budget, correct output and improved p95 versus
+the directly measured CPU baseline. Do not force operation through a thermal
+warning. Run:
+
+```sh
+PYTHONPATH=. python Scripts/qualification-accelerator-trace.py profile.json cpu.json accelerated.json profiler.trace
+```
+
+This checks declared measurements and file consistency, not instrument
+authenticity or actual device placement on its own. No compatible physical
+hardware or instrumentation means pending; files and simulator output cannot
+establish acceptance.
