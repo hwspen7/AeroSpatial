@@ -1,6 +1,9 @@
 # AeroSpatial
 
-**An extensible spatial intelligence foundation for drones, wearable motion sensing, and human-in-the-loop interaction.**
+**A real-time spatial intelligence engine with a portable C++ runtime, Swift reference app and local Python mapping tools.**
+
+[Build the engine and run the demo](Docs/Development/ENGINE.md) · [P0–P2 acceptance register](Docs/Validation/ENGINE_GAPS.md) · [Offline map editor](Studio/index.html)
+
 
 ![Swift](https://img.shields.io/badge/Swift-6%20%2F%205.9%2B-F05138?logo=swift&logoColor=white)
 ![C++](https://img.shields.io/badge/C%2B%2B-17-00599C?logo=cplusplus&logoColor=white)
@@ -64,7 +67,7 @@ DJI **Mavic Air 2** is the initial experimental MSDK V4 adapter; Air 2S and
 other products require their own verified adapters. The source now contains an
 SDK-conditional encoded H.264 callback receiver, fixed-capacity off-main
 transport, and a bounded native Annex-B NAL parser. **NAL units are not decoded
-frames**, and capture timestamps, SDK linking and hardware remain unverified.
+frames**. SDK linking has a separate CI check. Hardware and capture timestamps require device tests.
 For portable tests and separate physical acceptance gates, see
 [P0 acceptance](Docs/Validation/P0_ACCEPTANCE.md).
 
@@ -149,7 +152,7 @@ flowchart TD
     QA --> Memory[(Local SQLite memory)]
 ```
 
-Swift owns device control and consent. C++ owns deterministic numerical operations and exposes a C ABI. Python is offline only. The portable core and its simulation tests do not depend on DJI SDK binaries or Apple frameworks.
+Swift owns device control and consent. C++ owns deterministic numerical operations and exposes a C ABI. Python supports local analysis, incremental mapping and native cue calls. The portable core and its simulation tests do not depend on DJI SDK binaries or Apple frameworks.
 
 ## Implemented foundation
 
@@ -158,15 +161,15 @@ Swift owns device control and consent. C++ owns deterministic numerical operatio
 | C++ spatial kernel | Great-circle geodesy, WGS84 ECEF/ENU, quaternion composition/inversion/SLERP, stereo balance, α–β filter | Standalone CMake, Swift FFI and independent Python numerical parity |
 | Swift sensor pipeline | Timestamped samples, bounded alignment, wrap-aware interpolation and missing/future/out-of-order/stream-gap diagnostics | Linux Swift unit tests and iOS source integration |
 | Head-to-gimbal mapping | Dead zone, explicit calibration, smoothing, rate ceiling, stale-sample interlocks and single-in-flight command tickets | Explicit fail-closed acknowledgment timeout, generation IDs and regression tests; **real output build-gated** |
-| Head-relative bearing | Explicit phone/head alignment, compass-quality and time validity gates | 2D stereo-balance **preview only**; not HRTF sound |
+| Head-relative bearing | Explicit phone/head alignment, compass-quality and time validity gates | 2D pan display and an opt-in HRTF headphone cue. Listening tests pending |
 | Passive advisor | One-shot link loss, low-battery thresholds, telemetry-age warning | Does not estimate return-to-home safety or issue commands |
 | Device capabilities | Separate simulator and conservative unverified DJI profiles | No assumption that a mechanical axis is SDK controllable |
 | Versioned event protocol | Bounded v1 contract, validated sequence/fields/notes, monotonic uptime and provenance | Cross-language fixtures, recorder enforcement and legacy compatibility |
 | Replay | JSONL parse/integrity report and bounded, seekable virtual timeline | Offline Swift tests and Python validation |
 | Synthetic sessions | Seeded Python streams plus a Swift virtual-time runner exercising the real head-pitch controller and command gate | Cross-language valid/invalid replay scenarios |
 | Spatial memory | Local SQLite markers, nearby search, idempotent JSONL import | Aircraft camera location only, **not inferred object position** |
-| iOS UI | Modular SwiftUI views, stream-quality counters, pending-command state, simulation and optional recording | **Not compiled with Xcode in this environment** |
-| DJI MSDK V4 | Experimental telemetry and pitch adapter source, live disconnection delivery and callback interlocks | **Unverified**, requires real SDK, Mac and bench acceptance |
+| iOS UI | Modular SwiftUI views, stream-quality counters, pending-command state, simulation and optional recording | Hosted simulator tests in the iOS workflow |
+| DJI MSDK V4 | Experimental telemetry and pitch adapter source, live disconnection delivery and callback interlocks | SDK-linked build in CI. Physical bench acceptance pending |
 | Calibrated frame graph | Explicit directed/inverse rigid transforms, path resolution, no invented frame relationships | Rotation composition, inverse and graph consistency tests |
 | Frame-level perception evidence | Normalized camera-image bounding boxes, confidence and model provenance in a separate SQLite schema | Offline metadata only; **no video ingestion or detector is claimed** |
 | Offline quality and privacy | Declarative quality gates, semantic audit rules, seeded corruption injection, SHA-256 manifests and privacy-reduced exports | Python tests and CLI acceptance; the digest is not a digital signature |
@@ -183,7 +186,10 @@ ingress and gimbal behavior still require real hardware verification. See
 
 ### Deliberately not claimed
 
-AeroSpatial does **not** currently implement live drone video decoding, visual object recognition, SLAM, HRTF 3D audio, autonomous navigation, aircraft yaw/roll control, or any flight mission. Those require independent hardware and algorithm acceptance gates. Current “head-relative audio” is a calculated **stereo pan / spoken-direction preview**; AirPods head motion is not eye tracking or a true-north heading sensor.
+The iOS video path includes optional scene classification and a separate horizontal
+headphone cue. Sparse RGB-D mapping runs in Python. Measured AirPods alignment,
+DJI video timing, scene accuracy and physical performance are still open.
+No flight commands, navigation or mission execution are included.
 
 ## Repository layout
 

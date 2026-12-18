@@ -35,6 +35,21 @@ final class ObservationPolicyTests: XCTestCase {
         XCTAssertEqual(ObservationPolicy.hostTime(measured: wall.addingTimeInterval(-1), wall: wall, uptime: 4), 3)
     }
 
+    func testOverflowBlocksDeliveryUntilReset() throws {
+        let batch = CallbackBatch<Int>(capacity: 2)
+        let ticket = try XCTUnwrap(batch.offer(1))
+        XCTAssertNil(batch.offer(2))
+        XCTAssertNil(batch.offer(3))
+        XCTAssertFalse(batch.healthy)
+        XCTAssertNil(batch.drain(ticket))
+        XCTAssertEqual(batch.lossCount, 3)
+        batch.reset()
+        let next = try XCTUnwrap(batch.offer(4))
+        XCTAssertNil(batch.offer(5))
+        XCTAssertEqual(batch.drain(ticket), [])
+        XCTAssertEqual(batch.drain(next), [4, 5])
+    }
+
     func testBoundedDeliveryAndOldSession() {
         let delivery = LatestDelivery<Int>()
         let first = delivery.reset()

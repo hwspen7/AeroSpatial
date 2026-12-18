@@ -202,6 +202,11 @@ public final class VideoPacketPublisher: @unchecked Sendable {
 
     /// Finishes the producer and waits until the native bus worker drains.
     public func finish() async {
+        requestFinish()
+        await worker.value
+    }
+
+    private func requestFinish() {
         lock.lock()
         if !closed {
             // Pending source loss means the stream cannot be cleanly flushed.
@@ -210,7 +215,6 @@ public final class VideoPacketPublisher: @unchecked Sendable {
             continuation.finish()
         }
         lock.unlock()
-        await worker.value
     }
 
     public func close() {

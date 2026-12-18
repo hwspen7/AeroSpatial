@@ -88,4 +88,37 @@ int main() {
         REQUIRE(!e.latest("slow",result));
         REQUIRE(e.report().busy==1 && e.report().failed==1);
     }
+    {
+        auto* budget = as_resource_governor_create(1024);
+        REQUIRE(budget);
+        Engine e({},budget);
+        auto* lease = as_resource_permit_acquire(budget,AS_RESOURCE_VIDEO,900);
+        REQUIRE(lease);
+        as_resource_governor_destroy(budget);
+        REQUIRE(e.attach(device()) && e.attach({2,1,Kind::features,{},{},{}}));
+        auto a = direction("direction",{0,1,0});
+        a.streams = {1};
+        Module b{"features",{},copySample};
+        b.streams = {2};
+        REQUIRE(e.add(a) && e.add(b));
+        REQUIRE(e.add({"downstream",{"features"},copySample}));
+        REQUIRE(!e.start());
+        as_resource_permit_release(lease);
+        REQUIRE(e.start());
+        Observation out{};
+        REQUIRE(e.push(head()) == Result::ok && e.latest("direction",out));
+        REQUIRE(!e.latest("features",out));
+        REQUIRE(e.push({{2,1,1,1,1,1,1},{Kind::features,1,{1}}})==Result::ok);
+        REQUIRE(e.latest("downstream",out) && !e.latest("direction",out));
+        e.stop();
+        REQUIRE(!e.report().memory.live_bytes);
+    }
+    {
+        Engine e;
+        Module model{"vision",{},copySample};
+        model.backend = Backend::gpu;
+        model.available = [](Backend){ return false; };
+        REQUIRE(e.attach(device()) && e.add(model));
+        REQUIRE(!e.start() && !e.report().memory.live_bytes);
+    }
 }

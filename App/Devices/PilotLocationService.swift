@@ -6,6 +6,7 @@ final class PilotLocationService: NSObject, CLLocationManagerDelegate {
     var onUpdate: ((GeoPoint?, Double?) -> Void)?
     var onStatus: ((String) -> Void)?
     private let manager = CLLocationManager()
+    private var requested = false
     private var position: GeoPoint?
     private var heading: Double?
     private(set) var lastPositionUptime: TimeInterval?
@@ -24,6 +25,7 @@ final class PilotLocationService: NSObject, CLLocationManagerDelegate {
             onStatus?("Location services are disabled.")
             return
         }
+        requested = true
         manager.requestWhenInUseAuthorization()
         refreshPermission()
     }
@@ -38,12 +40,14 @@ final class PilotLocationService: NSObject, CLLocationManagerDelegate {
     }
 
     func stop() {
+        requested = false
         invalidate()
         manager.stopUpdatingLocation()
         manager.stopUpdatingHeading()
     }
 
     private func refreshPermission() {
+        guard requested else { return }
         switch manager.authorizationStatus {
         case .authorizedAlways, .authorizedWhenInUse:
             manager.startUpdatingLocation()
@@ -56,12 +60,17 @@ final class PilotLocationService: NSObject, CLLocationManagerDelegate {
         }
     }
 
-    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
-        refreshPermission()
+    nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        Task { @MainActor [weak self] in self?.refreshPermission() }
     }
 
-    func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        guard let location = locations.last, location.horizontalAccuracy > 0,
+    nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        guard let last = locations.last else { return }
+        Task { @MainActor [weak self] in self?.updateLocation(last) }
+    }
+
+    private func updateLocation(_ location: CLLocation) {
+        guard requested, location.horizontalAccuracy > 0,
               location.horizontalAccuracy <= 100 else { return }
         guard let time = ObservationPolicy.hostTime(measured: location.timestamp, wall: Date(),
                 uptime: ProcessInfo.processInfo.systemUptime), time >= (lastPositionUptime ?? 0) else { return }
@@ -71,10 +80,20 @@ final class PilotLocationService: NSObject, CLLocationManagerDelegate {
         onUpdate?(position, heading)
     }
 
-    func locationManager(_ manager: CLLocationManager, didUpdateHeading newHeading: CLHeading) {
-        guard let time = ObservationPolicy.hostTime(measured: newHeading.timestamp, wall: Date(),
+    nonisolated func locationManager(_ manager: CLLocationManager, didUpdateHeading newHeading: CLHeading) {
+        let timestamp = newHeading.timestamp
+        let accuracy = newHeading.headingAccuracy
+        let north = newHeading.trueHeading
+        Task { @MainActor [weak self] in
+            self?.updateHeading(timestamp: timestamp, accuracy: accuracy, north: north)
+        }
+    }
+
+    private func updateHeading(timestamp: Date, accuracy: Double, north: Double) {
+        guard requested else { return }
+        guard let time = ObservationPolicy.hostTime(measured: timestamp, wall: Date(),
                 uptime: ProcessInfo.processInfo.systemUptime), time >= (lastHeadingUptime ?? 0) else { return }
-        guard newHeading.headingAccuracy >= 0, newHeading.trueHeading >= 0 else {
+        guard accuracy >= 0, north >= 0 else {
             heading = nil
             headingAccuracyDegrees = nil
             lastHeadingUptime = nil
@@ -82,14 +101,18 @@ final class PilotLocationService: NSObject, CLLocationManagerDelegate {
             onUpdate?(position, nil)
             return
         }
-        heading = newHeading.trueHeading
+        heading = north
         lastHeadingUptime = time
-        headingAccuracyDegrees = newHeading.headingAccuracy
+        headingAccuracyDegrees = accuracy
         onUpdate?(position, heading)
     }
 
-    func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
-        invalidate()
-        onStatus?("Location: \(error.localizedDescription)")
+    nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        let message = error.localizedDescription
+        Task { @MainActor [weak self] in
+            guard let self, self.requested else { return }
+            self.invalidate()
+            self.onStatus?("Location: \(message)")
+        }
     }
 }
