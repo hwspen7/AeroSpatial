@@ -108,14 +108,18 @@ def _pinned_cuda_context(expected):
     with ExitStack() as active:
         try:
             active.enter_context(matches[0])
-            actual=cuda.current_context().device.uuid
+            active_device=cuda.current_context().device
+            actual=active_device.uuid
             if type(actual) is not str or actual.casefold()!=expected.casefold():
                 raise AcceleratorUnavailable('active CUDA context changed physical identity')
+            ordinal=int(active_device.id)
+            if not 0<=ordinal<64:
+                raise AcceleratorUnavailable('pinned NVIDIA ordinal outside the validated device set')
         except AcceleratorUnavailable:
             raise
         except Exception as exc:
             raise AcceleratorUnavailable('cannot activate pinned physical CUDA device') from exc
-        yield
+        yield ordinal
 
 
 def _physical_cuda():

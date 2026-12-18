@@ -66,6 +66,10 @@ class VerifiedONNXRunner:
         self._output_limit = max_output_elements
         self._deadline_ns = int(maximum_inference_ms * 1_000_000)
 
+    @property
+    def resource_budget(self):
+        return self._resources
+
     def _check_rss(self):
         check_host_budgets(self._rss,self._resources)
 

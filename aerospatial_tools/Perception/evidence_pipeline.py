@@ -5,6 +5,7 @@ PTS is estimated by the decoder and its uncertainty is retained in storage.
 """
 from __future__ import annotations
 
+from contextlib import closing
 from dataclasses import asdict, dataclass
 from hashlib import sha256
 from pathlib import Path
@@ -13,6 +14,7 @@ import re
 from .spatial_evidence import SpatialEvidence, SpatialEvidenceStore
 from .video_source import VideoFileSource
 from .visual_memory import VisualPlaceMemory
+from aerospatial_tools.process_memory import budget_allocation, check_host_budgets
 
 _TOKEN = re.compile(r'^[A-Za-z0-9_-]{1,100}$')
 
@@ -48,12 +50,26 @@ def _digest(path: Path) -> str:
 def index_video_evidence(reference: Path, observations: Path, database: Path, *,
                          session: str, place_label: str, calibration_id: str,
                          config: EvidencePipelineConfig | None = None,
-                         model_runner=None) -> dict:
+                         model_runner=None,resource_budget=None,
+                         decode_workspace_bytes=None,index_workspace_bytes=None) -> dict:
     """Index image evidence from two real video files, never inventing geolocation.
 
     A query frame is associated with a reference only after independent ORB
     matching and RANSAC inlier validation. Output includes source digests.
+    Under a shared policy, decoding, indexing and the inference runner use
+    the same budget. A failed import never publishes a partial set of rows.
     """
+    if (resource_budget is not None and model_runner is not None
+            and getattr(model_runner,'resource_budget',None) is not resource_budget):
+        raise ValueError('video indexing and inference must share the same resource budget')
+    budget_allocation(resource_budget,'video decode',decode_workspace_bytes)
+    with budget_allocation(resource_budget,'video evidence indexing',index_workspace_bytes):
+        return _index_admitted(reference,observations,database,session,place_label,calibration_id,
+                               config,model_runner,resource_budget,decode_workspace_bytes)
+
+
+def _index_admitted(reference,observations,database,session,place_label,calibration_id,config,
+                    model_runner,resource_budget,decode_workspace_bytes):
     if any(type(token) is not str or not _TOKEN.fullmatch(token)
            for token in (session, place_label, calibration_id)):
         raise ValueError('invalid evidence provenance identifiers')
@@ -67,19 +83,21 @@ def index_video_evidence(reference: Path, observations: Path, database: Path, *,
     memory = VisualPlaceMemory(maximum_places=cfg.reference_limit,
                                minimum_inliers=cfg.minimum_inliers)
     reference_count = 0
-    for frame in VideoFileSource(reference, maximum_frames=cfg.frame_limit,
-                                 maximum_pixels=cfg.maximum_pixels).frames():
-        if frame.index % cfg.stride or frame.uncertainty_ns > cfg.maximum_uncertainty_ns:
-            continue
-        try:
-            memory.remember(f'{place_label}-{frame.index}', frame)
-        except ValueError as exc:
-            if str(exc) != 'insufficient visual texture':
-                raise
-            continue
-        reference_count += 1
-        if reference_count == cfg.reference_limit:
-            break
+    options=dict(maximum_frames=cfg.frame_limit,maximum_pixels=cfg.maximum_pixels,
+                 resource_budget=resource_budget,resource_workspace_bytes=decode_workspace_bytes)
+    with closing(VideoFileSource(reference,**options).frames()) as frames:
+        for frame in frames:
+            if frame.index % cfg.stride or frame.uncertainty_ns > cfg.maximum_uncertainty_ns:
+                continue
+            try:
+                memory.remember(f'{place_label}-{frame.index}', frame)
+            except ValueError as exc:
+                if str(exc) != 'insufficient visual texture':
+                    raise
+                continue
+            reference_count += 1
+            if reference_count == cfg.reference_limit:
+                break
     if not reference_count:
         raise ValueError('no usable visual reference keyframes')
 
@@ -88,9 +106,9 @@ def index_video_evidence(reference: Path, observations: Path, database: Path, *,
     model_inferences = 0
     model_digest = sha256()
     skipped_uncertain = 0
-    with SpatialEvidenceStore(database) as store:
-        for frame in VideoFileSource(observations, maximum_frames=cfg.frame_limit,
-                                     maximum_pixels=cfg.maximum_pixels).frames():
+    with (SpatialEvidenceStore(database) as store,store.write_batch(),
+          closing(VideoFileSource(observations,**options).frames()) as frames):
+        for frame in frames:
             if frame.index % cfg.stride:
                 continue
             scanned += 1
@@ -117,10 +135,12 @@ def index_video_evidence(reference: Path, observations: Path, database: Path, *,
                 local_xyz_m=None, metric_frame=None)
             store.add(evidence)
             matched += 1
+        reference_digest,observations_digest=_digest(reference),_digest(observations)
+        check_host_budgets(None,resource_budget)
     return {
         'session': session, 'place': place_label,
-        'reference_sha256': _digest(reference),
-        'observations_sha256': _digest(observations),
+        'reference_sha256': reference_digest,
+        'observations_sha256': observations_digest,
         'reference_keyframes': reference_count,
         'observed_keyframes': scanned, 'matched_keyframes': matched,
         'skipped_clock_uncertainty': skipped_uncertain,

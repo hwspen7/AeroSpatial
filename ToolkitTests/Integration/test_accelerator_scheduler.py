@@ -73,9 +73,80 @@ class AcceleratorSchedulerTests(unittest.TestCase):
                 runner.infer(self.data)
             self.assertIsNone(runner.last_dispatch)
 
+    def test_scheduled_paths_share_the_real_decoder_budget_and_retry(self):
+        import cv2
+        from aerospatial_tools.process_memory import ResourceBudget, ResourceBudgetExceeded
+        from aerospatial_tools.video_source import VideoFileSource
+
+        video=self.catalog.root/'shared.avi'
+        writer=cv2.VideoWriter(str(video),cv2.VideoWriter_fourcc(*'MJPG'),10,(96,64))
+        self.assertTrue(writer.isOpened(),'production MJPEG writer is required')
+        try:
+            writer.write(np.full((64,96,3),65,dtype=np.uint8))
+        finally:
+            writer.release()
+        budget=ResourceBudget(16 << 20)
+        runner=self.runner(preference=('cpu',),host_workspace_bytes=12 << 20,resource_budget=budget)
+        reference,summary=runner.infer(self.data)
+        frames=VideoFileSource(video,resource_budget=budget,resource_workspace_bytes=8 << 20).frames()
+        try:
+            frame=next(frames)
+            self.assertEqual(budget.reserved_bytes,(8 << 20,0))
+            for call,image in ((runner.infer,self.data),(runner.infer_video_frame,frame.image)):
+                with self.assertRaises(ResourceBudgetExceeded):
+                    call(image)
+                self.assertIsNone(runner.last_dispatch)
+                self.assertEqual(budget.reserved_bytes,(8 << 20,0))
+        finally:
+            frames.close()
+        actual,retried=runner.infer(self.data)
+        np.testing.assert_array_equal(reference,actual)
+        self.assertEqual(summary.output_sha256,retried.output_sha256)
+        decoded,decoded_report=runner.infer_video_frame(frame.image)
+        self.assertEqual(decoded_report.runtime,'opencv-dnn-cpu')
+        # MJPEG is lossy; check the real decoded pixels, not the encoder's
+        # original input. This fixture is a spatially constant neutral gray.
+        pixel=frame.image[0,0]
+        np.testing.assert_array_equal(frame.image,np.broadcast_to(pixel,frame.image.shape))
+        level=int(cv2.cvtColor(pixel.reshape(1,1,3),cv2.COLOR_BGR2GRAY)[0,0])
+        np.testing.assert_allclose(decoded[0,0],np.full((2,2),level/255),rtol=0,atol=1e-7)
+        self.assertEqual(budget.reserved_bytes,(0,0))
+
+    def test_shared_acceleration_refuses_unverified_device_authority(self):
+        from aerospatial_tools.process_memory import ResourceBudget
+        budget=ResourceBudget(32 << 20,maximum_device_workspace_bytes=8 << 20,
+                              maximum_device_observed_bytes=16 << 20)
+        options=dict(host_workspace_bytes=12 << 20,device_workspace_bytes=8 << 20,resource_budget=budget)
+        strict=self.runner(preference=('gpu','npu'),**options)
+        with self.assertRaisesRegex(RuntimeError,'no compatible admitted backend: gpu, npu'):
+            strict.infer(self.data)
+        self.assertIsNone(strict.last_dispatch)
+        permissive=self.runner(preference=('gpu','npu','cpu'),**options)
+        actual,_=permissive.infer(self.data)
+        np.testing.assert_allclose(actual[0,0],self.data/255.,rtol=0,atol=1e-7)
+        self.assertEqual(permissive.last_dispatch.unavailable,('gpu','npu'))
+        self.assertEqual(budget.reserved_bytes,(0,0))
+
+    def test_shared_timeout_and_invalid_input_release_the_full_reservation(self):
+        from aerospatial_tools.process_memory import ResourceBudget
+        budget=ResourceBudget(12 << 20)
+        runner=self.runner(preference=('cpu',),deadline_ms=.001,host_workspace_bytes=12 << 20,
+                           resource_budget=budget)
+        with self.assertRaisesRegex(TimeoutError,'observed deadline'):
+            runner.infer(self.data)
+        self.assertIsNone(runner.last_dispatch)
+        self.assertEqual(budget.reserved_bytes,(0,0))
+        valid=self.runner(preference=('cpu',),host_workspace_bytes=12 << 20,resource_budget=budget)
+        valid.infer(self.data)
+        with self.assertRaisesRegex(ValueError,'invalid decoded BGR frame'):
+            valid.infer_video_frame(self.data)
+        self.assertIsNone(valid.last_dispatch)
+        self.assertEqual(budget.reserved_bytes,(0,0))
+
     def test_real_decoded_video_flows_through_scheduler(self):
         import cv2
         from aerospatial_tools.evidence_pipeline import EvidencePipelineConfig,index_video_evidence
+        from aerospatial_tools.process_memory import ResourceBudget, ResourceBudgetExceeded
         video=self.catalog.root/'scene.avi'
         writer=cv2.VideoWriter(str(video),cv2.VideoWriter_fourcc(*'MJPG'),20,(192,160))
         self.assertTrue(writer.isOpened(),'production MJPEG writer is required')
@@ -85,10 +156,36 @@ class AcceleratorSchedulerTests(unittest.TestCase):
                 writer.write(rng.integers(0,255,(160,192,3),dtype=np.uint8))
         finally:
             writer.release()
-        runner=self.runner(preference=('cpu',))
-        report=index_video_evidence(video,video,self.catalog.root/'evidence.sqlite3',
-                                    session='capture',place_label='lab',calibration_id='unverified',
-                                    config=EvidencePipelineConfig(reference_limit=3,stride=2),model_runner=runner)
+        database=self.catalog.root/'evidence.sqlite3'
+        budget=ResourceBudget(21 << 20)
+        runner=self.runner(preference=('cpu',),host_workspace_bytes=12 << 20,resource_budget=budget)
+        def process(session,decoder):
+            return index_video_evidence(video,video,database,session=session,place_label='lab',
+                                        calibration_id='unverified',
+                                        config=EvidencePipelineConfig(reference_limit=3,stride=2),
+                                        model_runner=runner,resource_budget=budget,
+                                        decode_workspace_bytes=decoder,index_workspace_bytes=1 << 20)
+        with self.assertRaises(ResourceBudgetExceeded):
+            process('denied',9 << 20)
+        self.assertEqual(budget.reserved_bytes,(0,0))
+        from aerospatial_tools.spatial_evidence import SpatialEvidenceStore
+        with SpatialEvidenceStore(database) as store:
+            self.assertEqual(store.query(session='denied'),[])
+        report=process('capture',8 << 20)
         self.assertGreater(report['model_inferences'],0)
+        self.assertGreaterEqual(report['matched_keyframes'],2)
         self.assertEqual(len(report['model_output_chain_sha256']),64)
         self.assertEqual(runner.last_dispatch.backend,'cpu')
+        self.assertEqual(budget.reserved_bytes,(0,0))
+        from dataclasses import replace
+        import sqlite3
+        with SpatialEvidenceStore(database) as store:
+            observations=store.query(session='capture')
+            late=observations[1]
+            store.add(replace(late,identifier=f'conflict-{late.frame_index}',session='conflict'))
+            before=store.query()
+        with self.assertRaises(sqlite3.IntegrityError):
+            process('conflict',8 << 20)
+        with SpatialEvidenceStore(database) as store:
+            self.assertEqual(store.query(),before)
+        self.assertEqual(budget.reserved_bytes,(0,0))

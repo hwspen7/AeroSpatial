@@ -4,6 +4,7 @@ Only frame metadata and calibrated-local location hypotheses are persisted.
 Pixels, raw video and wearable motion are not stored by this module.
 """
 from __future__ import annotations
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from math import isfinite
 import re
@@ -61,6 +62,7 @@ class SpatialEvidenceStore:
         self.connection.execute('''CREATE INDEX IF NOT EXISTS evidence_place
                                 ON evidence(place_label, capture_ns)''')
         self.connection.commit()
+        self._batch=False
 
     def close(self) -> None:
         self.connection.close()
@@ -68,9 +70,22 @@ class SpatialEvidenceStore:
     def __enter__(self): return self
     def __exit__(self, *_): self.close()
 
+    @contextmanager
+    def write_batch(self):
+        """Publish a recording's rows together, including on late failure."""
+        if self._batch or self.connection.in_transaction:
+            raise RuntimeError('overlapping spatial evidence transaction')
+        with self.connection:
+            self.connection.execute('BEGIN IMMEDIATE')
+            self._batch=True
+            try:
+                yield
+            finally:
+                self._batch=False
+
     def add(self, evidence: SpatialEvidence) -> None:
         xyz = evidence.local_xyz_m or (None, None, None)
-        with self.connection:
+        with (nullcontext() if self._batch else self.connection):
             self.connection.execute('''INSERT INTO evidence VALUES
              (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
              (evidence.identifier, evidence.session, evidence.place_label,
