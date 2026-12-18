@@ -11,6 +11,18 @@ final class SessionRecorder {
     private var continuation: AsyncStream<SessionRecord>.Continuation?
     private var worker: Task<Result<URL, Error>, Never>?
     private var closing = false
+    private var flush: Task<Result<URL, Error>, Never>?
+    private enum ArchiveFailure: Error, LocalizedError {
+        case append(String, Error)
+        case export(Error)
+
+        var errorDescription: String? {
+            switch self {
+            case let .append(kind, error): return "Archive append (\(kind)): \(error)"
+            case let .export(error): return "JSONL export: \(error)"
+            }
+        }
+    }
     private var lastAdmittedUptime: Double?
     var onWriteFailure: ((Error) -> Void)?
     private(set) var activeURL: URL?
@@ -24,6 +36,7 @@ final class SessionRecorder {
         let folder = base.appendingPathComponent(name, isDirectory: true)
         let exported = folder.appendingPathComponent("flight.jsonl")
         let archive = try SessionArchive(directory: folder)
+        flush = nil
         var owner: AsyncStream<SessionRecord>.Continuation?
         let stream = AsyncStream<SessionRecord>(bufferingPolicy: .unbounded) { owner = $0 }
         guard let owner else { throw Failure.inactiveSession }
@@ -41,15 +54,17 @@ final class SessionRecorder {
                 guard firstError == nil else { continue }
                 do { try await archive.append(record) }
                 catch {
-                    firstError = error
-                    reportFailure(error)
+                    let issue = ArchiveFailure.append(record.kind, error)
+                    firstError = issue
+                    reportFailure(issue)
                 }
             }
             if let firstError { return .failure(firstError) }
             do { return .success(try await archive.exportJSONL(to: exported)) }
             catch {
-                reportFailure(error)
-                return .failure(error)
+                let issue = ArchiveFailure.export(error)
+                reportFailure(issue)
+                return .failure(issue)
             }
         }
         continuation = owner
@@ -79,11 +94,14 @@ final class SessionRecorder {
     }
 
     func stop(completion: @escaping @MainActor (Result<URL, Error>) -> Void) {
-        guard let continuation, let worker else { return }
+        guard let continuation, let worker else {
+            completion(.failure(Failure.inactiveSession))
+            return
+        }
         closing = true
         self.continuation = nil
         continuation.finish()
-        Task {
+        flush = Task {
             let result = await worker.value
             self.worker = nil
             self.closing = false
@@ -91,6 +109,14 @@ final class SessionRecorder {
             self.lastAdmittedUptime = nil
             if case .success(let path) = result { self.lastSavedURL = path }
             completion(result)
+            return result
         }
+    }
+
+    /// Wait for both durable export and delivery of the main-actor completion.
+    func waitForFlush() async throws -> URL {
+        guard let flush else { throw Failure.inactiveSession }
+        let result = await flush.value
+        return try result.get()
     }
 }

@@ -16,6 +16,7 @@ final class AppModel: ObservableObject {
     @Published var calibrated = false
     @Published var armed = false
     @Published var recording = false
+    @Published var savingRecording = false
     @Published var latestSession: URL?
     @Published var shareableSession: URL?
     @Published var deviceDiagnosticsURL: URL?

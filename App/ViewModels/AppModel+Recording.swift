@@ -28,6 +28,7 @@ extension AppModel {
     }
 
     func startRecording() {
+        guard !recording, !savingRecording else { return }
         do {
             let path = try recorder.start()
             shareableSession = nil
@@ -48,6 +49,7 @@ extension AppModel {
     func finishRecording(failure: Error?) {
         guard recording else { return }
         recording = false
+        savingRecording = true
         var issue = failure
         if issue == nil {
             do {
@@ -58,6 +60,7 @@ extension AppModel {
         let interruption = issue?.localizedDescription
         recorder.stop { [weak self] outcome in
             guard let self else { return }
+            self.savingRecording = false
             switch outcome {
             case .success(let url):
                 self.latestSession = url

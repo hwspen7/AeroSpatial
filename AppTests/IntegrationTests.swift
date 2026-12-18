@@ -41,14 +41,25 @@ final class IntegrationTests: XCTestCase {
         XCTAssertFalse(model.calibrated)
         XCTAssertFalse(model.recording)
         XCTAssertNil(model.head)
-        for _ in 0..<100 where model.latestSession == nil {
-            try await Task.sleep(nanoseconds: 20_000_000)
-        }
-        let file = try XCTUnwrap(model.latestSession)
+        XCTAssertTrue(model.savingRecording)
+        model.startRecording()
+        XCTAssertFalse(model.recording)
+        let exported = try await model.recorder.waitForFlush()
+        XCTAssertFalse(model.savingRecording)
+        let file = try XCTUnwrap(model.latestSession, model.message)
+        XCTAssertEqual(file, exported)
         defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
         let data = try String(contentsOf: file, encoding: .utf8)
-        XCTAssertTrue(data.contains("session_start"))
-        XCTAssertTrue(data.contains("session_end"))
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let records = try data.split(separator: "\n").map {
+            try decoder.decode(SessionRecord.self, from: Data($0.utf8))
+        }
+        XCTAssertEqual(records.first?.kind, "session_start")
+        XCTAssertEqual(records.last?.kind, "session_end")
+        XCTAssertEqual(records.compactMap(\.sequence), Array(records.indices))
+        XCTAssertTrue(records.contains { $0.kind == "head" })
+        XCTAssertTrue(records.contains { $0.kind == "disarm" })
     }
 
     @MainActor func testDisconnectAndStaleDirection() async {
