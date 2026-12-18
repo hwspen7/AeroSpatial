@@ -60,7 +60,8 @@ int main() {
         REQUIRE(e.push(head())==Result::ok);
         REQUIRE(e.push(head())==Result::invalid);
         Observation output{};
-        REQUIRE(e.latest("combine",output) && std::abs(output.sample.values[0]-90)<1e-6);
+        REQUIRE(!e.latest("combine",output));
+        REQUIRE(e.lastSuccess("combine",output) && std::abs(output.sample.values[0]-90)<1e-6);
         ASRuntimeReport profile{};
         REQUIRE(e.profile("combine",profile) && profile.samples==1);
         REQUIRE(e.report().rejected==3);

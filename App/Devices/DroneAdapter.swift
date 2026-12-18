@@ -12,12 +12,14 @@ protocol DroneAdapter: AnyObject {
 
     func attachVideoPublisher(_ publisher: VideoPacketPublisher?)
     func observeCapabilities(_ observer: @escaping (DeviceEvidence?) -> Void)
+    func invalidatePendingPitch()
     func connect()
     func disconnect()
     func setGimbalPitch(_ pitch: Double, completion: @escaping (Result<Void, Error>) -> Void)
 }
 
 extension DroneAdapter {
+    func invalidatePendingPitch() {}
     var pitchAuthorized: Bool { false }
     var droppedUpdates: UInt64 { 0 }
     func attachVideoPublisher(_ publisher: VideoPacketPublisher?) {}
@@ -129,5 +131,28 @@ enum DroneAdapterFactory {
             UnavailableDJIAdapter()
             #endif
         }
+    }
+}
+
+/// Unknown device execution is never retried on the same connection.
+struct PitchSession {
+    private var pending: UUID?
+    private(set) var requiresReconnect = false
+    mutating func begin() -> UUID? {
+        guard !requiresReconnect, pending == nil else { return nil }
+        let token = UUID()
+        pending = token
+        return token
+    }
+    mutating func complete(_ token: UUID) -> Bool {
+        guard pending == token, !requiresReconnect else { return false }
+        pending = nil
+        return true
+    }
+    mutating func invalidate() -> Bool {
+        guard pending != nil else { return false }
+        pending = nil
+        requiresReconnect = true
+        return true
     }
 }

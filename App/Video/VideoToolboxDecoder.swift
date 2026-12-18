@@ -12,7 +12,7 @@ final class VideoToolboxDecoder {
 
     /// Must be called serially on a video worker, never from UI or flight-control callbacks.
     func decode(_ sample: CMSampleBuffer,
-                onFrame: @escaping (CVPixelBuffer, CMTime) -> Void) throws {
+                onFrame: @escaping (CVPixelBuffer?, CMTime) -> Void) throws {
         guard let description = CMSampleBufferGetFormatDescription(sample) else {
             throw Failure.formatMissing
         }
@@ -46,7 +46,7 @@ final class VideoToolboxDecoder {
         let status = VTDecompressionSessionDecodeFrame(active, sampleBuffer: sample,
                             flags: [], infoFlagsOut: &information) {
             callbackStatus, _, imageBuffer, presentationTime, _ in
-            guard callbackStatus == noErr, let imageBuffer else { return }
+            guard callbackStatus == noErr else { onFrame(nil, presentationTime); return }
             onFrame(imageBuffer, presentationTime)
         }
         guard status == noErr else { throw Failure.decode(status) }

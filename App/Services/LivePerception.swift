@@ -141,7 +141,7 @@ final class LivePerception: @unchecked Sendable {
             }
             guard let data = try? JSONEncoder().encode(result),
                   bus.publishPerception(data, timestampNanoseconds: receipt,
-                      clockDomain: 1, modelID: custom == nil ? 1 : 2,
+                      clockDomain: SensorClock.host, modelID: custom == nil ? 1 : 2,
                       quality: [.valid, .clockEstimated, .lowConfidence]) else {
                 stats.publishFailures &+= 1
                 return

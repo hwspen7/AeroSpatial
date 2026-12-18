@@ -175,7 +175,7 @@ jobs:
             -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=thread"
           cmake --build build-tsan --parallel 4 --target \
             test_bus_concurrency test_bus_budget_race test_work_queue \
-            test_resource_governor test_executor test_memory test_engine
+            test_resource_governor test_executor test_memory test_engine test_engine_contracts
       - name: Run race checks with fail-on-race semantics
         env:
           TSAN_OPTIONS: halt_on_error=1 history_size=7

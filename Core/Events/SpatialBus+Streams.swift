@@ -13,6 +13,7 @@ public extension SpatialBus {
               let bytes = try? JSONEncoder().encode(head) else { return false }
         let quality: SpatialQuality = simulated ? [.valid, .simulated] : [.valid]
         return publish(stream: .head, timestampNanoseconds: timestamp,
+                       clockDomain: simulated ? SensorClock.host : SensorClock.headphones,
                        quality: quality, payload: bytes) == 0
     }
 
@@ -20,7 +21,7 @@ public extension SpatialBus {
     func publish(aircraft: AircraftSnapshot) -> Bool {
         guard aircraft.isValid, let timestamp = Self.uptimeNanoseconds(aircraft.uptime),
               let bytes = try? JSONEncoder().encode(aircraft) else { return false }
-        let quality: SpatialQuality = aircraft.source == .simulator ? [.valid, .simulated] : [.valid]
+        let quality: SpatialQuality = aircraft.source == .simulator ? [.valid, .simulated] : [.valid, .clockEstimated]
         return publish(stream: .telemetry, timestampNanoseconds: timestamp,
                        quality: quality, payload: bytes) == 0
     }

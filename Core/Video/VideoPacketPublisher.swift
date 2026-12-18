@@ -26,6 +26,7 @@ public final class VideoPacketPublisher: @unchecked Sendable {
     private let nativeQueue: NativeWorkQueue?
     private let worker: Task<Void, Never>
     private let completion: VideoGracefulCompletion
+    private let barrier: VideoBarrier
     private var closed = false
     private var lastReceived: UInt64 = 0
     private var pendingGap = true
@@ -35,6 +36,8 @@ public final class VideoPacketPublisher: @unchecked Sendable {
     public init(bus: SpatialBus, capacity: Int = 8,
                 onAccessUnit: (@Sendable (H264AccessUnit, UInt64, Bool) -> Void)? = nil,
                 onDiscontinuity: (@Sendable () -> Void)? = nil) {
+        let barrier = VideoBarrier(reset: onDiscontinuity)
+        self.barrier = barrier
         let bounded = max(1, min(64, capacity))
         // Eight bytes contain the caller's original receipt clock. The queue
         // itself uses the host monotonic clock for deadline admission.
@@ -61,7 +64,7 @@ public final class VideoPacketPublisher: @unchecked Sendable {
             var previousFailure = false
             for await _ in signals {
                 while let job = native.popLeased(at: DispatchTime.now().uptimeNanoseconds) {
-                    guard job.count > 8 else { previousFailure = true; continue }
+                    guard barrier.current(job.traceID), job.count > 8 else { previousFailure = true; continue }
                     let stamp = job.withUnsafeBytes { raw in
                         raw.prefix(8).enumerated().reduce(UInt64(0)) {
                             $0 | (UInt64($1.element) << (UInt64($1.offset) * 8))
@@ -76,7 +79,7 @@ public final class VideoPacketPublisher: @unchecked Sendable {
                         (lastSerial > 0 && job.traceID != lastSerial + 1)
                     lastSerial = job.traceID
                     if discontinuity {
-                        onDiscontinuity?()
+                        barrier.deliver(job.traceID) { onDiscontinuity?() }
                         assembler.reset()
                     }
                     previousFailure = false
@@ -84,21 +87,23 @@ public final class VideoPacketPublisher: @unchecked Sendable {
                         let parsed = try job.withUnsafeBytes { raw in
                             try assembler.acceptWithNALs(UnsafeRawBufferPointer(rebasing: raw[8...]))
                         }
-                        for picture in parsed.pictures {
-                            onAccessUnit?(picture, stamp, discontinuity)
-                            metrics.recordAccessUnit()
-                        }
-                        let units = parsed.units
-                        for unit in units {
-                            var quality: SpatialQuality = [.valid, .clockEstimated, .lowConfidence]
-                            if discontinuity { quality.insert(.upstreamGap) }
-                            let status = bus.publish(stream: .video,
-                                                     timestampNanoseconds: stamp,
-                                                     clockDomain: 1,
-                                                     kind: Self.h264NALKindBase | UInt32(unit.type),
-                                                     quality: quality, payload: unit.bytes)
-                            metrics.record(nativeAccepted: status == 0)
-                            if status != 0 { previousFailure = true }
+                        barrier.deliver(job.traceID) {
+                            for picture in parsed.pictures {
+                                onAccessUnit?(picture, stamp, discontinuity)
+                                metrics.recordAccessUnit()
+                            }
+                            let units = parsed.units
+                            for unit in units {
+                                var quality: SpatialQuality = [.valid, .clockEstimated, .lowConfidence]
+                                if discontinuity { quality.insert(.upstreamGap) }
+                                let status = bus.publish(stream: .video,
+                                                         timestampNanoseconds: stamp,
+                                                         clockDomain: SensorClock.host,
+                                                         kind: Self.h264NALKindBase | UInt32(unit.type),
+                                                         quality: quality, payload: unit.bytes)
+                                metrics.record(nativeAccepted: status == 0)
+                                if status != 0 { previousFailure = true }
+                            }
                         }
                     } catch {
                         assembler.reset()
@@ -117,18 +122,20 @@ public final class VideoPacketPublisher: @unchecked Sendable {
             if completion.graceful && !previousFailure && lastSerial > 0 {
                 do {
                     let tail = try assembler.finishWithNALs()
-                    for picture in tail.pictures {
-                        onAccessUnit?(picture, lastStamp, false)
-                        metrics.recordAccessUnit()
-                    }
-                    for unit in tail.units {
-                        let quality: SpatialQuality = [.valid, .clockEstimated, .lowConfidence]
-                        let status = bus.publish(stream: .video,
-                            timestampNanoseconds: lastStamp,
-                            clockDomain: 1,
-                            kind: Self.h264NALKindBase | UInt32(unit.type),
-                            quality: quality, payload: unit.bytes)
-                        metrics.record(nativeAccepted: status == 0)
+                    barrier.deliver(lastSerial) {
+                        for picture in tail.pictures {
+                            onAccessUnit?(picture, lastStamp, false)
+                            metrics.recordAccessUnit()
+                        }
+                        for unit in tail.units {
+                            let quality: SpatialQuality = [.valid, .clockEstimated, .lowConfidence]
+                            let status = bus.publish(stream: .video,
+                                timestampNanoseconds: lastStamp,
+                                clockDomain: SensorClock.host,
+                                kind: Self.h264NALKindBase | UInt32(unit.type),
+                                quality: quality, payload: unit.bytes)
+                            metrics.record(nativeAccepted: status == 0)
+                        }
                     }
                 } catch {
                     metrics.recordAssemblyFailure()
@@ -182,7 +189,10 @@ public final class VideoPacketPublisher: @unchecked Sendable {
     public func markDiscontinuity() {
         lock.lock()
         pendingGap = true
+        lastReceived = 0
+        let boundary = acceptedSerial
         lock.unlock()
+        barrier.invalidate(boundary)
     }
 
     public func snapshot() -> Counters {
@@ -219,8 +229,12 @@ public final class VideoPacketPublisher: @unchecked Sendable {
 
     public func close() {
         lock.lock()
-        if !closed { closed = true; continuation.finish() }
+        guard !closed else { lock.unlock(); return }
+        closed = true
+        let boundary = acceptedSerial
+        continuation.finish()
         lock.unlock()
+        barrier.invalidate(boundary)
     }
 
     deinit { close() }
@@ -285,5 +299,28 @@ private final class VideoPacketMetrics: @unchecked Sendable {
                       processingLatency?.report()?.p95_upper_ns ?? 0)
         lock.unlock()
         return result
+    }
+}
+
+private final class VideoBarrier: @unchecked Sendable {
+    private let lock = NSRecursiveLock()
+    private var through: UInt64 = 0
+    private let reset: (@Sendable () -> Void)?
+    init(reset: (@Sendable () -> Void)?) { self.reset = reset }
+    func current(_ serial: UInt64) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return serial > through
+    }
+    func deliver(_ serial: UInt64, _ work: () -> Void) {
+        lock.lock()
+        defer { lock.unlock() }
+        if serial > through { work() }
+    }
+    func invalidate(_ serial: UInt64) {
+        lock.lock()
+        defer { lock.unlock() }
+        through = max(through, serial)
+        reset?()
     }
 }

@@ -14,6 +14,7 @@ final class H264VideoDecodePipeline: @unchecked Sendable {
         let rejected: UInt64
         let queueDropped: UInt64
         let pending: Int
+        let callbackFailures, expired, epoch: UInt64
     }
 
     private let queue = DispatchQueue(label: "AeroSpatial.VideoToolbox.Decoder", qos: .userInitiated)
@@ -23,6 +24,10 @@ final class H264VideoDecodePipeline: @unchecked Sendable {
     private var decoded: UInt64 = 0
     private var rejected: UInt64 = 0
     private var dropped: UInt64 = 0
+    private let delivery = NSRecursiveLock()
+    private var epoch: UInt64 = 0
+    private var expired: UInt64 = 0
+    private var callbackFailures: UInt64 = 0
     private let maximumPending = 4
     private let decoder = VideoToolboxDecoder()
     private var activeParameterSets: (sps: Data, pps: Data)?
@@ -34,7 +39,18 @@ final class H264VideoDecodePipeline: @unchecked Sendable {
     /// Pixel-buffer consumers must retain the buffer if they need it afterward.
     var onDecodedFrame: ((CVPixelBuffer, CMTime) -> Void)?
 
-    func markDiscontinuity() {
+    func markDiscontinuity(resetCounters: Bool = false) {
+        delivery.lock()
+        lock.lock()
+        epoch &+= 1
+        if resetCounters {
+            submitted = 0
+            decoded = 0
+            rejected = 0
+            dropped = 0
+            expired = 0
+            callbackFailures = 0
+        }
         queue.async { [self] in
             generation &+= 1
             awaitingKeyframe = true
@@ -42,6 +58,15 @@ final class H264VideoDecodePipeline: @unchecked Sendable {
             format = nil
             decoder.shutdown()
         }
+        lock.unlock()
+        delivery.unlock()
+    }
+
+    private func current(_ ticket: UInt64) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if epoch != ticket { expired &+= 1; return false }
+        return true
     }
 
     func accept(_ unit: H264AccessUnit, receivedAtNanoseconds: UInt64) {
@@ -54,14 +79,16 @@ final class H264VideoDecodePipeline: @unchecked Sendable {
             markDiscontinuity()
             return
         }
+        let ticket = epoch
         pending += 1
-        lock.unlock()
+        defer { lock.unlock() }
         queue.async { [self] in
             defer {
                 lock.lock()
                 pending -= 1
                 lock.unlock()
             }
+            guard current(ticket) else { return }
             do {
                 if activeParameterSets?.sps != unit.sps || activeParameterSets?.pps != unit.pps {
                     generation &+= 1
@@ -70,7 +97,12 @@ final class H264VideoDecodePipeline: @unchecked Sendable {
                     format = try makeFormat(sps: unit.sps, pps: unit.pps)
                     activeParameterSets = (unit.sps, unit.pps)
                 }
-                guard !awaitingKeyframe || unit.isKeyframe else { return }
+                guard !awaitingKeyframe || unit.isKeyframe else {
+                    lock.lock()
+                    rejected &+= 1
+                    lock.unlock()
+                    return
+                }
                 let sample = try makeSample(avcc: unit.avcc,
                                             presentationNanoseconds: receivedAtNanoseconds)
                 let currentGeneration = generation
@@ -78,7 +110,24 @@ final class H264VideoDecodePipeline: @unchecked Sendable {
                     // VideoToolbox may invoke this callback on its own queue.
                     // Return to the serial worker and ignore previous sessions.
                     self?.queue.async { [weak self] in
-                        guard let self, self.generation == currentGeneration else { return }
+                        guard let self else { return }
+                        self.delivery.lock()
+                        defer { self.delivery.unlock() }
+                        guard self.current(ticket) else { return }
+                        guard self.generation == currentGeneration else {
+                            self.lock.lock()
+                            self.expired &+= 1
+                            self.lock.unlock()
+                            return
+                        }
+                        guard let pixels else {
+                            self.lock.lock()
+                            self.callbackFailures &+= 1
+                            self.rejected &+= 1
+                            self.lock.unlock()
+                            self.markDiscontinuity()
+                            return
+                        }
                         self.lock.lock()
                         self.decoded &+= 1
                         self.lock.unlock()
@@ -87,7 +136,7 @@ final class H264VideoDecodePipeline: @unchecked Sendable {
                 }
                 awaitingKeyframe = false
                 lock.lock()
-                submitted &+= 1
+                if epoch == ticket { submitted &+= 1 }
                 lock.unlock()
             } catch {
                 generation &+= 1
@@ -104,7 +153,8 @@ final class H264VideoDecodePipeline: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return Counters(submitted: submitted, decoded: decoded,
-                        rejected: rejected, queueDropped: dropped, pending: pending)
+                        rejected: rejected, queueDropped: dropped, pending: pending,
+                        callbackFailures: callbackFailures, expired: expired, epoch: epoch)
     }
 
     private enum Failure: Error {

@@ -20,3 +20,17 @@ final class SpatialIngressPublisherTests: XCTestCase {
         XCTAssertEqual(publisher.snapshot().rejected, 1)
     }
 }
+
+extension SpatialIngressPublisherTests {
+    func testSourceAndHostClocks() throws {
+        let bus = try SpatialBus()
+        let h = try XCTUnwrap(bus.subscribe(.head))
+        let a = try XCTUnwrap(bus.subscribe(.telemetry))
+        XCTAssertTrue(bus.publish(head: HeadSample(uptime: 1, pose: .init(yaw: 0, pitch: 0, roll: 0))))
+        XCTAssertTrue(bus.publish(aircraft: .init(uptime: 1, source: .dji, connected: true, flying: false)))
+        XCTAssertEqual(h.next()?.clockDomain, 1)
+        let event = try XCTUnwrap(a.next())
+        XCTAssertEqual(event.clockDomain, 2)
+        XCTAssertTrue(event.quality.contains(.clockEstimated))
+    }
+}

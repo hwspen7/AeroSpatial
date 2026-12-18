@@ -24,10 +24,10 @@ extern "C" ASClockQuality *as_clock_quality_create(uint64_t age, uint64_t uncert
     return new (std::nothrow) ASClockQuality(age, uncertainty, jump);
 }
 extern "C" void as_clock_quality_destroy(ASClockQuality *q) { delete q; }
-extern "C" int as_clock_quality_observe(ASClockQuality *q, uint32_t domain,
+static int evaluate(ASClockQuality *q, uint32_t domain,
                                          uint64_t source, uint64_t mapped,
                                          uint64_t arrival, uint64_t uncertainty,
-                                         ASClockReport *out) {
+                                         ASClockReport *out, bool commit) {
     if (!q || !out || domain < AS_CLOCK_AIRPODS || domain > AS_CLOCK_AIRCRAFT)
         return AS_CLOCK_INVALID;
     std::lock_guard<std::mutex> lock(q->mutex);
@@ -48,6 +48,7 @@ extern "C" int as_clock_quality_observe(ASClockQuality *q, uint32_t domain,
             source_delta - mapped_delta : mapped_delta - source_delta;
         if (divergence > q->maximum_jump) result = AS_CLOCK_JUMP;
     }
+    if (!commit) return result;
     if (result == AS_CLOCK_ACCEPTED) {
         d.source = source;
         d.mapped = mapped;
@@ -68,4 +69,14 @@ extern "C" int as_clock_quality_reset(ASClockQuality *q, uint32_t domain) {
     d.valid = false;
     d.stats.has_anchor = 0;
     return 1;
+}
+
+extern "C" int as_clock_quality_observe(ASClockQuality *q, uint32_t domain, uint64_t source,
+    uint64_t mapped, uint64_t arrival, uint64_t uncertainty, ASClockReport *out) {
+    return evaluate(q,domain,source,mapped,arrival,uncertainty,out,true);
+}
+int as_clock_preview(ASClockQuality *q, uint32_t domain, uint64_t source,
+    uint64_t mapped, uint64_t arrival, uint64_t uncertainty) {
+    ASClockReport report{};
+    return evaluate(q,domain,source,mapped,arrival,uncertainty,&report,false);
 }

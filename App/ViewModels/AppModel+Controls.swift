@@ -98,6 +98,7 @@ extension AppModel {
 
     func disarm() {
         guard armed else { return }
+        adapter.invalidatePendingPitch()
         armed = false
         commandGate.reset()
         lastDecision = .disarmed
@@ -117,13 +118,14 @@ extension AppModel {
         if armed && commandGate.checkTimeout(now: now) {
             log("command_timeout", source: "safety", note: "Gimbal callback deadline exceeded")
             disarm()
-            show("Gimbal acknowledgement timed out. Recalibrate and explicitly re-arm.")
+            show("Gimbal response unknown. Reconnect and repeat bench verification.")
             return
         }
         let streams = sensorHealth.health(at: now)
         headStreamQuality = streams.head
         aircraftStreamQuality = streams.aircraft
-        let aligned = synchronizer.aligned(at: now)
+        let pair = synchronizer.paired(at: now)
+        pairedSkew = pair?.skew
         calculateHeadRelativeCue()
         if let advisory = advisor.checkTelemetryAge(
             lastSnapshotUptime: aircraft.connected ? aircraft.uptime : nil, now: now) {
@@ -132,7 +134,7 @@ extension AppModel {
                 fields: ["related_sensor_uptime": advisory.uptime], note: advisory.code)
             if mode == .dji { audio.announce(advisory.message, key: advisory.code) }
         }
-        synchronized = (demoInputEnabled || headMotionActive) && aircraft.connected && aligned.head != nil && aligned.aircraft?.connected == true
+        synchronized = (demoInputEnabled || headMotionActive) && aircraft.connected && pair != nil
         profile.sample(now: now,
             pairedFresh: mode == .dji && headMotionActive && !demoInputEnabled && synchronized &&
                 ObservationPolicy.fresh(head?.uptime, at: now, limit: 0.4) &&
@@ -145,12 +147,16 @@ extension AppModel {
             if armed { disarm() }
             return
         }
-        let freshAircraft = aircraft.connected && aligned.aircraft?.connected == true
+        guard let pair else {
+            if armed { disarm(); show("Control stopped because sensor timing is inconsistent.") }
+            return
+        }
+        let freshAircraft = aircraft.connected && pair.aircraft.connected
         if armed {
             let verdict = runtimeSupervisor.assess(
                 now: now, authorized: armed, connected: freshAircraft,
-                flying: aircraft.flying, lastHead: head?.uptime,
-                lastTelemetry: aligned.aircraft?.uptime,
+                flying: aircraft.flying, lastHead: pair.head.uptime,
+                lastTelemetry: pair.aircraft.uptime,
                 pitchCapabilityVerified: mode == .simulation || capabilities.gimbalAxes.contains(.pitch))
             if !verdict.permitted {
                 log("safety_blocked", source: "supervisor", note: String(describing: verdict.reason))
@@ -166,7 +172,7 @@ extension AppModel {
             }
             return
         }
-        let decision = tracking.update(sample: head, now: now, armed: armed,
+        let decision = tracking.update(sample: pair.head, now: now, armed: armed,
                                        aircraftConnected: freshAircraft)
         lastDecision = decision.status
         if armed && [.staleMotion, .invalidInput, .disconnected].contains(decision.status) {
@@ -179,7 +185,7 @@ extension AppModel {
             now: now, pitch: pitch,
             authorized: armed && (mode == .simulation || BenchSafety.allowsExperimentalGimbal),
             connected: freshAircraft, aircraftFlying: aircraft.flying,
-            headTimestamp: head?.uptime, telemetryTimestamp: aligned.aircraft?.uptime)
+            headTimestamp: pair.head.uptime, telemetryTimestamp: pair.aircraft.uptime)
         guard case .granted(let ticket) = admission else {
             if case .blocked(let reason) = admission, reason != .pending {
                 log("command_blocked", source: "safety", note: reason.rawValue)
@@ -189,7 +195,9 @@ extension AppModel {
         }
         let commandSource = aircraft.source.rawValue
         log("gimbal_command", source: commandSource,
-            fields: ["target_pitch": pitch, "head_timestamp": head?.uptime ?? now])
+            fields: ["target_pitch": pitch, "head_timestamp": pair.head.uptime,
+                     "ticket": Double(ticket.sequence), "generation": Double(ticket.generation),
+                     "command_uptime": ticket.issuedAt])
         adapter.setGimbalPitch(pitch) { [weak self] result in
             guard let self = self else { return }
             let successful: Bool
@@ -203,7 +211,8 @@ extension AppModel {
             switch result {
             case .success where completion == .completed:
                 self.log("gimbal_ack", source: commandSource,
-                         fields: ["target_pitch": pitch, "command_uptime": now])
+                         fields: ["target_pitch": pitch, "command_uptime": ticket.issuedAt,
+                                  "ticket": Double(ticket.sequence), "generation": Double(ticket.generation)])
             default:
                 let message: String
                 if case .failure(let error) = result { message = error.localizedDescription }

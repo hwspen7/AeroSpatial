@@ -35,6 +35,12 @@ ASStatus as_fusion_position(ASFusion *fusion, uint64_t sequence, double time_sec
 ASStatus as_fusion_position_replay(ASFusion *fusion, uint64_t sequence,
                                    double time_seconds, ASVector3 position_enu,
                                    double standard_deviation_m, double maximum_nis);
+/// Mapped timestamps only. Split a retained IMU interval at the measurement
+/// under constant body force/rate. Never extrapolates outside retained history.
+ASStatus as_fusion_position_timed(ASFusion *fusion, uint64_t sequence, double time_seconds,
+                                  ASVector3 position_enu, double standard_deviation_m, double maximum_nis);
+/// Independent transaction candidate. Caller owns the returned handle.
+ASFusion *as_fusion_clone(const ASFusion *source);
 int as_fusion_snapshot(const ASFusion *fusion, ASInertialState *state, ASFusionReport *report);
 #ifdef __cplusplus
 }

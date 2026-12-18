@@ -13,6 +13,7 @@ public actor OnlineClockRegistry {
         var latestSource: Double = -1
         var latestHost: Double = -1
         var estimate: RobustClock?
+        var accepted: UInt64 = 0
     }
     private var domains: [UInt32: Domain] = [:]
     private let window: Int
@@ -36,11 +37,12 @@ public actor OnlineClockRegistry {
            abs(prediction.hostSeconds - hostSeconds) > residualGate + prediction.estimatedUncertaintySeconds {
             return .outlier
         }
+        current.accepted &+= 1
         current.samples.append(ClockPair(sourceSeconds: sourceSeconds, hostSeconds: hostSeconds))
         if current.samples.count > window { current.samples.removeFirst() }
         current.latestSource = sourceSeconds
         current.latestHost = hostSeconds
-        if current.samples.count >= 4 && (current.estimate == nil || current.samples.count % 4 == 0) {
+        if current.samples.count >= 4 && (current.estimate == nil || current.accepted.isMultiple(of: 4)) {
             current.estimate = RobustClock.fit(current.samples, maximumDriftPPM: driftPPM,
                                                residualGateSeconds: residualGate)
         }

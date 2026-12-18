@@ -54,6 +54,7 @@ final class AppModel: ObservableObject {
     let audio = AudioCueService()
     let beacon = SpatialBeacon()
     var profile = SessionProfile()
+    var pairedSkew: Double?
     @Published var listenerHeight: ListenerHeight?
     @Published var measuredHeight = "" {
         didSet { listenerHeight = nil }
@@ -218,7 +219,7 @@ final class AppModel: ObservableObject {
 
     func configureAdapter() {
         videoPacketPublisher?.close()
-        videoDecoder.markDiscontinuity()
+        videoDecoder.markDiscontinuity(resetCounters: true)
         decodedFrameEvidence.reset()
         videoPacketPublisher = mode == .dji ? spatialBus.map { bus in
             VideoPacketPublisher(bus: bus,
@@ -249,6 +250,9 @@ final class AppModel: ObservableObject {
                 self.synchronizer.reset()
                 self.sensorHealth.reset()
                 self.synchronized = false
+                self.pairedSkew = nil
+                self.profile = SessionProfile()
+                self.decodedFrameEvidence.reset()
                 self.relativePosition = nil
                 self.headRelativeCue = nil
                 self.measuredHeight = ""

@@ -143,3 +143,39 @@ final class IntegrationTests: XCTestCase {
         XCTAssertNil(json["measuredHeight"])
     }
 }
+
+extension IntegrationTests {
+    @MainActor func testUnresolvedPitchForcesNewSession() async throws {
+        var session = PitchSession()
+        let token = try XCTUnwrap(session.begin())
+        XCTAssertTrue(session.invalidate())
+        XCTAssertTrue(session.requiresReconnect)
+        XCTAssertFalse(session.complete(token))
+        XCTAssertNil(session.begin())
+        session = PitchSession()
+        let newToken = try XCTUnwrap(session.begin())
+        XCTAssertFalse(session.complete(token))
+        XCTAssertTrue(session.complete(newToken))
+    }
+    @MainActor func testUncertainAndTiltedCueSuppression() async {
+        let pose = HeadPose(yaw: 0, pitch: 0, roll: 0)
+        XCTAssertTrue(ListenerHeight.directionReliable(accuracy: 2, range: 20, pose: pose))
+        XCTAssertFalse(ListenerHeight.directionReliable(accuracy: 100, range: 200, pose: pose))
+        XCTAssertFalse(ListenerHeight.directionReliable(accuracy: 2, range: 4, pose: pose))
+        XCTAssertFalse(ListenerHeight.directionReliable(accuracy: 1, range: 20,
+            pose: HeadPose(yaw: 0, pitch: 15, roll: 0)))
+        XCTAssertNil(ListenerHeight(meters: 1, time: 1, origin: .init(latitude: 0, longitude: 0), accuracy: 6))
+    }
+}
+
+extension IntegrationTests {
+    func testDisconnectInvalidatesDecoderWithoutNextPacket() throws {
+        let pipeline = H264VideoDecodePipeline()
+        let bus = try SpatialBus()
+        let ingress = VideoPacketPublisher(bus: bus, onDiscontinuity: { pipeline.markDiscontinuity() })
+        ingress.markDiscontinuity()
+        XCTAssertEqual(pipeline.snapshot().epoch, 1)
+        ingress.close()
+        XCTAssertEqual(pipeline.snapshot().epoch, 2)
+    }
+}

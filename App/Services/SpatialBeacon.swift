@@ -56,27 +56,35 @@ struct ListenerHeight {
     let meters: Double
     let time: Double
     let origin: GeoPoint
+    let initialAccuracy: Double
 
-    init?(meters: Double, time: Double, origin: GeoPoint) {
+    static func directionReliable(accuracy: Double?, range: Double, pose: HeadPose) -> Bool {
+        guard let accuracy, accuracy.isFinite, accuracy > 0, range.isFinite,
+              pose.isFinite, abs(pose.pitch) <= 10, abs(pose.roll) <= 10 else { return false }
+        return accuracy <= min(5, range * 0.25)
+    }
+
+    init?(meters: Double, time: Double, origin: GeoPoint, accuracy: Double = 0) {
         guard meters.isFinite, abs(meters) <= 500, time.isFinite, time >= 0,
-              origin.isValid else { return nil }
+              accuracy.isFinite, (0...2.5).contains(accuracy), origin.isValid else { return nil }
         self.meters = meters
         self.time = time
         self.origin = origin
+        self.initialAccuracy = accuracy
     }
 
-    func valid(now: Double, location: GeoPoint, aircraft: AircraftSnapshot) -> Bool {
+    func valid(now: Double, location: GeoPoint, aircraft: AircraftSnapshot, accuracy: Double = 0) -> Bool {
         guard ObservationPolicy.fresh(time, at: now, limit: 120),
               aircraft.connected, ObservationPolicy.fresh(aircraft.uptime, at: now),
               aircraft.altitudeMeters?.isFinite == true,
               let moved = Geodesy.relativePosition(from: origin, to: location, observerHeadingDegrees: 0)
               else { return false }
-        return moved.distanceMeters <= 5
+        return accuracy.isFinite && accuracy >= 0 && moved.distanceMeters + initialAccuracy + accuracy <= 5
     }
 
     func elevation(now: Double, location: GeoPoint, aircraft: AircraftSnapshot,
-                   distance: Double) -> Double? {
-        guard valid(now: now, location: location, aircraft: aircraft),
+                   distance: Double, accuracy: Double = 0) -> Double? {
+        guard valid(now: now, location: location, aircraft: aircraft, accuracy: accuracy),
               let height = aircraft.altitudeMeters,
               distance.isFinite, distance > 0 else { return nil }
         return atan2(height - meters, distance) * 180 / .pi

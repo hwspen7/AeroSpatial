@@ -22,6 +22,7 @@ struct Stamp {
 struct Observation {
     Stamp stamp;
     Sample sample;
+    uint64_t estimate_ns{}; // State epoch, distinct from source measurement time.
 };
 struct Device {
     uint32_t stream{}, domain{};
@@ -35,6 +36,13 @@ struct Inputs {
     const Sample* const* parents;
     size_t count;
 };
+// process must stage mutations until the whole route succeeds. All hooks
+// must own their captures. Late callbacks may finish after a deadline/stop.
+struct Transaction {
+    virtual void finish(bool commit) noexcept = 0;
+    virtual uint64_t epoch() const noexcept { return 0; }
+    virtual ~Transaction() = default;
+};
 struct Module {
     std::string name;
     std::vector<std::string> parents;
@@ -47,6 +55,8 @@ struct Module {
     std::function<bool(Backend)> available{};
     // Empty inherits the intersection of parent routes, or all streams at a root.
     std::vector<uint32_t> streams{};
+    std::function<void(Module&)> bind{};
+    std::shared_ptr<Transaction> transaction{};
 };
 struct Limits {
     uint32_t workers = 2;
@@ -59,7 +69,7 @@ struct Report {
     ASRuntimeReport latency{};
     ASResourceReport memory{};
 };
-enum class Result { ok, stopped, invalid, clock, busy, failed, empty };
+enum class Result { ok, stopped, invalid, clock, busy, failed, empty, deadline };
 
 // One in-flight observation, parallel independent nodes per level. A busy producer
 // gets explicit backpressure. No plugin can mutate the source or another output.
@@ -78,10 +88,12 @@ public:
     Result push(const Observation&);
     Result poll(uint32_t stream);
     bool latest(const std::string& node, Observation&) const;
+    bool latestAt(const std::string&, Observation&, uint64_t now_ns, uint64_t max_age_ns) const;
+    bool lastSuccess(const std::string&, Observation&) const; // Historical only
     Report report() const;
     bool profile(const std::string& node, ASRuntimeReport&) const;
 private:
     struct State;
-    std::unique_ptr<State> state;
+    std::shared_ptr<State> state;
 };
 } // namespace aerospatial
