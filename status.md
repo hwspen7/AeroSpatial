@@ -1,0 +1,29 @@
+# Acceptance status
+
+Frozen baseline: `a74f420b74968b249f8f7e9ebe27ddd7a14f70a7`.
+States: 0 = acceptance evidence absent or failed; 1 = acceptance verified on
+the candidate. For each state change append actual command output, commit
+and CI/artifact links. For each unsuccessful approach log the attempted
+command, actual failure and cause; describe the required external input
+where applicable. A prior run is not the required clean-candidate rerun.
+
+| Item | State | Evidence or external input |
+|---|---:|---|
+| Original engine and runtime regression | 0 | Full candidate rerun required. |
+| Session retention and recovery | 0 | Full explicit execution, backup and failure-path gate required. |
+| Production capture synchronization | 0 | Production ingress and deterministic timing acceptance required. |
+| Typed host modules and graph authoring | 0 | Full candidate rerun required. |
+| Unified hard resource budget | 0 | Unified pressure and hard limit gate required. |
+| Accelerator scheduling and observation | 0 | Cross-backend dispatch and fixture gates required. |
+| Online relocalization and map merging | 0 | Live transition and atomic merge gate required. |
+| Distributed SDK binary compatibility | 0 | Release/prerelease asset identities and matrix required. |
+| Studio and independent trajectory alignment | 0 | Target-log ingress and independent alignment gate required. |
+| Device software and binary gate interface | 0 | Production entry point and binary gate fixtures required. |
+| Descriptive naming | 0 | Tree search and separate commit required. |
+| Clean checkout and CI | 0 | Fresh checkout, logs and exact source CI required. |
+| DJI encoded video and passive telemetry | 0 | Connect stationary device and record three real reconnects. |
+| Independent trajectory truth | 0 | Connect real capture device and independent survey instrument. |
+| NVIDIA and Apple accelerators | 0 | Connect physical devices; collect real accelerator, power and thermal traces. |
+| AirPods attitude and reconnect | 0 | Connect physical headset; supply independent attitude and listening evidence. |
+| Passive stationary camera orientation | 0 | Connect stationary passive camera and independent angle reference. |
+| iPhone endurance and durable recovery | 0 | Connect test iPhone; run battery-powered endurance and test-record recovery. |
