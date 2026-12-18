@@ -174,7 +174,7 @@ class ResourceBudget:
     """
     def __init__(self, maximum_workspace_bytes, *, maximum_rss_bytes=None, rss_scope='process',
                  maximum_device_workspace_bytes=0, maximum_device_observed_bytes=None,
-                 hard_address_space_bytes=None):
+                 hard_address_space_bytes=None,hard_group_path=None,hard_group_memory_bytes=None):
         from threading import Lock
         for name, value, minimum in (
             ('workspace', maximum_workspace_bytes, 1),
@@ -188,6 +188,15 @@ class ResourceBudget:
                 or not maximum_device_workspace_bytes<=maximum_device_observed_bytes<=2**40)
                 or not maximum_device_workspace_bytes and maximum_device_observed_bytes is not None):
             raise ValueError('device reservations require a distinct observed occupancy ceiling')
+        self._kernel_group=None
+        if hard_group_path is not None or hard_group_memory_bytes is not None:
+            if hard_address_space_bytes is not None:
+                raise ValueError('select one kind of kernel host memory authority')
+            if maximum_device_workspace_bytes:
+                raise HardResourceLimitUnavailable('host cgroup does not establish a device memory cap')
+            from aerospatial_tools.cgroup_budget import KernelMemoryDomain
+            self._kernel_group=KernelMemoryDomain(hard_group_path,hard_group_memory_bytes)
+            self._kernel_group.check()
         if hard_address_space_bytes is not None:
             if (type(hard_address_space_bytes) is not int or not 0 < hard_address_space_bytes < 2**63
                     or rss_scope == 'tree'):
@@ -212,6 +221,10 @@ class ResourceBudget:
         return self._hard is not None
 
     @property
+    def hard_group_bound(self):
+        return self._kernel_group is not None
+
+    @property
     def reserved_bytes(self):
         with self._lock:
             return self._host_reserved,self._device_reserved
@@ -219,7 +232,9 @@ class ResourceBudget:
     def check_host(self):
         if self._hard is not None:
             _check_address_space_limit(self._hard)
-        return 0 if self._rss is None else self._rss.check()
+        resident=0 if self._rss is None else self._rss.check()
+        charged=0 if self._kernel_group is None else self._kernel_group.check().current_bytes
+        return max(resident,charged)
 
     def reserve(self, role, *, host_bytes, device_bytes=0):
         from contextlib import contextmanager
@@ -239,6 +254,8 @@ class ResourceBudget:
                 # the outstanding workspace. Sampling gaps remain possible.
                 if self._rss is not None and used+host>self._rss.limit_bytes:
                     raise ResourceBudgetExceeded(f'{role}: observed host residency plus workspace exceeds limit')
+                if self._kernel_group is not None and used+host>self._kernel_group.memory_limit_bytes:
+                    raise ResourceBudgetExceeded(f'{role}: kernel group usage plus workspace exceeds limit')
                 self._host_reserved,self._device_reserved=host,device
             try:
                 yield
