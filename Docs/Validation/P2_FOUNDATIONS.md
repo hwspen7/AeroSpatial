@@ -613,6 +613,8 @@ verified estimator continuity, bootstrap and authorization policy.
 
 The `Installed SDK compatibility` jobs in Foundation CI build pinned ABI 1.4
 source and the exact current revision separately on Linux, Windows and macOS.
+The candidate job verifies the checkout against the PR head revision, not
+a synthetic merge product.
 On each runner it builds one independent executable against the older SDK
 headers, without linking to either artifact at build time. The same executable
 then opens each **explicit absolute library path**, checks the actual reported
@@ -622,11 +624,21 @@ older behavior when newer features are unavailable. Logs report the source
 revisions, selected artifacts and digests. This is an installed development
 build matrix, not a release or a claim about untested platform jobs.
 
-When a specific trusted release artifact is available, point
-`Scripts/qualify-sdk-abi.py --install-tree MINOR PREFIX` at its extracted
-installation, or use `--artifact MINOR LIBRARY` with the exact file.
-Do not load untrusted binaries. The SDK version alias must stay inside the
-declared install directory when using `--install-tree`.
+For a distributed SDK, obtain the shared library's expected SHA-256 from an
+independent trusted release record. Use a private, trusted extracted install
+tree with `--pinned-install-tree MINOR TRUSTED_SHA256 PREFIX`, or use
+`--pinned-artifact MINOR TRUSTED_SHA256 PATH` for a specific library. The probe refuses
+mismatched bytes before loading native code, exercises the real ABI, and
+checks the digest and observed file identity again after the probes and
+optional legacy client. This is not release signing or safe execution of
+untrusted libraries, and it cannot attest a concurrently writable directory.
+Development build outputs and a checksum computed only from those same
+outputs are not published-release evidence. On each supported desktop
+runner, CI also stages the current installed SDK as a time-limited build
+artifact, extracts it into a fresh directory, and reruns the pinned
+artifact and same legacy consumer checks before upload. The archive digest,
+exact source revision, platform/architecture and unpacked ABI report
+travel with the archive. These are not production releases.
 
 ### Live native graph attempt profiling
 

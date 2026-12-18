@@ -1,7 +1,13 @@
 """Local, cross-language test against a separately installed SDK."""
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+import hashlib
+import json
 import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
 import unittest
 
 from aerospatial_tools.graph_sdk import Graph, GraphError, Port, Stamp
@@ -16,6 +22,63 @@ BINDINGS = [('ingress',1,1,PORT),('relay',2,2,PORT)]
 def stamp(sequence):
     time=10000+sequence
     return Stamp(1,2,sequence,time,time,time+100,1)
+
+
+def _probe_release(*args):
+    root=Path(__file__).resolve().parents[2]
+    return subprocess.run([sys.executable,str(root/'Scripts/qualify-sdk-abi.py'),*map(str,args)],
+                          cwd=root,env={**os.environ,'PYTHONPATH':str(root)},
+                          capture_output=True,text=True,timeout=30)
+
+
+class SDKArtifactDigestTests(unittest.TestCase):
+    def test_candidate_package_captures_exact_inputs_and_refuses_untrusted_alias(self):
+        import tarfile
+        root=Path(__file__).resolve().parents[2]
+        with tempfile.TemporaryDirectory() as folder:
+            box=Path(folder)
+            prefix=box/'installed'
+            prefix.mkdir()
+            target=prefix/'sdk-data'
+            target.write_bytes(b'known SDK test bytes')
+            out=box/'out'
+            command=[sys.executable,str(root/'Scripts/stage-sdk-candidate.py'),
+                     str(prefix),str(out),'a'*40]
+            result=subprocess.run(command,text=True,capture_output=True,timeout=15)
+            self.assertEqual(result.returncode,0,result.stderr)
+            recipe=json.loads((out/'candidate.json').read_text())
+            self.assertEqual(recipe['revision'],'a'*40)
+            self.assertFalse(recipe['production_release'])
+            archive=out/'sdk.tar.gz'
+            self.assertEqual(recipe['archive_sha256'],hashlib.sha256(archive.read_bytes()).hexdigest())
+            with tarfile.open(archive,'r:gz') as packed:
+                self.assertEqual(packed.extractfile('sdk-data').read(),target.read_bytes())
+            again=subprocess.run(command,text=True,capture_output=True,timeout=15)
+            self.assertNotEqual(again.returncode,0)
+            self.assertEqual(recipe['archive_sha256'],hashlib.sha256(archive.read_bytes()).hexdigest())
+            if sys.platform!='win32':
+                (prefix/'unexpected').symlink_to(box/'outside-sdk')
+                escaped=subprocess.run([*command[:-2],str(box/'other'),'a'*40],
+                                       text=True,capture_output=True,timeout=15)
+                self.assertNotEqual(escaped.returncode,0)
+                self.assertIn('outside',escaped.stderr)
+                self.assertFalse((box/'other').exists())
+
+    def test_wrong_release_digest_is_refused_before_native_loading(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path=Path(folder)/'not-a-library.so'
+            path.write_bytes(b'not a shared library')
+            original=hashlib.sha256(path.read_bytes()).hexdigest()
+            for check,error in (('0'*64,'digest mismatch'),('unknown','invalid expected')):
+                result=_probe_release('--pinned-artifact',6,check,path)
+                self.assertEqual(result.returncode,1,result.stderr)
+                status,=json.loads(result.stdout)
+                self.assertEqual(status['status'],'failed')
+                self.assertIn(error,status['error'])
+            # Matching bytes are not evidence of a working ABI.
+            result=_probe_release('--pinned-artifact',6,original,path)
+            self.assertEqual(result.returncode,1)
+            self.assertNotIn('digest mismatch',json.loads(result.stdout)[0]['error'])
 
 
 class HostContractExportTests(unittest.TestCase):
@@ -62,6 +125,16 @@ class GraphBridgeTests(unittest.TestCase):
         graph.close()
         with self.assertRaisesRegex(RuntimeError,'closed'):
             graph.read('second')
+
+    def test_trusted_expected_digest_still_tests_actual_installed_binary(self):
+        artifact=Path(os.environ['AEROSPATIAL_SDK']).resolve(strict=True)
+        expected=hashlib.sha256(artifact.read_bytes()).hexdigest()
+        proc=_probe_release('--pinned-artifact',6,expected,artifact)
+        self.assertEqual(proc.returncode,0,proc.stdout+proc.stderr)
+        result,=json.loads(proc.stdout)
+        self.assertEqual(result['sha256'],expected)
+        self.assertEqual(result['expected_sha256'],expected)
+        self.assertIn('ABI-1.6-graph-profile-executed',result['checks'])
 
     def test_native_profiles_are_attempt_metrics_and_not_outputs(self):
         with self.graph() as graph:
