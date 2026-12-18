@@ -13,6 +13,7 @@ import tarfile
 import unittest
 
 _CONTRACTS = {
+    "external-host": ("ToolkitTests.ExternalHost.test_headless_installed_host",),
     "studio-session-rotation": ("ToolkitTests.Integration.test_studio_live_device",),
     "focused-test-enforcement": ("ToolkitTests.Transport.test_audit_gate",),
 }

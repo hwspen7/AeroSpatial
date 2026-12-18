@@ -187,6 +187,9 @@ CI separately checks kernel indexing, invalid depths and parity using the Numba 
 
 ## Use the installed SDK from a separate project
 
+See the [standalone headless RGB-D and IMU host](../ReleaseEngineering/EXTERNAL_HOST.md)
+for installed SDK and wheel integration, map export, and source failure handling.
+
 The native package uses SDK version 1.6.0 independently of the Python
 distribution version. CMake clients can use `find_package(AeroSpatial 1.2 CONFIG REQUIRED)`
 and link `AeroSpatial::Engine` (static C++ interface) or `AeroSpatial::SDK`

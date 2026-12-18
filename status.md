@@ -761,3 +761,9 @@ On the hosted SDK asset run [50407432828](https://github.com/hwspen7/AeroSpatial
 3. Checked the [GitHub hosted macOS image retirement notice](https://github.com/actions/runner-images/issues/13046): the macOS 13 arm64 lane is retired. No enrolled 13.0 arm64 session or permitted virtual guest is available to this workspace.
 
 The binary floor is fixed and verified in package metadata; the oldest-host runtime item remains 0 until executed.
+
+### Installed third-party host acceptance
+
+| Audit item | State | Evidence |
+| --- | --- | --- |
+| Third-party host example | 0 | `audit-gate external-host` creates a clean installed native SDK and independent wheel, with a Python isolated child outside the checkout. The fixture validates two usable pose and map outputs, three refused failure generations, and native cleanup and reopen. Exact candidate runs pending. |

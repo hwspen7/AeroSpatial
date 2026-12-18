@@ -99,7 +99,7 @@ jobs:
           "$RUNNER_TEMP/wheel-venv/bin/python" -m pip install "$RUNNER_TEMP"/wheels/aerospatial_tools-*.whl
           (cd "$RUNNER_TEMP" && "$RUNNER_TEMP/wheel-venv/bin/python" -c "import aerospatial_tools.cli, aerospatial_tools.frames, aerospatial_tools.evidence_pipeline; print('packaged imports OK')")
       - name: Install mapping and privacy test dependencies
-        run: python -m pip install -e '.[mapping,privacy]' 'numba>=0.60' onnx onnxruntime
+        run: python -m pip install -e '.[mapping,privacy]' 'numba>=0.60' onnx onnxruntime setuptools wheel
       - name: Unit and cross-language tests
         env:
           PYTHONPATH: .
