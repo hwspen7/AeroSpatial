@@ -81,6 +81,31 @@ class RefinementTests(unittest.TestCase):
             self.assertEqual(m.db.execute('SELECT max(time_ns) FROM metric_tracks').fetchone()[0], 4)
 
 
+    def test_completed_optimizer_failure_does_not_reject_valid_foreground_frame(self):
+        from concurrent.futures import Future
+        with MetricMap(':memory:','k') as m:
+            m.observe(1,cloud())
+            job=Future()
+            job.set_exception(RuntimeError('worker failed'))
+            m._job=m._version(),job
+            self.assertEqual(m.observe(2,cloud()).timestamp_ns,2)
+            self.assertEqual(len(m.scene()['trajectory']),2)
+            self.assertEqual(m.refinement_failures,1)
+            with self.assertRaisesRegex(ValueError,'worker failed'):
+                m.flush()
+            self.assertIsNone(m.flush())
+
+    def test_failed_background_submit_does_not_report_committed_observation_as_failure(self):
+        with MetricMap(':memory:','k',max_frames=8,loop_interval=1) as m:
+            with patch.object(m,'_schedule',side_effect=RuntimeError('submit failed')):
+                self.assertEqual(m.observe(1,cloud()).timestamp_ns,1)
+                self.assertEqual(m.observe(2,cloud()).timestamp_ns,2)
+            self.assertEqual(len(m.scene()['trajectory']),2)
+            self.assertEqual(m.refinement_failures,2)
+            with self.assertRaisesRegex(ValueError,'submit failed'):
+                m.flush()
+            self.assertIsNone(m.flush())
+
     def test_no_revisit_for_continuous_visibility_and_no_silent_truncation(self):
         with tempfile.TemporaryDirectory() as root:
             path = Path(root)/'map.db'

@@ -1,0 +1,144 @@
+#include "temporal_join.hpp"
+#include <algorithm>
+#include <mutex>
+#include <stdexcept>
+
+namespace aerospatial {
+struct TemporalJoin::State {
+    struct Port {
+        JoinPort contract{};
+        std::vector<Observation> queue;
+        uint64_t sequence{}, source_ns{}, mapped_ns{};
+    };
+    JoinLimits limits;
+    std::vector<Port> ports;
+    std::unique_ptr<ASResourcePermit, decltype(&as_resource_permit_release)> permit{
+        nullptr,as_resource_permit_release};
+    mutable std::mutex mutex;
+    uint64_t watermark{};
+    JoinStats report{};
+
+    explicit State(JoinLimits options):limits(options) {}
+    void removePrefix(Port& port, size_t count, bool expired) {
+        if (!count) return;
+        port.queue.erase(port.queue.begin(), port.queue.begin()+static_cast<ptrdiff_t>(count));
+        report.queued -= count;
+        if (expired) report.expired += count;
+    }
+    void prune() {
+        const auto& anchor = ports.front().queue;
+        const auto earliest = anchor.empty()?watermark:std::min(watermark,anchor.front().stamp.mapped_ns);
+        const auto oldest = earliest>limits.window_ns?earliest-limits.window_ns:0;
+        for (size_t i=1;i<ports.size();++i) {
+            auto& port = ports[i];
+            const auto kept = std::lower_bound(port.queue.begin(),port.queue.end(),oldest,
+                [](const Observation& o, uint64_t t){return o.stamp.mapped_ns<t;});
+            removePrefix(port,static_cast<size_t>(kept-port.queue.begin()),true);
+        }
+    }
+};
+
+TemporalJoin::TemporalJoin(std::vector<JoinPort> schema, JoinLimits limits, ASResourceGovernor* shared)
+    :state_(std::make_unique<State>(limits)) {
+    if (schema.size()<2 || schema.size()>16 || !limits.capacity_per_port || limits.capacity_per_port>64 ||
+        !limits.reference_clock_id || !limits.window_ns || limits.window_ns>1'000'000'000 ||
+        limits.max_age_ns<limits.window_ns || limits.max_age_ns>60'000'000'000)
+        throw std::invalid_argument("invalid temporal join limits");
+    auto& s=*state_;
+    s.ports.reserve(schema.size());
+    for (const auto& def:schema) {
+        if (!def.stream || def.domain<AS_CLOCK_AIRPODS || def.domain>AS_CLOCK_AIRCRAFT || !validPort(def.schema) ||
+            std::any_of(s.ports.begin(),s.ports.end(),[&](const State::Port& p){return p.contract.stream==def.stream;}))
+            throw std::invalid_argument("invalid or duplicate temporal join port");
+        s.ports.push_back({def,{}});
+    }
+    if (shared) {
+        s.permit.reset(as_resource_permit_acquire(shared,AS_RESOURCE_WORK,
+                       sizeof(Observation)*limits.capacity_per_port*s.ports.size()));
+        if (!s.permit) throw std::runtime_error("temporal join budget exhausted");
+    }
+    for (auto& port:s.ports) port.queue.reserve(limits.capacity_per_port);
+}
+TemporalJoin::~TemporalJoin() = default;
+
+JoinOffer TemporalJoin::push(const Observation& observation,const PortSchema& schema,uint32_t clock) {
+    auto& s=*state_;
+    std::lock_guard<std::mutex> guard(s.mutex);
+    const auto& stamp=observation.stamp;
+    auto it=std::find_if(s.ports.begin(),s.ports.end(),[&](const State::Port& p){return p.contract.stream==stamp.stream;});
+    if (clock!=s.limits.reference_clock_id || it==s.ports.end() || stamp.domain!=it->contract.domain ||
+        !stamp.sequence || !stamp.source_ns || !stamp.mapped_ns || stamp.mapped_ns>UINT64_MAX-s.limits.window_ns || stamp.arrival_ns<stamp.mapped_ns ||
+        stamp.arrival_ns-stamp.mapped_ns>s.limits.max_age_ns || stamp.uncertainty_ns>s.limits.window_ns ||
+        !samePort(schema,it->contract.schema) || !matchesPort(schema,observation.sample)) {
+        ++s.report.invalid; return JoinOffer::invalid;
+    }
+    if (stamp.mapped_ns<=s.watermark) { ++s.report.late; return JoinOffer::late; }
+    if (stamp.sequence<=it->sequence || stamp.source_ns<=it->source_ns || stamp.mapped_ns<=it->mapped_ns) {
+        ++s.report.regressions; return JoinOffer::regression;
+    }
+    if (it->queue.size()>=s.limits.capacity_per_port) { ++s.report.full; return JoinOffer::full; }
+    it->queue.push_back(observation);
+    it->sequence=stamp.sequence; it->source_ns=stamp.source_ns; it->mapped_ns=stamp.mapped_ns;
+    ++s.report.accepted; ++s.report.queued;
+    s.report.high_water=std::max(s.report.high_water,s.report.queued);
+    return JoinOffer::accepted;
+}
+
+JoinNext TemporalJoin::next(uint64_t watermark, JoinBatch& out) {
+    auto& s=*state_;
+    std::lock_guard<std::mutex> guard(s.mutex);
+    out={};
+    if (!watermark || watermark<s.watermark) return JoinNext::invalid_watermark;
+    s.watermark=watermark;
+    auto& primary=s.ports.front();
+    while (!primary.queue.empty()) {
+        const auto anchor=primary.queue.front();
+        const auto when=anchor.stamp.mapped_ns;
+        if (watermark<when || watermark-when<s.limits.window_ns) break;
+        std::array<size_t,16> chosen{};
+        uint64_t worst=anchor.stamp.uncertainty_ns;
+        bool matched=true;
+        for(size_t i=1;i<s.ports.size();++i) {
+            const auto& queue=s.ports[i].queue;
+            size_t index=queue.size();
+            uint64_t best=UINT64_MAX;
+            for (size_t n=0;n<queue.size();++n) {
+                const auto& clock=queue[n].stamp;
+                if (clock.mapped_ns>watermark) break;
+                const uint64_t skew=clock.mapped_ns>=when?clock.mapped_ns-when:when-clock.mapped_ns;
+                const uint64_t errors=anchor.stamp.uncertainty_ns+clock.uncertainty_ns;
+                if (errors>s.limits.window_ns || skew>s.limits.window_ns-errors) continue;
+                if (skew+errors<best) { best=skew+errors; index=n; }
+            }
+            if (index==queue.size()) { matched=false; break; }
+            chosen[i]=index;
+            worst=std::max(worst,best);
+        }
+        if (matched) {
+            out.anchor_ns=when; out.watermark_ns=watermark; out.reference_clock_id=s.limits.reference_clock_id;
+            out.worst_bound_ns=worst; out.count=s.ports.size();
+            for (size_t i=0;i<s.ports.size();++i) {
+                auto& port=s.ports[i];
+                const auto next=port.queue.begin()+static_cast<ptrdiff_t>(chosen[i]);
+                out.observations[i]=*next;
+                // Earlier candidates can still match a later anchor. Only the
+                // selected sample is consumed; pruning exactly bounds lifetime.
+                port.queue.erase(next);
+                --s.report.queued;
+            }
+            ++s.report.joined;
+            s.prune();
+            return JoinNext::joined;
+        }
+        ++s.report.dropped_anchors;
+        s.removePrefix(primary,1,false);
+    }
+    s.prune();
+    return JoinNext::empty;
+}
+
+JoinStats TemporalJoin::stats() const {
+    std::lock_guard<std::mutex> guard(state_->mutex);
+    return state_->report;
+}
+} // namespace aerospatial

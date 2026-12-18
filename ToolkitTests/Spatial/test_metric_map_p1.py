@@ -35,6 +35,31 @@ class MetricMapTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             MetricMap(self.path, 'other')
 
+    def test_read_only_relocalization_after_reopen_and_rejection(self):
+        with MetricMap(self.path,'lens1') as m:
+            m.observe(1,self.p)
+        rotation = np.array([[0., -1, 0],[1,0,0],[0,0,1]])
+        translation = np.array([2.,1.,.5])
+        observed={k:(v-translation)@rotation for k,v in self.p.items()}
+        observed['0']=observed['0']+20
+        with MetricMap(self.path,'lens1') as m:
+            before=m.db.total_changes
+            fit=m.relocalize(2,observed,calibration='lens1')
+            self.assertEqual((fit.inliers,fit.rejected,fit.added),(15,1,0))
+            np.testing.assert_allclose(fit.position,translation,atol=1e-10)
+            np.testing.assert_allclose(fit.rotation,rotation,atol=1e-10)
+            self.assertEqual(m.db.total_changes,before)
+            self.assertEqual(len(m.scene()['trajectory']),1)
+            with self.assertRaisesRegex(ValueError,'calibration'):
+                m.relocalize(2,observed,calibration='other')
+            with self.assertRaisesRegex(ValueError,'insufficient known'):
+                m.relocalize(2,{f'unknown-{k}':v for k,v in observed.items()},calibration='lens1')
+            with m.db:
+                m.db.execute("INSERT INTO visual_review(time_ns,status) VALUES(1,'candidate')")
+            with self.assertRaisesRegex(ValueError,'insufficient known'):
+                m.relocalize(2,observed,calibration='lens1')
+            self.assertFalse(m.db.in_transaction)
+
     def test_noisy_closed_trajectory(self):
         # This bound applies only to the synthetic correspondences below.
         rng = np.random.default_rng(829)

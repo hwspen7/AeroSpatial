@@ -88,11 +88,8 @@ def _file(folder, name):
     return candidate
 
 
-def serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_ns=None, ready_event=False):
-    """Consume one local filename per line; emit one result before reading the next."""
-    if max_service_ns is not None and (type(max_service_ns) is not int or not 0 < max_service_ns <= 60_000_000_000):
-        raise ValueError('invalid service budget')
-    with _archive(initial, (INITIAL_FIELDS, STEREO_INITIAL)) as data:
+def _open_segment(path):
+    with _archive(path, (INITIAL_FIELDS, STEREO_INITIAL)) as data:
         if (str(data['clock_domain']) != 'host-monotonic'
                 or str(data['imu_mount']) not in ('aircraft-body', 'rig-body')):
             raise ValueError('requires mapped exposure times and rigidly mounted IMU')
@@ -109,8 +106,17 @@ def serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_ns
                                    data['velocity0'], data['bias0'], tracks,
                                    stereo_baseline_m=float(baseline) if stereo else None)
         schema, scale = ((STEREO_BATCH,), 'calibrated-sparse-stereo-m') if stereo else ((BATCH_FIELDS,), 'aligned-depth-m')
+    return estimator, schema, scale, calibration, int(first.exposure_ns)
+
+
+def serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_ns=None, ready_event=False, allow_reset=False):
+    """Consume one local filename per line; emit one result before reading the next."""
+    if max_service_ns is not None and (type(max_service_ns) is not int or not 0 < max_service_ns <= 60_000_000_000):
+        raise ValueError('invalid service budget')
+    estimator, schema, scale, calibration, last_exposure = _open_segment(initial)
+    segment = 1
     if ready_event:
-        print(json.dumps(dict(status='ready', scale=scale, calibration=calibration)), file=output, flush=True)
+        print(json.dumps(dict(status='ready', scale=scale, calibration=calibration, segment=segment)), file=output, flush=True)
 
     for line in iter(lambda: source.readline(MAX_LINE + 1), ''):
         if len(line) > MAX_LINE:
@@ -124,6 +130,21 @@ def serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_ns
             continue
         deadline = None if max_service_ns is None else perf_counter_ns()+max_service_ns
         try:
+            if name.startswith('reset:'):
+                if not allow_reset:
+                    raise ValueError('explicit segment reset is not enabled')
+                candidate = _open_segment(_file(inbox, name.removeprefix('reset:')))
+                if candidate[-1] <= last_exposure:
+                    raise ValueError('replacement anchor must be newer than the last accepted exposure')
+                if deadline is not None and perf_counter_ns() > deadline:
+                    raise ValueError('replacement segment exceeded service deadline')
+                estimator, schema, scale, calibration, last_exposure = candidate
+                segment += 1
+                result = dict(batch=name, status='reset', segment=segment, scale=scale,
+                              calibration=calibration, anchor_exposure_ns=str(last_exposure),
+                              frame='first-sensor-meters')
+                print(json.dumps(result, allow_nan=False), file=output, flush=True)
+                continue
             with _archive(_file(inbox, name), schema) as data:
                 frames = read_frames(data, 1, 5)
                 run_calibration = np.asarray(data['calibration'])
@@ -131,7 +152,8 @@ def serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_ns
                     raise ValueError('camera stream calibration changed')
                 poses, evidence = estimator.advance(frames, data['imu_ns'], data['imu'],
                                                     max_compute_ns=max_compute_ns, deadline_ns=deadline)
-            result = dict(batch=name, status='accepted', scale=scale, calibration=calibration,
+            last_exposure = int(frames[-1].exposure_ns)
+            result = dict(batch=name, status='accepted', scale=scale, calibration=calibration, segment=segment,
                           frame='first-sensor-meters', pose_matrices=poses.tolist(),
                           exposure_ns=[str(int(f.exposure_ns)) for f in frames],
                           inliers=evidence.inliers, pixel_rms=evidence.pixel_rms)
@@ -147,6 +169,8 @@ def main():
     parser.add_argument('--max-compute-ms', type=int, help='reject late pose batches without advancing state')
     parser.add_argument('--max-service-ms', type=int, help='include archive loading in the pose commit deadline')
     parser.add_argument('--ready-event', action='store_true', help='emit initialization acknowledgement')
+    parser.add_argument('--allow-explicit-reset', action='store_true',
+                        help='accept a reset:filename.npz request containing a new calibrated anchor')
     parser.add_argument('--opencv-threads', type=int, default=1)
     args = parser.parse_args()
     if args.max_compute_ms is not None and not 1 <= args.max_compute_ms <= 60000:
@@ -160,6 +184,7 @@ def main():
     import cv2
     cv2.setNumThreads(args.opencv_threads)
     serve(args.initial, args.inbox, sys.stdin, sys.stdout, ready_event=args.ready_event,
+          allow_reset=args.allow_explicit_reset,
           max_compute_ns=None if args.max_compute_ms is None else args.max_compute_ms*1_000_000,
           max_service_ns=None if args.max_service_ms is None else args.max_service_ms*1_000_000)
 

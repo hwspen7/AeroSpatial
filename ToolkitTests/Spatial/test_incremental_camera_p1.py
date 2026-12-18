@@ -213,6 +213,43 @@ class IncrementalCameraTests(unittest.TestCase):
                 rectified_depth(left, left, fx=180., baseline_m=baseline)
 
     @unittest.skipUnless(importlib.util.find_spec('cv2'), 'requires OpenCV')
+    def test_explicit_reset_requires_a_new_anchor_and_reports_a_distinct_frame(self):
+        import io
+        import json
+        from aerospatial_tools.camera_stream import serve
+
+        t=self.times[:4]
+        image=np.random.default_rng(72).integers(0,256,(128,192),np.uint8)
+        def frame(index):
+            return dict(receipt_ns=t[index:index+1]+500, exposure_ns=t[index:index+1],
+                        uncertainty_ns=np.array([200]), luma=image[None],
+                        body_from_camera=self.eye[None],depth_m=np.full((1,128,192),2.,np.float32))
+        def initial(index, label):
+            body=self.eye.copy()
+            body[0,3]=10.*index
+            return dict(**frame(index),clock_domain='host-monotonic',imu_mount='rig-body',
+                        calibration=label,intrinsics=self.k,enu_from_body0=body,
+                        velocity0=np.zeros(3),bias0=np.zeros(6))
+        with tempfile.TemporaryDirectory() as temp:
+            inbox=Path(temp)
+            np.savez(inbox/'initial.npz',**initial(0,'cal-v1'))
+            np.savez(inbox/'new.npz',**initial(2,'cal-v2'))
+            np.savez(inbox/'first.npz',**frame(1),calibration='cal-v1',imu_ns=self.samples,imu=self.imu)
+            np.savez(inbox/'after.npz',**frame(3),calibration='cal-v2',imu_ns=self.samples,imu=self.imu)
+            log=io.StringIO()
+            serve(inbox/'initial.npz',inbox,io.StringIO(
+                  'first.npz\nreset:initial.npz\nreset:new.npz\nfirst.npz\nafter.npz\n'),log,allow_reset=True)
+            results=[json.loads(line) for line in log.getvalue().splitlines()]
+            self.assertEqual([row['status'] for row in results],
+                             ['accepted','rejected','reset','rejected','accepted'])
+            self.assertEqual([results[i]['segment'] for i in (0,2,4)],[1,2,2])
+            self.assertEqual(results[2]['anchor_exposure_ns'],str(t[2]))
+            self.assertAlmostEqual(results[4]['pose_matrices'][0][0][3],0.,places=5)
+            disabled=io.StringIO()
+            serve(inbox/'initial.npz',inbox,io.StringIO('reset:new.npz\n'),disabled)
+            self.assertEqual(json.loads(disabled.getvalue())['status'],'rejected')
+
+    @unittest.skipUnless(importlib.util.find_spec('cv2'), 'requires OpenCV')
     def test_worker_emits_and_can_retry_before_end_of_stream(self):
         import json
         import queue

@@ -1,0 +1,62 @@
+# P2 foundation checks
+
+This pass preserves existing P0/P1 regressions. It does not supersede target
+hardware acceptance or show that every P2 requirement is complete.
+
+| Audit item | Delivered and checked in this pass | Still open |
+|---|---|---|
+| P2-01 | Native TemporalJoin: explicit host watermark, bounded queues, no reused samples, uncertainty-aware tie-breaking and source stamps. Native test and installed SDK consumer cover joining separate streams. | More reusable policies, including interpolated and unequal-rate joins; connecting production sensor adapters. |
+| P2-02 | Opt-in typed source and parent/output edges: kind, component count, units, frame ID, and version. Startup rejects mismatches; runtime rejects a broken producer. No implicit unit conversion. | Serializable graph format, named schema registry and bindings beyond native C++. |
+| P2-03 | Join buffers can reserve their fixed numeric observation payload from the same resource governor used by the core. Full queues apply explicit backpressure; tests cover release. | One budget for process RSS, GPU, device driver pools, third-party decoders and mapping. |
+| P2-04 | Host startup backend selection can explicitly fall back to an interface-compatible CPU implementation when a GPU/NPU probe is unavailable. Tests cover failure, thrown probes, incompatible contracts and unavailable CPU. The engine does not switch an already-running task silently. | Real backend scheduling, device-specific profiling and mobile power/thermal qualification. |
+| P2-05 | A reopened metric map can estimate a read-only recovery pose from independently associated known landmarks using a robust consensus gate. An explicit calibrated camera restart starts a distinct segment and cannot rewind time. | Automatic landmark search and relocalization, submap management, long-horizon drift and field recovery. |
+| P2-06 | Camera worker handles an explicit segment reset without restarting the process or invalidating the previous state on a rejected reset. | Persisted restoration after a process crash; session discovery and retention UI. |
+| P2-07 | Relocatable CMake consumer uses the installed typed graph and join API. Existing C ABI remains unchanged; rebuild C++ clients against updated headers. | Stable C and cross-language authoring bindings for these APIs, plus a release compatibility matrix. |
+| P2-08 | Trajectory review exposes matched/unmatched count and rows, first divergent timestamp, error, and optional sample latency. It rejects incompatible physical frames rather than silently aligning or scaling them. | Unified visual timeline and profiler/graph editor. |
+
+## Host integration semantics
+
+For typed edges the host supplies a nonzero physical frame-registry ID and a
+nonzero schema version. Identical frame **labels** are not a calibration,
+and the application must not assign the same registry ID to different
+physical coordinate frames. Unannotated legacy graph edges retain their old
+behavior; a typed consumer cannot connect to an untyped producer. No change
+to the public C ABI is needed for existing C-only consumers.
+
+TemporalJoin is an intake primitive, not automatic graph fusion. Create it with
+one anchor port first and up to 15 other expected ports. Each producer
+must already have mapped source time to the configured reference clock. Its
+sequence, source time, and mapped time must increase on that port. Cross-stream
+arrival order may differ. The caller advances a watermark only after delivering
+all eligible data through that time; a later item below or equal to that mark
+is rejected. The emitted uncertainty bound is relative to the anchor, not an
+all-pairs bound. Unmatched anchors are counted. The queue cannot borrow more
+space than its configured capacity. A join can be replayed with explicit
+watermarks. It does not substitute for data association or establish clock
+mapping. The installed consumer demonstrates using joined observations as
+inputs to a downstream typed graph.
+
+When the producer has a fresh externally calibrated initial pose and IMU
+state, it may start the camera worker with `--allow-explicit-reset` and send
+`reset:<basename>.npz`. The file follows the initialization schema. A valid
+reset increments `segment` and starts a distinct first-camera coordinate
+frame. A stale, late, malformed or disabled reset leaves the old segment
+untouched. Do not splice two segments as one metric trajectory without an
+independent coordinate transform. This is not automatic recovery or proof
+of pose on any physical device. `MetricMap.relocalize` can evaluate an independently
+associated metric landmark set against a reopened map without writing poses
+or landmarks. In a fusion-reviewed map it uses confirmed landmarks only. Test
+results require robust spatial consensus and an unchanged revision; they do
+not establish that descriptor candidates were correctly identified in the field.
+
+For already-aligned metric poses, put the independently established common
+physical frame ID in each JSON's `shared_frame_id`, then run:
+
+```sh
+python -m aerospatial_tools.trajectory_review estimate.json reference.json --max-skew-ns 0 --divergence-m .1
+```
+
+Each pose uses integer nanoseconds encoded as a decimal string in `time`,
+an `xyz` triple in metres, and optionally a nonnegative `latency_ms`.
+Unmatched measurements are not hidden by interpolation or reference reuse.
+No implicit registration, rescaling or time shift is performed.

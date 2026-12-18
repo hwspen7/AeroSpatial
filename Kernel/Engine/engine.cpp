@@ -17,7 +17,9 @@ using Clock = std::chrono::steady_clock;
 uint64_t elapsed(Clock::time_point start) {
     return std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start).count();
 }
-bool valid(const Sample& s) {
+}
+
+bool validSample(const Sample& s) noexcept {
     if (!s.size || s.size > s.values.size()) return false;
     if (s.kind == Kind::pose || s.kind == Kind::position) {
         if (s.frame != PoseFrame::localENU || s.unit != PositionUnit::meters) return false;
@@ -40,6 +42,27 @@ bool valid(const Sample& s) {
     }
     return std::all_of(s.values.begin(), s.values.begin()+s.size, [](double x){return std::isfinite(x);});
 }
+bool validPort(const PortSchema& s) noexcept {
+    if (!s.frame_id || !s.version) return false;
+    switch(s.kind) {
+        case Kind::imu: return s.components==6 && s.unit==SignalUnit::specific_force_and_rate;
+        case Kind::position: return s.components==4 && s.unit==SignalUnit::meters;
+        case Kind::pose: return s.components==7 && s.unit==SignalUnit::pose_m_wxyz;
+        case Kind::head: return s.components==3 && (s.unit==SignalUnit::degrees || s.unit==SignalUnit::radians);
+        case Kind::cue: return s.components==3 && s.unit==SignalUnit::cue_deg_m;
+        case Kind::features: return s.components>=1 && s.components<=16 && s.unit==SignalUnit::descriptor;
+        default: return false;
+    }
+}
+bool samePort(const PortSchema& a, const PortSchema& b) noexcept {
+    return validPort(a) && validPort(b) && a.kind==b.kind && a.components==b.components &&
+           a.unit==b.unit && a.frame_id==b.frame_id && a.version==b.version;
+}
+bool matchesPort(const PortSchema& s, const Sample& value) noexcept {
+    return validPort(s) && s.kind==value.kind && s.components==value.size && validSample(value);
+}
+
+namespace {
 template<class T, void (*Release)(T*)> using Owned = std::unique_ptr<T,decltype(Release)>;
 using Metric = Owned<ASRuntimeMetrics, as_runtime_metrics_destroy>;
 struct Source {
@@ -106,6 +129,11 @@ struct Engine::State {
             for (const auto& name : node.module.parents) {
                 auto it = ids.find(name);
                 if (it == ids.end() || !seen.insert(name).second) return false;
+                if (!node.module.parent_ports.empty()) {
+                    const auto& producer = nodes[it->second].module.output_port;
+                    if (!producer || !samePort(*producer, node.module.parent_ports[node.dependencies.size()]))
+                        return false;
+                }
                 node.dependencies.push_back(it->second);
             }
         }
@@ -136,6 +164,9 @@ struct Engine::State {
                         if (!streams.empty()) return false;
                         continue;
                     }
+                    const auto& required = nodes[i].module.source_port;
+                    if (required && (!source.device.port || !samePort(*required, *source.device.port)))
+                        return false;
                     eligible.push_back(i);
                     reachable[i] = source.active[i] = true;
                 }
@@ -169,7 +200,7 @@ struct Engine::State {
             bool ok = false;
             try {
                 ok = node.module.process({current,inputs.data(),node.dependencies.size()},outputs[i])
-                    && valid(outputs[i]);
+                    && (node.module.output_port ? matchesPort(*node.module.output_port, outputs[i]) : validSample(outputs[i]));
             } catch (...) { ok = false; }
             node.epoch = node.module.transaction ? node.module.transaction->epoch() : 0;
             for (auto dep:node.dependencies) node.epoch=std::max(node.epoch,nodes[dep].epoch);
@@ -213,7 +244,9 @@ struct Engine::State {
         const auto& t = obs.stamp;
         auto it = devices.find(t.stream);
         if (it == devices.end() || it->second.device.kind != obs.sample.kind ||
-            it->second.device.domain != t.domain || !valid(obs.sample) || t.sequence <= it->second.last) {
+            it->second.device.domain != t.domain || !validSample(obs.sample) ||
+            (it->second.device.port && !matchesPort(*it->second.device.port, obs.sample)) ||
+            t.sequence <= it->second.last) {
             ++stats.rejected;
             return Result::invalid;
         }
@@ -281,7 +314,8 @@ bool Engine::attach(Device d) {
     auto& s = *state;
     std::lock_guard<std::mutex> lock(s.control);
     if (s.retiring || s.running || !d.stream || !d.domain || d.domain > 3 || s.devices.size() >= 64 ||
-        d.kind < Kind::imu || d.kind > Kind::features) return false;
+        d.kind < Kind::imu || d.kind > Kind::features ||
+        (d.port && (!validPort(*d.port) || d.port->kind!=d.kind))) return false;
     const auto id = d.stream;
     return s.devices.emplace(id,Source{std::move(d)}).second;
 }
@@ -292,6 +326,9 @@ bool Engine::add(Module m) {
         s.ids.count(m.name) || s.nodes.size()>=64 || m.parents.size()>64 || m.streams.size()>64 ||
         m.backend < Backend::cpu || m.backend > Backend::npu) return false;
     if (m.bind) m.bind(m);
+    if ((m.source_port && !validPort(*m.source_port)) || (m.output_port && !validPort(*m.output_port)) ||
+        (!m.parent_ports.empty() && (m.parent_ports.size()!=m.parents.size() ||
+         !std::all_of(m.parent_ports.begin(),m.parent_ports.end(),validPort)))) return false;
     if (m.transaction && !m.bind && m.transaction.use_count()!=1) return false;
     Metric metric(as_runtime_metrics_create(s.limits.deadline_ns),as_runtime_metrics_destroy);
     if (!metric) return false;
