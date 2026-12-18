@@ -1,11 +1,35 @@
 #include "temporal_join.hpp"
 #include "aerospatial_wire.h"
+#include "aerospatial_runtime.h"
 #include <cmath>
 #include <algorithm>
 #include <mutex>
 #include <stdexcept>
 
 namespace aerospatial {
+static bool interpolateImu(const Sample& low,const Stamp& lo,const Sample& high,const Stamp& hi,
+                           const PortSchema& port,uint64_t when,uint64_t uncertainty,
+                           uint64_t window,Sample& out) noexcept {
+    if (!window || window>1'000'000'000 || uncertainty>window || port.kind!=Kind::imu ||
+        !lo.sequence || !lo.source_ns || !lo.mapped_ns || lo.stream!=hi.stream ||
+        lo.domain!=hi.domain || hi.sequence<=lo.sequence || hi.sequence-lo.sequence!=1 ||
+        hi.source_ns<=lo.source_ns || when<=lo.mapped_ns || when>=hi.mapped_ns ||
+        lo.arrival_ns<lo.mapped_ns || hi.arrival_ns<hi.mapped_ns ||
+        lo.uncertainty_ns>window || hi.uncertainty_ns>window ||
+        !matchesPort(port,low) || !matchesPort(port,high)) return false;
+    const auto before=when-lo.mapped_ns,after=hi.mapped_ns-when;
+    const auto lowError=lo.uncertainty_ns+uncertainty,highError=hi.uncertainty_ns+uncertainty;
+    if (lowError>window || highError>window || before>window-lowError || after>window-highError ||
+        before<lowError || after<highError) return false;
+    const auto fraction=double(before)/double(hi.mapped_ns-lo.mapped_ns);
+    Sample value=low;
+    for (size_t n=0;n<value.size;++n)
+        value.values[n]=(1-fraction)*value.values[n]+fraction*high.values[n];
+    if (!matchesPort(port,value)) return false;
+    out=value;
+    return true;
+}
+
 struct TemporalJoin::State {
     struct Port {
         JoinPort contract{};
@@ -140,17 +164,12 @@ JoinNext TemporalJoin::next(uint64_t watermark, JoinBatch& out) {
                         best=std::max(score(lo),score(hi));
                         // Don't bridge missing samples or an anchor whose true
                         // time could be outside the measured endpoints.
-                        if (best!=UINT64_MAX && hi.sequence-lo.sequence==1 &&
-                            when-lo.mapped_ns>=lo.uncertainty_ns+anchor.stamp.uncertainty_ns &&
-                            hi.mapped_ns-when>=hi.uncertainty_ns+anchor.stamp.uncertainty_ns) {
-                            const auto fraction=double(when-lo.mapped_ns)/double(hi.mapped_ns-lo.mapped_ns);
-                            Sample value=lower->sample;
-                            for (size_t n=0;n<value.size;++n)
-                                value.values[n]=(1-fraction)*value.values[n]+fraction*high->sample.values[n];
-                            if (matchesPort(port.contract.schema,value)) {
-                                index=static_cast<size_t>(lower-queue.begin());
-                                derived[i]=JoinInterpolation{*high,value};
-                            }
+                        Sample value{};
+                        if (best!=UINT64_MAX &&
+                            interpolateImu(lower->sample,lo,high->sample,hi,port.contract.schema,
+                                           when,anchor.stamp.uncertainty_ns,s.limits.window_ns,value)) {
+                            index=static_cast<size_t>(lower-queue.begin());
+                            derived[i]=JoinInterpolation{*high,value};
                         }
                     }
                 }
@@ -287,3 +306,42 @@ bool decodeHeadBusSample(const ASBusHeader& header,const void* data,size_t bytes
     return true;
 }
 } // namespace aerospatial
+
+
+extern "C" int as_imu_bracket_v1(const ASIMUBracketEndpointV1 *low,const ASIMUBracketEndpointV1 *high,
+                                 const ASIMUBracketTargetV1 *target,double *out,size_t capacity) {
+    using namespace aerospatial;
+    if (!low || !high || !target || !out || capacity<6) return AS_GRAPH_INVALID_V1;
+    const auto schema=[](const ASGraphPortV1& p) {
+        return PortSchema{static_cast<Kind>(p.kind),p.components,static_cast<SignalUnit>(p.unit),
+                          p.frame_id,p.version};
+    };
+    const auto port=schema(low->port);
+    if (port.kind!=Kind::imu || !validPort(port) || !samePort(port,schema(high->port)))
+        return AS_GRAPH_INVALID_V1;
+    const auto sample=[&](const ASIMUBracketEndpointV1& e) {
+        Sample v{};
+        v.kind=port.kind;
+        v.size=port.components;
+        std::copy_n(e.values,6,v.values.begin());
+        return v;
+    };
+    const auto stamp=[](const ASGraphStampV1& v) {
+        return Stamp{v.stream,v.domain,v.sequence,v.source_ns,v.mapped_ns,v.arrival_ns,v.uncertainty_ns};
+    };
+    const auto a=sample(*low),b=sample(*high);
+    if (!matchesPort(port,a) || !matchesPort(port,b)) return AS_GRAPH_INVALID_V1;
+    if (!target->reference_clock_id || low->reference_clock_id!=target->reference_clock_id ||
+        high->reference_clock_id!=target->reference_clock_id || !low->stamp.stream ||
+        low->stamp.domain<AS_CLOCK_AIRPODS || low->stamp.domain>AS_CLOCK_AIRCRAFT ||
+        target->watermark_ns<target->mapped_ns ||
+        target->watermark_ns-target->mapped_ns<target->window_ns ||
+        high->stamp.mapped_ns>target->watermark_ns)
+        return AS_GRAPH_CLOCK_V1;
+    Sample derived{};
+    if (!interpolateImu(a,stamp(low->stamp),b,stamp(high->stamp),port,target->mapped_ns,
+                        target->uncertainty_ns,target->window_ns,derived))
+        return AS_GRAPH_CLOCK_V1;
+    std::copy_n(derived.values.begin(),6,out);
+    return AS_GRAPH_OK_V1;
+}

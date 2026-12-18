@@ -187,7 +187,7 @@ CI separately checks kernel indexing, invalid depths and parity using the Numba 
 
 ## Use the installed SDK from a separate project
 
-The native package uses SDK version 1.4.0 independently of the Python
+The native package uses SDK version 1.5.0 independently of the Python
 distribution version. CMake clients can use `find_package(AeroSpatial 1.2 CONFIG REQUIRED)`
 and link `AeroSpatial::Engine` (static C++ interface) or `AeroSpatial::SDK`
 (optional shared library for C callers). C++ consumers must use a compatible
@@ -204,6 +204,23 @@ hold borrowed buffers. The native engine validates all output values and
 does not publish rejected or incomplete results. A manifest selects
 registered names only, never a library, script or callable loaded from disk.
 
+Python `Graph.from_host` and Swift `NativeTypedGraph(hostModules:)`
+use the same native registry. Callbacks receive copied values in declared
+parent order; exceptions, nonfinite values and wrong-sized results are refused.
+Hosts must not capture their owning graph or wait on it from a callback.
+Timeout rejects the result; it does not stop code already running. Drain
+owned work before ending the host process.
+
+ABI 1.5 adds `AS_NATIVE_FEATURE_IMU_BRACKET` and `as_imu_bracket_v1`.
+Python `IMUBracket.evaluate` and Swift `NativeTypedGraph.interpolateIMU`
+call that same native bracket policy. The two inputs must be adjacent
+measurements of the same calibrated IMU stream and typed frame with the
+same reference clock. The whole target window must be closed by an
+event-time watermark. Timing uncertainty must leave the target inside
+both endpoints and under the declared skew budget; no extrapolation occurs.
+The six output values are derived channels, never a synthetic measurement
+or source timestamp. Older SDKs retain their existing entry points.
+
 `Studio/graph.html` edits V1 manifests locally: add modules, drag to join
 outputs to inputs (or choose them with selects), disconnect and export.
 File contents are not executed. Structural preview rejects malformed or
@@ -216,6 +233,17 @@ cmake -S Examples/Consumer -B build-consumer -DCMAKE_PREFIX_PATH="$PWD/sdk"
 cmake --build build-consumer --config Release
 ctest --test-dir build-consumer -C Release --output-on-failure
 ```
+
+For binary artifact qualification, pass each actual installed library and its
+expected minor to `PYTHONPATH=. python Scripts/qualify-sdk-abi.py --artifact 5
+<installed-library>`. Repeat `--artifact` for older binaries on the same host.
+The report records OS/architecture, artifact SHA-256, executed features, and
+explicit negotiation failures on old binaries. A current CI build is not a
+released artifact. Local Linux x86-64 comparisons used installed development
+1.4 and 1.5 shared libraries; the already-built 1.4 C consumer ran against
+both. There were no published version tags to turn this run into a
+released-binary compatibility claim. Run the same checks on each actual
+Windows/macOS/Linux distribution before making that claim.
 
 With ROS 2 Jazzy sourced, run the isolated two-node integration check in a
 dedicated local domain. It publishes a synthetic pose and checks delivery to a

@@ -61,3 +61,105 @@ class GraphBridgeTests(unittest.TestCase):
                 return graph.read('second')[0].sequence
         with ThreadPoolExecutor(max_workers=4) as tasks:
             self.assertEqual(list(tasks.map(replay,range(4))),[128]*4)
+
+
+@unittest.skipUnless(os.environ.get('AEROSPATIAL_SDK'), 'requires installed shared SDK')
+class HostGraphBridgeTests(unittest.TestCase):
+    def test_callbacks_execute_ordered_parent_inputs_and_reject_unsafe_reentry(self):
+        from aerospatial_tools.graph_sdk import HostModule
+        manifest=(
+            'AeroSpatialGraph 1\nsource 1 2 6 3 6 17 1\n'
+            'node a double 1 0 0\nnode b triple 1 0 0\nnode z delta 1 0 2 b a\n'
+        )
+        def delta(left,right):
+            if left[0]==-3:
+                raise ValueError('callback refused')
+            if left[0]==-6:
+                return (float('nan'),0,0)
+            if left[0]==-9:
+                graph.read('a')  # must fail immediately rather than deadlock the caller
+            if left[0]==-12:
+                return (0,0)  # incomplete outputs must not publish
+            return tuple(l-r for l,r in zip(left,right))
+        modules=[
+            HostModule('double',1,'source',(PORT,),PORT,lambda src:tuple(2*v for v in src)),
+            HostModule('triple',1,'source',(PORT,),PORT,lambda src:tuple(3*v for v in src)),
+            HostModule('delta',1,'parents',(PORT,PORT),PORT,delta),
+        ]
+        with Graph.from_host(os.environ['AEROSPATIAL_SDK'],manifest,modules,deadline_ns=10**9) as graph:
+            graph.push(stamp(1),PORT,(1,4,-2))
+            self.assertEqual(graph.read('z')[2],(1,4,-2))
+            for n,failure in enumerate((-1,-2,-3,-4),2):
+                with self.assertRaises(GraphError):
+                    graph.push(stamp(n),PORT,(failure,0,0))
+                self.assertIsNone(graph.read('z'))
+                self.assertEqual(graph.read('z',historical=True)[0],stamp(1))
+            graph.push(stamp(6),PORT,(6,12,18))
+            self.assertEqual(graph.read('z')[2],(6,12,18))
+        bad=replace(modules[-1],inputs=(PORT,replace(PORT,frame_id=19)))
+        with self.assertRaises(GraphError):
+            Graph.from_host(os.environ['AEROSPATIAL_SDK'],manifest,[*modules[:-1],bad])
+
+    def test_timed_out_native_worker_retains_callback_across_public_close(self):
+        from threading import Event
+        from time import monotonic, sleep
+        import gc
+        import weakref
+        from aerospatial_tools.graph_sdk import HostModule
+
+        entered,unblock,finished=Event(),Event(),Event()
+        class Blocked:
+            def __call__(self,src):
+                entered.set()
+                if not unblock.wait(5):
+                    raise AssertionError('test failed to release worker')
+                finished.set()
+                return src
+        fn=Blocked()
+        ref=weakref.ref(fn)
+        graph=Graph.from_host(os.environ['AEROSPATIAL_SDK'],
+                              'AeroSpatialGraph 1\nsource 1 2 6 3 6 17 1\nnode a blocked 1 0 0\n',
+                              [HostModule('blocked',1,'source',(PORT,),PORT,fn)],deadline_ns=250_000_000)
+        del fn
+        try:
+            with self.assertRaises(GraphError) as caught:
+                graph.push(stamp(1),PORT,(2,4,6))
+            self.assertEqual(caught.exception.code,6)
+            self.assertTrue(entered.is_set())
+            graph.close()
+            gc.collect()
+            self.assertIsNotNone(ref())
+        finally:
+            unblock.set()
+            graph.close()
+        self.assertTrue(finished.wait(2))
+        until=monotonic()+2
+        while ref() is not None and monotonic()<until:
+            gc.collect()
+            sleep(.01)
+        self.assertIsNone(ref())
+
+
+@unittest.skipUnless(os.environ.get('AEROSPATIAL_SDK'), 'requires installed shared SDK')
+class IMUBracketBridgeTests(unittest.TestCase):
+    def test_integer_epoch_and_no_unproven_brackets(self):
+        from aerospatial_tools.graph_sdk import IMUBracket, IMUEndpoint
+        imu=Port(1,6,2,17,1)
+        epoch=2**53
+        lo=IMUEndpoint(Stamp(2,2,7,100,epoch+1,epoch+12,1),imu,9,(2,4,6,8,10,12))
+        hi=IMUEndpoint(Stamp(2,2,8,112,epoch+13,epoch+14,1),imu,9,(14,16,18,20,22,24))
+        sdk=IMUBracket(os.environ['AEROSPATIAL_SDK'])
+        def calculate(lower=lo,upper=hi,**options):
+            return sdk.evaluate(lower,upper,**dict(dict(mapped_ns=epoch+5,uncertainty_ns=1,
+                                watermark_ns=epoch+25,window_ns=20,reference_clock=9),**options))
+        self.assertEqual(calculate(),(6,8,10,12,14,16))
+        for rejected in (
+            dict(upper=replace(hi,reference_clock=8)),
+            dict(upper=replace(hi,stamp=replace(hi.stamp,sequence=9))),
+            dict(upper=replace(hi,port=replace(imu,frame_id=18))),
+            dict(upper=replace(hi,values=(float('inf'),0,0,0,0,0))),
+            dict(mapped_ns=epoch+1),dict(mapped_ns=epoch+14),dict(uncertainty_ns=4),
+            dict(watermark_ns=epoch+24)
+        ):
+            with self.subTest(rejected=rejected), self.assertRaises(GraphError):
+                calculate(**rejected)
