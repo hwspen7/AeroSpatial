@@ -484,6 +484,17 @@ not sensor latency, independent trajectory evidence, a durable checkpoint
 identity, or per-node profiling. No commands can be sent to the worker from
 Studio. The direct file-open workflow has no polling.
 
+For an explicit read-only storage check, start Studio with the worker's
+checkpoint and, if encrypted, its private key:
+`PYTHONPATH=. python Studio/serve.py camera-replies.ndjson --checkpoint private.sqlite3
+--checkpoint-key-file private.key`. Omit the key option for a legacy plaintext
+checkpoint. **Verify camera commit** compares the latest complete accepted reply
+with the exact acknowledgement in the checked SQLite snapshot. A changed,
+partial, superseded, or nonmatching reply cannot produce a match. The browser
+receives only an outcome label, not the checkpoint, pose, token, path, or key.
+This is an on-demand storage check, not a freshness guarantee, authenticated
+log provenance, reference alignment, or live tracking accuracy.
+
 To link a review to an exported map, run
 `python -m aerospatial_tools.trajectory_review scene.json aligned-reference.json
 --map-frame-id survey-01 > bound-review.json`. Use a reference already

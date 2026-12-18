@@ -54,7 +54,9 @@ p{font-size:12px;line-height:1.6}label{display:flex;align-items:center;gap:8px;m
 <div id="live-panel" hidden><hr><h2>Local live camera diagnostics</h2>
 <button id="live-start" type="button">Start diagnostics</button>
 <p id="live-status" aria-live="polite">Stopped</p>
-<p id="live-graph-profile" aria-live="polite">Graph profile stopped</p></div>
+<p id="live-graph-profile" aria-live="polite">Graph profile stopped</p>
+<button id="commit-check" type="button">Verify camera commit</button>
+<p id="commit-status" aria-live="polite">Not checked · Verifies storage, not live tracking accuracy.</p></div>
 <p id="error" role="alert"></p><p>Coordinates use the first sensor frame in meters. Replay shows the final landmark estimates from their first observation onward. Edits affect the exported copy only.</p></aside></main>
 <script>
 'use strict';
@@ -316,6 +318,29 @@ liveButton.onclick=()=>{
   liveStatus.textContent=live?'Connecting':'Stopped';
   graphProfile.textContent=live?'Connecting to graph profile':'Graph profile stopped';
   if(live)pollLive(liveEpoch);
+};
+$('commit-check').onclick=async()=>{
+  const button=$('commit-check'), status=$('commit-status');
+  const request=new AbortController(), timeout=setTimeout(()=>request.abort(),3000);
+  button.disabled=true; status.textContent='Checking the private checkpoint';
+  const labels={matched:'Exact committed batch · Storage verified at check time, not live tracking accuracy',
+    mismatch:'No exact match · The log reply differs from the latest checkpoint',
+    changed:'Reply changed during the check · Try again',
+    partial:'Partial reply · Try again after a complete batch',
+    waiting:'No committed batch available',
+    'not-accepted':'Latest reply is not an accepted camera batch',
+    invalid:'Invalid camera reply',
+    unavailable:'No readable camera checkpoint or log'};
+  try {
+    const response=await fetch('/api/committed-camera',{cache:'no-store',redirect:'error',signal:request.signal,
+      headers:{'X-AeroSpatial-Studio':'checkpoint-review'}});
+    if(!response.ok)throw Error('checkpoint check unavailable');
+    const report=await response.json();
+    if(report.schema!=='aerospatial.studio-camera-commit/1'||!Object.hasOwn(labels,report.state))
+      throw Error('unknown checkpoint report');
+    status.textContent=labels[report.state];
+  }catch(err){status.textContent='Checkpoint check unavailable'}
+  finally {clearTimeout(timeout);button.disabled=false}
 };
 window.addEventListener('resize',()=>{draw();reviewChart()});
 const points=Array.from({length:420},(_,i)=>{

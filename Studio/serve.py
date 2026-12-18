@@ -13,6 +13,15 @@ TAIL_LIMIT=256*1024
 WEB_ROOT=Path(__file__).resolve().parent
 
 
+def _unique_fields(pairs):
+    result={}
+    for name,value in pairs:
+        if name in result:
+            raise ValueError('duplicate log field')
+        result[name]=value
+    return result
+
+
 def _latest_json_line(path):
     if path is None:
         return 'unavailable',None,None
@@ -35,7 +44,7 @@ def _latest_json_line(path):
         rows=data.splitlines()
         if start and len(rows)<2:
             return 'invalid',None,None
-        event=json.loads(rows[-1])
+        event=json.loads(rows[-1],object_pairs_hook=_unique_fields)
         if not isinstance(event,dict):
             return 'invalid',None,None
         age=time.time_ns()-observed.st_mtime_ns
@@ -123,11 +132,45 @@ def _graph_snapshot(path,stale_after):
 
 
 
-def listen(path, *, graph_log=None, port=8765, stale_after=3.):
+def _committed_camera(path, checkpoint, key):
+    schema='aerospatial.studio-camera-commit/1'
+    if path is None or checkpoint is None:
+        return dict(schema=schema,state='unavailable')
+    state,event,_=_latest_json_line(path)
+    if state!='record':
+        return dict(schema=schema,state=state)
+    if event.get('status')!='accepted':
+        return dict(schema=schema,state='not-accepted')
+    from aerospatial_tools.camera_checkpoint import CameraCheckpoint
+    try:
+        # Read the intact, transactionally consistent acknowledgement and its
+        # checked payload. Do not inspect a live estimator or expose either.
+        with CameraCheckpoint(checkpoint,read_only=True,encryption_key=key) as store:
+            record=store.load_versioned()
+        if record is None:
+            return dict(schema=schema,state='waiting')
+        def canonical(value):
+            return json.dumps(value,sort_keys=True,separators=(',',':'),allow_nan=False)
+        matched=canonical(event)==canonical(record[2])
+        # The log and SQLite are independent files. Refuse a batch that
+        # changed during the check; the result is not an ongoing guarantee.
+        after,current,_=_latest_json_line(path)
+        if after!='record' or canonical(current)!=canonical(event):
+            return dict(schema=schema,state='changed')
+        return dict(schema=schema,state='matched' if matched else 'mismatch')
+    except (ValueError,OSError,RecursionError,ImportError):
+        return dict(schema=schema,state='unavailable')
+
+
+def listen(path, *, graph_log=None, checkpoint=None, checkpoint_key=None, port=8765, stale_after=3.):
     if not math.isfinite(stale_after) or not .25<=stale_after<=60:
         raise ValueError('stale interval must be between .25 and 60 seconds')
     path=Path(path) if path is not None else None
     graph_log=Path(graph_log) if graph_log is not None else None
+    checkpoint=Path(checkpoint) if checkpoint is not None else None
+    if (checkpoint is not None and path is None or
+            checkpoint_key is not None and checkpoint is None):
+        raise ValueError('checkpoint verification requires a camera log and matching options')
     assets={route:(WEB_ROOT/name).read_bytes() for route,name in
             (('/', 'index.html'),('/index.html','index.html'),('/graph.html','graph.html'))}
 
@@ -152,6 +195,12 @@ def listen(path, *, graph_log=None, port=8765, stale_after=3.):
                 kind='application/json'
             elif self.path=='/api/graph-profile':
                 body=json.dumps(_graph_snapshot(graph_log,stale_after),allow_nan=False).encode()
+                kind='application/json'
+            elif self.path=='/api/committed-camera':
+                if self.headers.get_all('X-AeroSpatial-Studio')!=['checkpoint-review']:
+                    self.send_error(403)
+                    return
+                body=json.dumps(_committed_camera(path,checkpoint,checkpoint_key),allow_nan=False).encode()
                 kind='application/json'
             elif self.path in assets:
                 body=assets[self.path]
@@ -181,13 +230,20 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('camera_log',type=Path,nargs='?',help='local NDJSON replies from the camera worker')
     parser.add_argument('--graph-log',type=Path,help='local NDJSON snapshots from the native graph profiler')
+    parser.add_argument('--checkpoint',type=Path,help='verify the latest reply against a private checkpoint (read-only)')
+    parser.add_argument('--checkpoint-key-file',type=Path,help='private key for the selected encrypted checkpoint')
     parser.add_argument('--port',type=int,default=8765)
     parser.add_argument('--stale-after',type=float,default=3.)
     args=parser.parse_args()
     if args.camera_log is None and args.graph_log is None:
         parser.error('provide a camera log, a graph log, or both')
     try:
-        with listen(args.camera_log,graph_log=args.graph_log,port=args.port,stale_after=args.stale_after) as server:
+        key=None
+        if args.checkpoint_key_file is not None:
+            from aerospatial_tools.checkpoint_crypto import read_key_file
+            key=read_key_file(args.checkpoint_key_file)
+        with listen(args.camera_log,graph_log=args.graph_log,checkpoint=args.checkpoint,
+                    checkpoint_key=key,port=args.port,stale_after=args.stale_after) as server:
             print(f'http://127.0.0.1:{server.server_port}/',flush=True)
             server.serve_forever()
     except KeyboardInterrupt:
