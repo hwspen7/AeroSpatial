@@ -271,3 +271,30 @@ The graph ABI is additive: require ABI major 1 and
 `AS_NATIVE_FEATURE_TYPED_GRAPH` before using `aerospatial_graph.h` with a
 dynamically loaded SDK. Its built-in relay registry is also available to
 Python and Swift. Older ABI 1.2 entry points require no source changes.
+
+### Host-owned clock domains
+
+Clock-domain identifiers are opaque source identities, not conversion
+algorithms. The legacy AirPods, iPhone, and aircraft aliases remain enabled
+in every registry. Hosts can register additional nonzero 32-bit identifiers,
+up to 64 domains total (the graph source-table bound, including the three
+built-in aliases). Duplicate identifiers, overflow, or a domain outside the
+host's allowlist are errors. A graph manifest cannot authorize its own clocks.
+The join has its existing separate limit of 16 ports.
+
+For C++ graphs, add IDs with `ClockDomains::add` and pass the registry to
+`parseGraph`, `serializeGraph`, `startGraph`, or a direct `Engine`
+constructor. Use the same registry to construct the `TemporalJoin`.
+Configure the registry before startup; later changes do not enroll ports in
+an existing graph or join.
+
+For C clients, check the ABI major and `AS_NATIVE_FEATURE_HOST_CLOCK_DOMAINS`
+in `as_native_abi_info` before using the new exports. Supply the host's
+**additional** IDs to `as_graph_open_with_clock_domains_v1`,
+`as_graph_open_host_with_clock_domains_v1`, or
+`as_imu_bracket_with_clock_domains_v1`; the built-in aliases need not be
+passed. A standalone quality handle uses `as_clock_quality_register` before
+observation. The original graph and bracket entry points retain their
+built-in-only behavior. Registration does not estimate offsets or drift:
+each producer must supply independently calibrated source-to-reference
+mapping and uncertainty, and receipt time must share the reference clock.

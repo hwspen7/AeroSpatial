@@ -55,13 +55,20 @@ int status(Result result) {
 } // namespace
 
 extern "C" int as_graph_open_v1(const char* manifest,size_t length,const ASGraphBindingV1* registry,
-                                 size_t count,uint64_t deadline,ASGraphV1** out) {
+                            size_t count,uint64_t deadline,ASGraphV1** out) {
+    return as_graph_open_with_clock_domains_v1(manifest,length,registry,count,deadline,nullptr,0,out);
+}
+extern "C" int as_graph_open_with_clock_domains_v1(const char* manifest,size_t length,
+    const ASGraphBindingV1* registry,size_t count,uint64_t deadline,const uint32_t* ids,
+    size_t id_count,ASGraphV1** out) {
     if (within_host_hook) return AS_GRAPH_BUSY_V1;
     if (!out || !manifest || !length || length>AS_GRAPH_MAX_DOCUMENT_V1 || !registry ||
         !count || count>256 || deadline>60'000'000'000ULL)
         return AS_GRAPH_INVALID_V1;
+    ClockDomains domains;
+    if (!domains.add(ids,id_count)) return AS_GRAPH_INVALID_V1;
     try {
-        auto config=parseGraph({manifest,length});
+        auto config=parseGraph({manifest,length},domains);
         auto handle=std::make_unique<ASGraphV1>();
         std::vector<GraphImplementation> implementations;
         std::map<std::pair<std::string,uint32_t>,PortSchema> schemas;
@@ -94,7 +101,7 @@ extern "C" int as_graph_open_v1(const char* manifest,size_t length,const ASGraph
         }
         Limits l;
         if(deadline) l.deadline_ns=deadline;
-        handle->engine=startGraph(config,implementations,l);
+        handle->engine=startGraph(config,implementations,l,nullptr,{},domains);
         *out=handle.release();
         return AS_GRAPH_OK_V1;
     } catch (const std::invalid_argument&) { return AS_GRAPH_INVALID_V1; }
@@ -102,12 +109,19 @@ extern "C" int as_graph_open_v1(const char* manifest,size_t length,const ASGraph
 }
 
 extern "C" int as_graph_open_host_v1(const char* manifest,size_t length,const ASGraphHostModuleV1* registry,
-                                      size_t count,uint64_t deadline,ASGraphV1** out) {
+                            size_t count,uint64_t deadline,ASGraphV1** out) {
+    return as_graph_open_host_with_clock_domains_v1(manifest,length,registry,count,deadline,nullptr,0,out);
+}
+extern "C" int as_graph_open_host_with_clock_domains_v1(const char* manifest,size_t length,
+    const ASGraphHostModuleV1* registry,size_t count,uint64_t deadline,const uint32_t* ids,
+    size_t id_count,ASGraphV1** out) {
     if (within_host_hook) return AS_GRAPH_BUSY_V1;
     if (!out || !manifest || !length || length>AS_GRAPH_MAX_DOCUMENT_V1 || !registry ||
         !count || count>256 || deadline>60'000'000'000ULL) return AS_GRAPH_INVALID_V1;
+    ClockDomains domains;
+    if (!domains.add(ids,id_count)) return AS_GRAPH_INVALID_V1;
     try {
-        const auto config=parseGraph({manifest,length});
+        const auto config=parseGraph({manifest,length},domains);
         auto handle=std::make_unique<ASGraphV1>();
         for (const auto& s:config.sources) handle->input.emplace(s.stream,s.port);
         std::vector<GraphImplementation> implementations;
@@ -167,7 +181,7 @@ extern "C" int as_graph_open_host_v1(const char* manifest,size_t length,const AS
         }
         Limits limits;
         if (deadline) limits.deadline_ns=deadline;
-        handle->engine=startGraph(config,implementations,limits);
+        handle->engine=startGraph(config,implementations,limits,nullptr,{},domains);
         *out=handle.release();
         return AS_GRAPH_OK_V1;
     } catch (const std::invalid_argument&) { return AS_GRAPH_INVALID_V1; }

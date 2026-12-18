@@ -47,6 +47,7 @@ struct JoinStats {
 class TemporalJoin {
 public:
     explicit TemporalJoin(std::vector<JoinPort>, JoinLimits limits = {}, ASResourceGovernor* shared = nullptr);
+    TemporalJoin(std::vector<JoinPort>, JoinLimits, ASResourceGovernor*, const ClockDomains&);
     ~TemporalJoin();
     TemporalJoin(const TemporalJoin&) = delete;
     TemporalJoin& operator=(const TemporalJoin&) = delete;

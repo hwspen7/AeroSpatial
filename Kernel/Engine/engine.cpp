@@ -87,6 +87,7 @@ void releaseHook(const std::function<void()>& hook) noexcept {
 struct Engine::State {
     Limits limits;
     mutable std::mutex control;
+    const ClockDomains clocks;
     std::map<uint32_t,Source> devices;
     std::vector<Node> nodes;
     std::map<std::string,size_t> ids;
@@ -110,7 +111,8 @@ struct Engine::State {
     bool quitting = false, failed = false, retiring = false;
     size_t retiring_workers = 0;
 
-    explicit State(Limits config, ASResourceGovernor* shared) : limits(config),
+    explicit State(Limits config, ASResourceGovernor* shared,const ClockDomains& domains)
+        : limits(config), clocks(domains),
         budget(shared ? as_resource_governor_retain(shared) : as_resource_governor_create(config.payload_bytes),as_resource_governor_destroy),
         latency(as_runtime_metrics_create(config.deadline_ns),as_runtime_metrics_destroy) {
         if (!budget || !latency || !config.workers || config.workers > 32 ||
@@ -308,12 +310,14 @@ struct Engine::State {
     }
 };
 
-Engine::Engine(Limits l,ASResourceGovernor* shared) : state(std::make_shared<State>(l,shared)) {}
+Engine::Engine(Limits l,ASResourceGovernor* shared) : Engine(l,shared,ClockDomains{}) {}
+Engine::Engine(Limits l,ASResourceGovernor* shared,const ClockDomains& clocks)
+    : state(std::make_shared<State>(l,shared,clocks)) {}
 Engine::~Engine() { stop(); }
 bool Engine::attach(Device d) {
     auto& s = *state;
     std::lock_guard<std::mutex> lock(s.control);
-    if (s.retiring || s.running || !d.stream || !d.domain || d.domain > 3 || s.devices.size() >= 64 ||
+    if (s.retiring || s.running || !d.stream || !s.clocks.contains(d.domain) || s.devices.size() >= 64 ||
         d.kind < Kind::imu || d.kind > Kind::features ||
         (d.port && (!validPort(*d.port) || d.port->kind!=d.kind))) return false;
     const auto id = d.stream;
@@ -381,6 +385,9 @@ bool Engine::start() {
             auto& d = pair.second;
             d.clock.reset(as_clock_quality_create(s.limits.max_age_ns,s.limits.uncertainty_ns,s.limits.jump_ns));
             if (!d.clock) throw std::bad_alloc();
+            if (d.device.domain > AS_CLOCK_AIRCRAFT &&
+                !as_clock_quality_register(d.clock.get(),d.device.domain))
+                throw std::runtime_error("device clock registration");
             s.opened.push_back(pair.first);
             if (d.device.open && !d.device.open()) throw std::runtime_error("device");
         }

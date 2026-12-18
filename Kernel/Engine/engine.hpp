@@ -9,6 +9,32 @@
 #include <vector>
 
 namespace aerospatial {
+// Host configures before use; each consumer snapshots membership or validates
+// before construction. Registering an ID does not calibrate that clock.
+class ClockDomains {
+public:
+    bool contains(uint32_t id) const noexcept {
+        if (id==0) return false;
+        for (size_t i=0; i<count_; ++i) if (ids_[i]==id) return true;
+        return false;
+    }
+    bool add(uint32_t id) noexcept {
+        if (!id || count_==ids_.size() || contains(id)) return false;
+        ids_[count_++]=id;
+        return true;
+    }
+    // Stage the entire host allowlist; never partially register invalid input.
+    bool add(const uint32_t* ids,size_t count) noexcept {
+        if ((!ids && count) || count>ids_.size()-count_) return false;
+        auto checked=*this;
+        for (size_t i=0; i<count; ++i) if (!checked.add(ids[i])) return false;
+        *this=checked;
+        return true;
+    }
+private:
+    std::array<uint32_t,AS_CLOCK_DOMAIN_CAPACITY> ids_{AS_CLOCK_AIRPODS,AS_CLOCK_IPHONE,AS_CLOCK_AIRCRAFT};
+    size_t count_=3;
+};
 // Numeric tags are part of the native graph manifest v1.
 enum class Kind : uint32_t { imu=1, position=2, pose=3, head=4, cue=5, features=6 };
 enum class Backend { cpu, gpu, npu };
@@ -107,6 +133,7 @@ class Engine {
 public:
     // Optional shared budget is retained, so bus, pools and graph can share a limit.
     explicit Engine(Limits limits = {}, ASResourceGovernor* shared = nullptr);
+    Engine(Limits limits, ASResourceGovernor* shared, const ClockDomains& clocks);
     ~Engine();
     Engine(const Engine&) = delete;
     Engine& operator=(const Engine&) = delete;

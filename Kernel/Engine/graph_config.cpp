@@ -37,12 +37,12 @@ std::vector<std::string_view> fields(std::string_view line) {
     }
     invalid("empty graph record or trailing space");
 }
-void validate(const GraphConfig& graph) {
+void validate(const GraphConfig& graph,const ClockDomains& clocks) {
     if (graph.sources.empty() || graph.nodes.empty() || graph.sources.size()>limit || graph.nodes.size()>limit)
         invalid("invalid graph size");
     std::set<uint32_t> sources;
     for (const auto& s:graph.sources)
-        if (!s.stream || s.domain<AS_CLOCK_AIRPODS || s.domain>AS_CLOCK_AIRCRAFT ||
+        if (!s.stream || !clocks.contains(s.domain) ||
             !validPort(s.port) || !sources.insert(s.stream).second)
             invalid("invalid or duplicate source");
     std::set<std::string> nodes;
@@ -76,6 +76,9 @@ void word(std::string& out,const std::string& s) { out+=" ";out+=s; }
 } // namespace
 
 GraphConfig parseGraph(std::string_view document) {
+    return parseGraph(document,ClockDomains{});
+}
+GraphConfig parseGraph(std::string_view document,const ClockDomains& clocks) {
     if (document.size()>max_document || document.substr(0,header.size())!=header ||
         document.size()<=header.size() || document[header.size()]!='\n')
         invalid("unsupported graph version or oversized document");
@@ -104,12 +107,15 @@ GraphConfig parseGraph(std::string_view document) {
             graph.nodes.push_back(std::move(node));
         } else invalid("unknown graph record type");
     }
-    validate(graph);
+    validate(graph,clocks);
     return graph;
 }
 
 std::string serializeGraph(const GraphConfig& graph) {
-    validate(graph);
+    return serializeGraph(graph,ClockDomains{});
+}
+std::string serializeGraph(const GraphConfig& graph,const ClockDomains& clocks) {
+    validate(graph,clocks);
     auto copy=graph;
     std::sort(copy.sources.begin(),copy.sources.end(),[](const auto& a,const auto& b){return a.stream<b.stream;});
     std::sort(copy.nodes.begin(),copy.nodes.end(),[](const auto& a,const auto& b){return a.name<b.name;});
@@ -135,7 +141,12 @@ std::string serializeGraph(const GraphConfig& graph) {
 
 std::unique_ptr<Engine> startGraph(const GraphConfig& graph, const std::vector<GraphImplementation>& registry,
                                    Limits limits, ASResourceGovernor* shared, const std::vector<Device>& adapters) {
-    validate(graph);
+    return startGraph(graph,registry,limits,shared,adapters,ClockDomains{});
+}
+std::unique_ptr<Engine> startGraph(const GraphConfig& graph,const std::vector<GraphImplementation>& registry,
+                                   Limits limits,ASResourceGovernor* shared,const std::vector<Device>& adapters,
+                                   const ClockDomains& clocks) {
+    validate(graph,clocks);
     if (registry.size()>256) invalid("graph registry is too large");
     std::map<std::pair<std::string,uint32_t>,const GraphImplementation*> available;
     for (const auto& item:registry)
@@ -154,7 +165,7 @@ std::unique_ptr<Engine> startGraph(const GraphConfig& graph, const std::vector<G
     for (const auto& adapter:adapters)
         if (!devices.emplace(adapter.stream,&adapter).second)
             invalid("duplicate adapter");
-    auto engine=std::make_unique<Engine>(limits,shared);
+    auto engine=std::make_unique<Engine>(limits,shared,clocks);
     for (const auto& s:graph.sources) {
         if (adapters.empty()) {
             if (!engine->attach({s.stream,s.domain,s.port.kind,{},{},{},s.port}))
