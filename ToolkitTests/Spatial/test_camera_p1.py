@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 try:
     import numpy as np
     from scipy.spatial.transform import Rotation
@@ -62,6 +63,42 @@ class CameraTests(unittest.TestCase):
                        dict(extrinsics=self.ext[:2]),dict(tracks=np.zeros_like(uv))]:
             with self.assertRaises(ValueError):
                 solve(**{**self.args,'tracks':uv,**change})
+
+    def test_sparse_solver_preserves_result_with_fewer_residual_calls(self):
+        from scipy.optimize import least_squares
+
+        times = 1 + np.arange(6)*50_000_000
+        imu_ns = 1 + np.arange(26)*10_000_000
+        ext = np.repeat(np.eye(4)[None],6,axis=0)
+        body = ext.copy()
+        body[:, 0, 3] = .01*np.arange(6)
+        body[:, :3, :3] = Rotation.from_rotvec(np.c_[np.zeros((6,2)), np.radians(np.arange(6))]).as_matrix()
+        imu = np.tile([0., 0., 9.80665, 0., 0., np.radians(20)], (len(imu_ns),1))
+        uv = self.project(body) + np.random.default_rng(47).normal(0., .1, (6, 48, 2))
+        args = {**self.args, 'tracks': uv, 'velocity': [.2, 0., 0.], 'times': times,
+                'imu_ns': imu_ns, 'imu': imu, 'extrinsics': ext, 'uncertainty_ns': [100]*6}
+        counts = []
+        def run(dense):
+            def optimize(fn, x0, **kwargs):
+                calls = 0
+                def count(x):
+                    nonlocal calls
+                    calls += 1
+                    return fn(x)
+                if dense:
+                    kwargs.pop('jac_sparsity')
+                    kwargs.pop('tr_options')
+                fit = least_squares(count, x0, **kwargs)
+                counts.append(calls)
+                return fit
+            with patch('aerospatial_tools.feature_window.least_squares', side_effect=optimize):
+                return solve(**args)
+
+        dense, sparse = run(True), run(False)
+        np.testing.assert_allclose(sparse.bodies, dense.bodies, atol=1e-5)
+        np.testing.assert_allclose(sparse.bias, dense.bias, atol=1e-5)
+        self.assertAlmostEqual(sparse.pixel_rms, dense.pixel_rms, places=5)
+        self.assertLess(counts[1], counts[0])
 
     def fixture(self):
         image = np.random.default_rng(2).integers(0,256,(120,160),np.uint8)

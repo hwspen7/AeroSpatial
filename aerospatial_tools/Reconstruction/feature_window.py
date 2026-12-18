@@ -7,6 +7,7 @@ IMU samples are right-end interval averages on a common clock.
 from dataclasses import dataclass
 import numpy as np
 from scipy.optimize import least_squares
+from scipy.sparse import lil_matrix
 from scipy.spatial.transform import Rotation
 from aerospatial_tools.visual_inertial import _transform, _vector
 
@@ -55,6 +56,22 @@ def preintegrate(stamps, imu, start, end, bias):
     base = integrate(bias)
     jac = np.column_stack([(integrate(bias+d)-base)*1e5 for d in np.eye(6)*1e-5])
     return base, jac, (end-start)*1e-9
+
+
+def _jacobian_structure(edges, points):
+    # Row layout follows residual(): bias prior; one inertial block per
+    # interval; one pixel block per non-anchor camera. A pixel depends only
+    # on that camera's position and rotation, not velocity or another pose.
+    state_size = 9*edges
+    graph = lil_matrix((6+state_size+2*points*edges, state_size+6), dtype=bool)
+    graph[:6, state_size:] = True
+    for i in range(edges):
+        imu = slice(6+9*i, 6+9*(i+1))
+        graph[imu, 9*max(0, i-1):9*(i+1)] = True
+        graph[imu, state_size:] = True
+        px = slice(6+state_size+2*points*i, 6+state_size+2*points*(i+1))
+        graph[px, 9*i:9*i+6] = True
+    return graph.tocsr()
 
 
 def solve(times, tracks, depths, k, extrinsics, imu_ns, imu, anchor, velocity, bias,
@@ -115,7 +132,12 @@ def solve(times, tracks, depths, k, extrinsics, imu_ns, imu, anchor, velocity, b
         errors.append(pixels(poses).ravel())
         return np.concatenate(errors)
 
-    result = least_squares(residual, np.r_[guess,prior], loss='soft_l1', max_nfev=50, x_scale='jac')
+    # Use the bounded dependency graph to avoid recomputing unrelated pixel
+    # and inertial residuals for every parameter perturbation.
+    structure = dict(jac_sparsity=_jacobian_structure(len(increments),len(z)),
+                     tr_options={'atol':1e-9,'btol':1e-9}) if len(increments)>2 else {}
+    result = least_squares(residual, np.r_[guess,prior], loss='soft_l1', max_nfev=50, x_scale='jac',
+                           **structure)
     bodies, velocities, bias = unpack(result.x)
     dist = np.linalg.norm(pixels(bodies),axis=2)
     mask = np.all(dist <= 3,axis=0)

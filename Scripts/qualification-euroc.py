@@ -1,0 +1,115 @@
+"""Bounded, ground-truth-initialized EuRoC ASL stereo/IMU qualification.
+
+Run with the mapping extra and PyYAML installed. No dataset is fetched by
+this script. This measures short snippets, not full-length drift or live
+latency. Archived exposures are used as virtual receipts.
+"""
+from pathlib import Path
+import argparse,csv,json,time
+import numpy as np, cv2, yaml
+from scipy.spatial.transform import Rotation,Slerp
+from aerospatial_tools.camera_replay import tracks
+from aerospatial_tools.stereo_depth import rectified_depth
+from aerospatial_tools.incremental_vio import IncrementalVIO,CalibratedFrame
+
+def read(root,name):
+    with (root/name).open() as stream:
+        return [(int(row[0]),row[1:]) for row in csv.reader(stream) if row and not row[0].startswith('#')]
+def cam(root,name):
+    data=yaml.safe_load((root/name/'sensor.yaml').read_text())
+    if (data.get('camera_model'), data.get('distortion_model')) != ('pinhole', 'radial-tangential'):
+        raise ValueError('expected EuRoC pinhole radial-tangential calibration')
+    intr=data['intrinsics'];k=np.array([[intr[0],0.,intr[2]],[0.,intr[1],intr[3]],[0.,0.,1.]])
+    return k,np.array(data['distortion_coefficients']),np.array(data['T_BS']['data']).reshape(4,4),tuple(data['resolution'])
+def main():
+    ap=argparse.ArgumentParser();ap.add_argument('dataset',type=Path);ap.add_argument('starts',type=int,nargs='+')
+    ap.add_argument('--max-rmse-m',type=float,default=.03)
+    a=ap.parse_args()
+    if any(i<0 for i in a.starts) or not 0<a.max_rmse_m<1:
+        ap.error('use nonnegative frame starts and a finite positive error limit below 1 m')
+    root=a.dataset;cv2.setNumThreads(1)
+    k,d,l,size=cam(root,'cam0');k2,d2,r,size2=cam(root,'cam1')
+    if size != size2:
+        raise ValueError('mismatched stereo image dimensions')
+    imu_calibration=yaml.safe_load((root/'imu0/sensor.yaml').read_text())
+    if not np.allclose(np.array(imu_calibration['T_BS']['data']).reshape(4,4),np.eye(4),atol=1e-6,rtol=0):
+        raise ValueError('this benchmark expects the EuRoC IMU in the body frame')
+    right_from_left=np.linalg.inv(r)@l
+    r0,r1,p0,p1,_,_,_=cv2.stereoRectify(k,d.reshape(1,-1),k2,d2.reshape(1,-1),size,right_from_left[:3,:3].copy(),right_from_left[:3,3].copy().reshape(3,1),
+                                        flags=cv2.CALIB_ZERO_DISPARITY,alpha=0)
+    maps=[cv2.initUndistortRectifyMap(kk,dd,rr,pp,size,cv2.CV_32FC1)
+          for kk,dd,rr,pp in [(k,d,r0,p0),(k2,d2,r1,p1)]]
+    kin=[p0[0,0],p0[1,1],p0[0,2],p0[1,2]]
+    baseline=-p1[0,3]/p1[0,0]
+    if not .005 <= baseline <= 2:
+        raise ValueError('calibrated camera baseline is invalid')
+    rect=np.eye(4);rect[:3,:3]=r0.T
+    ext=l@rect
+    rows=[read(root,f'cam{i}/data.csv') for i in (0,1)]
+    rawimu=read(root,'imu0/data.csv'); rawgt=read(root,'state_groundtruth_estimate0/data.csv')
+    passed=True
+    for start in a.starts:
+        if any(start+11>len(stream) for stream in rows):
+            raise ValueError('selected window is outside the synchronized camera data')
+        origin=rows[0][start][0]-2_000_000_000
+        left=rows[0][start:start+11]; right=rows[1][start:start+11]
+        stamp=np.array([s-origin for s,_ in left],np.int64)
+        if [s for s,_ in left] != [s for s,_ in right]:
+            raise ValueError('unsynchronized camera rows')
+        gtpart=[(s-origin,v) for s,v in rawgt if 0 < s-origin < 4_000_000_000]
+        gt_ts=np.array([s for s,_ in gtpart],np.int64)
+        ground=np.array([v for _,v in gtpart],float)
+        if len(gt_ts)<2 or gt_ts[0]>stamp[0] or gt_ts[-1]<stamp[-1] or np.any(np.diff(gt_ts)<=0):
+            raise ValueError('missing or unordered independent ground-truth coverage')
+        i0=max(0,np.searchsorted(gt_ts,stamp[0])-1)
+        i1=np.searchsorted(gt_ts,stamp[-1])+1
+        if np.any(np.diff(gt_ts[i0:i1])>20_000_000):
+            raise ValueError('independent ground truth is not dense enough for the selected window')
+        # Float conversion happens only after subtracting the integer origin.
+        p=np.stack([np.interp(stamp,gt_ts,ground[:,i]) for i in range(3)],axis=1)
+        quaternion=ground[:,[4,5,6,3]]
+        rotations=Slerp(gt_ts.astype(float),Rotation.from_quat(quaternion))(stamp.astype(float)).as_matrix()
+        first=np.eye(4);first[:3,3]=p[0];first[:3,:3]=rotations[0]
+        # Ground truth initializes only the first pose, velocity and bias.
+        initial=np.array([np.interp(stamp[0],gt_ts,ground[:,i]) for i in range(7,16)])
+        imu=[(s-origin,v) for s,v in rawimu if stamp[0]-20_000_000 <= s-origin <= stamp[-1]+20_000_000]
+        it=np.array([s for s,_ in imu],np.int64)
+        data=np.array([v for _,v in imu],float)[:,[3,4,5,0,1,2]]
+        # Dataset samples are instantaneous. Approximate right-end interval means
+        # by trapezoid endpoints rather than passing a future sample as a mean.
+        data[1:]=(data[1:]+data[:-1])*.5
+        frames=[]; measurements=[]
+        for i in range(len(stamp)):
+            pics=[cv2.remap(cv2.imread(str(root/f'cam{cam}/data'/name[0]),cv2.IMREAD_GRAYSCALE),
+                           *maps[cam],cv2.INTER_LINEAR)
+                  for cam,(_,name) in enumerate((left[i],right[i]))]
+            t=time.perf_counter()
+            depth=rectified_depth(*pics,fx=kin[0],baseline_m=baseline)
+            measurements.append(dict(depth_ms=(time.perf_counter()-t)*1000,valid_depth=int(np.isfinite(depth).sum())))
+            frames.append(CalibratedFrame(int(stamp[i]),int(stamp[i]),200_000,pics[0],ext,depth))
+        e=IncrementalVIO(kin,frames[0],first,initial[:3],initial[[6,7,8,3,4,5]],tracks)
+        truth=np.repeat(np.eye(4)[None],len(p),axis=0);truth[:,:3,:3]=rotations;truth[:,:3,3]=p
+        truth=np.linalg.inv(first@ext)@truth@ext
+        poses=[np.eye(4)]; batches=[]; failure=None
+        for i in range(1,len(frames),5):
+            then=time.perf_counter()
+            try:
+                out,diag=e.advance(frames[i:i+5],it,data)
+                poses.extend(out);batches.append(dict(n=len(out),inliers=diag.inliers,pixel_rms=diag.pixel_rms,elapsed_ms=(time.perf_counter()-then)*1000))
+            except ValueError as exc:
+                failure=str(exc);break
+        err=np.linalg.norm(np.array(poses)[1:,:3,3]-truth[1:len(poses),:3,3],axis=1)
+        rmse=float(np.sqrt((err**2).mean())) if len(err) else None
+        success=failure is None and len(err)==len(frames)-1 and rmse is not None and rmse<=a.max_rmse_m
+        passed=passed and success
+        print(json.dumps(dict(passed=success, rmse_limit_m=a.max_rmse_m, format='EuRoC ASL',start=start,start_ns=left[0][0],
+                  count=len(poses)-1,total=len(frames)-1,baseline=baseline,travel_m=float(np.linalg.norm(p[-1]-p[0])),
+                  world_error_m=rmse,
+                  worst_m=float(err.max()) if len(err) else None,fail=failure,batches=batches,
+                  median_depth_ms=float(np.median([m['depth_ms'] for m in measurements])),
+                  min_depth_pixels=min(m['valid_depth'] for m in measurements)),allow_nan=False),flush=True)
+    return 0 if passed else 1
+
+
+if __name__=='__main__':
+    raise SystemExit(main())
