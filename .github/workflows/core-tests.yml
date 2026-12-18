@@ -148,6 +148,7 @@ jobs:
           cmake -S Examples/Consumer -B build-consumer "-DCMAKE_PREFIX_PATH=$env:RUNNER_TEMP/sdk"
           cmake --build build-consumer --config Release
           ctest --test-dir build-consumer -C Release --output-on-failure
+          ctest --test-dir build-consumer -C Release --output-on-failure --no-tests=error -R "^installed_graph_c$" --repeat until-fail:100
 
   native-sanitizer:
     name: Native memory safety

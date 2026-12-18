@@ -122,6 +122,48 @@ static int test_imu_bracket(void) {
     return 0;
 }
 
+/* A real host reduction over a deterministic workload exercises positive
+   elapsed time independently of the single-copy clock quantization. */
+static int reduce_for_profile(void *context,const double *const *inputs,const size_t *lengths,
+                              size_t count,double *out,size_t output_count) {
+    (void) context;
+    const uint32_t terms=131072;
+    if (count!=1 || lengths[0]!=3 || output_count!=3) return 0;
+    const uint64_t offset=(uint64_t) inputs[0][0];
+    volatile uint64_t sum=0;
+    for (uint32_t n=0;n<terms;++n) sum+=offset+n;
+    out[0]=(double)sum;
+    out[1]=inputs[0][1];
+    out[2]=inputs[0][2];
+    return 1;
+}
+
+static int test_measured_graph_profile(void) {
+    const char manifest[]="AeroSpatialGraph 1\nsource 1 2 6 3 6 17 1\nnode measure reduce 1 0 0\n";
+    const ASGraphPortV1 port={6,3,6,17,1};
+    const ASGraphHostModuleV1 module={"reduce",6,1,AS_GRAPH_HOST_SOURCE_V1,&port,1,port,
+                                     NULL,NULL,NULL,reduce_for_profile};
+    ASGraphV1 *graph=NULL;
+    CHECK(as_graph_open_host_v1(manifest,sizeof manifest-1,&module,1,1000000000,&graph)==AS_GRAPH_OK_V1);
+    const ASGraphStampV1 input_stamp={1,2,1,1000000,1000000,1000001,1};
+    const double input[3]={3.,17.,25.};
+    double output[3]={0};
+    ASGraphStampV1 output_stamp={0};
+    ASGraphPortV1 actual={0};
+    uint64_t state=0;
+    CHECK(as_graph_push_v1(graph,&input_stamp,&port,input,3)==AS_GRAPH_OK_V1);
+    CHECK(as_graph_read_v1(graph,"measure",7,0,&output_stamp,&actual,output,3,&state)==AS_GRAPH_OK_V1);
+    const uint64_t terms=UINT64_C(131072);
+    const uint64_t expected=terms*(terms-1)/2+3*terms;
+    CHECK(output[0]==(double)expected && output[1]==17. && output[2]==25.);
+    ASRuntimeReport report={0};
+    CHECK(as_graph_profile_v1(graph,"measure",7,&report)==AS_GRAPH_OK_V1);
+    CHECK(report.samples==1 && report.breaches==0 && report.maximum_ns>0);
+    CHECK(report.maximum_ns<=report.p95_upper_ns && report.p95_upper_ns==report.p99_upper_ns);
+    as_graph_close_v1(graph);
+    return 0;
+}
+
 int main(void) {
     const char manifest[] = "AeroSpatialGraph 1\nsource 1 2 6 3 6 17 1\n"
                             "node a input 1 0 0\nnode b relay 1 0 1 a\n";
@@ -149,7 +191,10 @@ int main(void) {
     CHECK(actual.frame_id==17 && out.sequence==1 && output[2]==3 && output[3]==-1 && state==stamp.mapped_ns);
     ASRuntimeReport graph_profile={0};
     CHECK(as_graph_profile_v1(a,"b",1,&graph_profile)==AS_GRAPH_OK_V1);
-    CHECK(graph_profile.samples==1 && graph_profile.maximum_ns>0 && graph_profile.p95_upper_ns<=graph_profile.p99_upper_ns);
+    /* A single copy may take less than one native timer tick. */
+    CHECK(graph_profile.samples==1 && graph_profile.breaches==0);
+    CHECK(graph_profile.maximum_ns<=graph_profile.p95_upper_ns &&
+          graph_profile.p95_upper_ns==graph_profile.p99_upper_ns);
     CHECK(as_graph_profile_v1(a,"missing",7,&graph_profile)==AS_GRAPH_INVALID_V1);
     CHECK(graph_profile.samples==1); /* On a rejected read the caller buffer is unchanged. */
 
@@ -172,5 +217,6 @@ int main(void) {
     as_graph_close_v1(NULL);
     const int host=test_host_registry();
     const int parents=host ? host : test_host_parent_order();
-    return parents ? parents : test_imu_bracket();
+    const int bracket=parents ? parents : test_imu_bracket();
+    return bracket ? bracket : test_measured_graph_profile();
 }
