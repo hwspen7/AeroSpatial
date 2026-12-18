@@ -138,12 +138,19 @@ def _resume(payload):
     return estimator, schema, scale, calibration, exposure
 
 
-def serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_ns=None, ready_event=False, allow_reset=False, checkpoint=None):
+def serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_ns=None,
+          max_precommit_ns=None, ready_event=False, allow_reset=False, checkpoint=None):
     """Consume one local filename per line; emit one result before reading the next."""
     if max_service_ns is not None and (type(max_service_ns) is not int or not 0 < max_service_ns <= 60_000_000_000):
         raise ValueError('invalid service budget')
     if checkpoint is not None and max_service_ns is not None:
         raise ValueError('durable checkpoint cannot be combined with a bounded service deadline')
+    if max_precommit_ns is not None:
+        if checkpoint is None:
+            raise ValueError('durable precommit budget requires a checkpoint')
+        if type(max_precommit_ns) is not int or not 0 < max_precommit_ns <= 60_000_000_000:
+            raise ValueError('invalid durable precommit budget')
+    budget = max_precommit_ns if checkpoint is not None else max_service_ns
     recovered = checkpoint.load() if checkpoint is not None else None
     if recovered is None:
         estimator, schema, scale, calibration, last_exposure = _open_segment(initial)
@@ -178,7 +185,7 @@ def serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_ns
         name = line.strip()
         if not name:
             continue
-        deadline = None if max_service_ns is None else perf_counter_ns()+max_service_ns
+        deadline = None if budget is None else perf_counter_ns()+budget
         try:
             if name.startswith('reset:'):
                 if not allow_reset:
@@ -192,27 +199,28 @@ def serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_ns
                               calibration=candidate[3], anchor_exposure_ns=str(candidate[4]),
                               frame='first-sensor-meters')
                 if checkpoint is not None:
-                    generation = checkpoint.commit(generation, _checkpoint(candidate[0],candidate[3]), result)
+                    generation = checkpoint.commit(generation, _checkpoint(candidate[0],candidate[3]),
+                                                   result, deadline_ns=deadline)
                 estimator, schema, scale, calibration, last_exposure = candidate
                 segment += 1
-                print(json.dumps(result, allow_nan=False), file=output, flush=True)
-                continue
-            with _archive(_file(inbox, name), schema) as data:
-                frames = read_frames(data, 1, 5)
-                run_calibration = np.asarray(data['calibration'])
-                if run_calibration.shape or run_calibration.dtype.kind != 'U' or str(run_calibration) != calibration:
-                    raise ValueError('camera stream calibration changed')
-                trial = estimator if checkpoint is None else copy(estimator)
-                poses, evidence = trial.advance(frames, data['imu_ns'], data['imu'],
-                                                    max_compute_ns=max_compute_ns, deadline_ns=deadline)
-            result = dict(batch=name, status='accepted', scale=scale, calibration=calibration, segment=segment,
-                          frame='first-sensor-meters', pose_matrices=poses.tolist(),
-                          exposure_ns=[str(int(f.exposure_ns)) for f in frames],
-                          inliers=evidence.inliers, pixel_rms=evidence.pixel_rms)
-            if checkpoint is not None:
-                generation = checkpoint.commit(generation, _checkpoint(trial,calibration), result)
-                estimator = trial
-            last_exposure = int(frames[-1].exposure_ns)
+            else:
+                with _archive(_file(inbox, name), schema) as data:
+                    frames = read_frames(data, 1, 5)
+                    run_calibration = np.asarray(data['calibration'])
+                    if run_calibration.shape or run_calibration.dtype.kind != 'U' or str(run_calibration) != calibration:
+                        raise ValueError('camera stream calibration changed')
+                    trial = estimator if checkpoint is None else copy(estimator)
+                    poses, evidence = trial.advance(frames, data['imu_ns'], data['imu'],
+                                                        max_compute_ns=max_compute_ns, deadline_ns=deadline)
+                result = dict(batch=name, status='accepted', scale=scale, calibration=calibration, segment=segment,
+                              frame='first-sensor-meters', pose_matrices=poses.tolist(),
+                              exposure_ns=[str(int(f.exposure_ns)) for f in frames],
+                              inliers=evidence.inliers, pixel_rms=evidence.pixel_rms)
+                if checkpoint is not None:
+                    generation = checkpoint.commit(generation, _checkpoint(trial,calibration),
+                                                   result, deadline_ns=deadline)
+                    estimator = trial
+                last_exposure = int(frames[-1].exposure_ns)
         except (ValueError, KeyError, OSError, EOFError, BadZipFile, CompressionError) as exc:
             result = dict(batch=name, status='rejected', reason=str(exc))
         print(json.dumps(result, allow_nan=False), file=output, flush=True)
@@ -224,6 +232,8 @@ def main():
     parser.add_argument('inbox', type=Path)
     parser.add_argument('--max-compute-ms', type=int, help='reject late pose batches without advancing state')
     parser.add_argument('--max-service-ms', type=int, help='include archive loading in the pose commit deadline')
+    parser.add_argument('--max-precommit-ms', type=int,
+                        help='durable admission budget through staging; excludes final storage sync and output')
     parser.add_argument('--ready-event', action='store_true', help='emit initialization acknowledgement')
     parser.add_argument('--allow-explicit-reset', action='store_true',
                         help='accept a reset:filename.npz request containing a new calibrated anchor')
@@ -235,6 +245,9 @@ def main():
         parser.error('compute budget must be between 1 and 60000 ms')
     if args.max_service_ms is not None and not 1 <= args.max_service_ms <= 60000:
         parser.error('service budget must be between 1 and 60000 ms')
+    if args.max_precommit_ms is not None:
+        if args.checkpoint is None or not 1 <= args.max_precommit_ms <= 60000:
+            parser.error('--max-precommit-ms requires --checkpoint and must be between 1 and 60000')
     if not 1 <= args.opencv_threads <= 16:
         parser.error('OpenCV thread count must be between 1 and 16')
     if not args.inbox.is_dir():
@@ -243,7 +256,8 @@ def main():
     cv2.setNumThreads(args.opencv_threads)
     options = dict(ready_event=args.ready_event, allow_reset=args.allow_explicit_reset,
                    max_compute_ns=None if args.max_compute_ms is None else args.max_compute_ms*1_000_000,
-                   max_service_ns=None if args.max_service_ms is None else args.max_service_ms*1_000_000)
+                   max_service_ns=None if args.max_service_ms is None else args.max_service_ms*1_000_000,
+                   max_precommit_ns=None if args.max_precommit_ms is None else args.max_precommit_ms*1_000_000)
     if args.checkpoint is None:
         serve(args.initial, args.inbox, sys.stdin, sys.stdout, **options)
     else:

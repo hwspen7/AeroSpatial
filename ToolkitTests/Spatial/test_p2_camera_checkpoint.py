@@ -10,6 +10,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 
 try:
     import cv2
@@ -118,7 +119,7 @@ class FailedPipe:
     def write(self,message):
         os._exit(91)
 with CameraCheckpoint(Path(sys.argv[3])) as db:
-    serve(Path(sys.argv[1]),Path(sys.argv[2]),io.StringIO('one.npz\\n'),FailedPipe(),checkpoint=db)
+    serve(Path(sys.argv[1]),Path(sys.argv[2]),io.StringIO('one.npz\\n'),FailedPipe(),checkpoint=db,max_precommit_ns=5_000_000_000)
 '''
         child=subprocess.run([sys.executable,'-c',script,str(self.initial),str(self.root),str(self.state)],timeout=30)
         self.assertEqual(child.returncode,91)
@@ -141,7 +142,8 @@ with CameraCheckpoint(Path(sys.argv[3])) as db:
                             checkpoint._db.execute('DROP TRIGGER fail_checkpoint')
                     return super().readline(*args)
             out=io.StringIO()
-            serve(self.initial,self.root,Feed('one.npz\none.npz\n'),out,checkpoint=checkpoint)
+            serve(self.initial,self.root,Feed('one.npz\none.npz\n'),out,checkpoint=checkpoint,
+                  max_precommit_ns=5_000_000_000)
             bad, good=map(json.loads,out.getvalue().splitlines())
             self.assertEqual(bad['status'],'rejected')
             self.assertEqual(good['status'],'accepted')
@@ -222,3 +224,134 @@ with CameraCheckpoint(Path(sys.argv[3])) as db:
         self.assertEqual(denied.returncode,2)
         self.assertIn('bounded service deadline',denied.stderr)
         self.assertFalse(self.state.exists())
+
+    def run_timed(self, checkpoint, requests, *, reset=False, output=None):
+        out = io.StringIO() if output is None else output
+        now = [1_000_000_000]
+        # Deterministic shared monotonic clock across host, solver and journal.
+        tick = lambda: now[0]
+        def read(*args):
+            now[0] = 1_000_000_000
+            return requests.readline(*args)
+        class Source:
+            def readline(self, *args):
+                return read(*args)
+        source = Source()
+        return now, out, lambda: self._serve_timed(checkpoint, source, out, tick, reset)
+
+    def _serve_timed(self, checkpoint, source, out, tick, reset):
+        with (patch('aerospatial_tools.camera_stream.perf_counter_ns', tick),
+              patch('aerospatial_tools.incremental_vio.perf_counter_ns', tick),
+              patch('aerospatial_tools.camera_checkpoint.perf_counter_ns', tick)):
+            serve(self.initial, self.root, source, out, allow_reset=reset,
+                  checkpoint=checkpoint, max_precommit_ns=20_000_000)
+
+    def test_staged_pose_timeout_rolls_back_disk_and_memory_then_exact_retry(self):
+        baseline = self.run_worker('one.npz\ntwo.npz\n', False)
+        with CameraCheckpoint(self.state) as state:
+            outer = self
+            class Feed(io.StringIO):
+                count = 0
+                def readline(inner, *args):
+                    inner.count += 1
+                    if inner.count == 2:
+                        outer.assertIsNone(state.load())
+                        state._db.set_trace_callback(None)
+                    return super().readline(*args)
+            now, out, run = self.run_timed(state, Feed('one.npz\none.npz\ntwo.npz\n'))
+            def expire_after_insert(sql):
+                if sql.startswith('INSERT OR REPLACE'):
+                    now[0] += 21_000_000
+            state._db.set_trace_callback(expire_after_insert)
+            run()
+            late, first, second = map(json.loads,out.getvalue().splitlines())
+            self.assertRegex(late['reason'], 'precommit budget')
+            self.assertEqual(late['status'], 'rejected')
+            self.assert_equal_pose(first, baseline[1])
+            self.assert_equal_pose(second, baseline[2])
+            self.assertEqual(state.load()[0], 2)
+
+    def test_expired_reset_preserves_existing_calibration_generation_and_segment(self):
+        self.run_worker('one.npz\n')
+        baseline = self.run_worker('one.npz\ntwo.npz\nreset:new.npz\nthree.npz\n', False)
+        with CameraCheckpoint(self.state) as state:
+            before = state.load()
+            outer = self
+            class Feed(io.StringIO):
+                count = 0
+                def readline(inner, *args):
+                    inner.count += 1
+                    if inner.count == 2:
+                        outer.assertEqual(state.load(), before)
+                        state._db.set_trace_callback(None)
+                    return super().readline(*args)
+            now, out, run = self.run_timed(state,
+                Feed('reset:new.npz\ntwo.npz\nreset:new.npz\nthree.npz\n'), reset=True)
+            def expire_after_insert(sql):
+                if sql.startswith('INSERT OR REPLACE'):
+                    now[0] += 21_000_000
+            state._db.set_trace_callback(expire_after_insert)
+            run()
+            late, prior, reset, nxt = map(json.loads,out.getvalue().splitlines())
+            self.assertRegex(late['reason'], 'precommit budget')
+            self.assert_equal_pose(prior, baseline[2])
+            self.assertEqual((reset['status'],reset['segment'],reset['calibration']), ('reset',2,'v2'))
+            self.assert_equal_pose(nxt, baseline[4])
+            self.assertEqual(state.load()[0], 4)
+
+    def test_elapsed_during_final_commit_is_not_a_rejection_even_when_pipe_breaks(self):
+        self.run_worker('one.npz\n')
+        class BrokenOnce(io.StringIO):
+            def write(inner, message):
+                if not inner.getvalue():
+                    super().write('pipe closed')
+                    raise BrokenPipeError('simulated pipe failure')
+                return super().write(message)
+        with CameraCheckpoint(self.state) as state:
+            now, out, run = self.run_timed(state, io.StringIO('reset:new.npz\n'), reset=True,
+                                          output=BrokenOnce())
+            def expire_during_commit(sql):
+                if sql == 'COMMIT':
+                    now[0] += 21_000_000
+            state._db.set_trace_callback(expire_during_commit)
+            with self.assertRaises(BrokenPipeError):
+                run()
+            self.assertEqual(out.getvalue(), 'pipe closed')  # No second write claiming rejection.
+        ready, old_reset, pose = self.run_worker('reset:new.npz\nthree.npz\n')
+        ack = ready['last_committed']
+        self.assertEqual((ready['checkpoint_generation'],ack['status'],ack['segment']), (2,'reset',2))
+        self.assertEqual(old_reset['status'], 'rejected')
+        self.assertEqual((pose['status'],pose['segment']), ('accepted',2))
+
+    def test_cli_precommit_budget_success_and_validation(self):
+        budget = ('--max-precommit-ms',5000)
+        for extra in (budget, ('--checkpoint',self.state,'--max-precommit-ms',0),
+                      ('--checkpoint',self.state,*budget,'--max-service-ms',5000)):
+            denied = subprocess.run(self.cli(*extra),input='',text=True,capture_output=True,timeout=15)
+            self.assertEqual(denied.returncode,2,denied.stderr)
+            self.assertFalse(self.state.exists())
+        child = subprocess.run(self.cli('--checkpoint',self.state,*budget),
+                               input='one.npz\nreset:new.npz\nthree.npz\n',text=True,
+                               capture_output=True,timeout=20,check=True)
+        self.assertEqual([json.loads(x)['status'] for x in child.stdout.splitlines()],
+                         ['ready','accepted','reset','accepted'])
+        ready, pose = self.run_worker('four.npz\n')
+        self.assertEqual((ready['checkpoint_generation'],pose['segment']), (3,2))
+
+    def test_write_lock_wait_budget_released_retry_keeps_generation(self):
+        self.run_worker('one.npz\n')
+        with CameraCheckpoint(self.state) as state, sqlite3.connect(self.state) as blocker:
+            previous = state.load()
+            blocker.execute('BEGIN IMMEDIATE')
+            now, out, run = self.run_timed(state, io.StringIO('two.npz\n'))
+            run()
+            rejected = json.loads(out.getvalue())
+            self.assertEqual(rejected['status'], 'rejected')
+            self.assertRegex(rejected['reason'], 'checkpoint commit failed')
+            self.assertEqual(state._db.execute('PRAGMA busy_timeout').fetchone(), (20,))
+            self.assertEqual(state.load(), previous)
+            blocker.rollback()
+            now, out, run = self.run_timed(state, io.StringIO('two.npz\n'))
+            run()
+            self.assertEqual(json.loads(out.getvalue())['status'], 'accepted')
+            self.assertEqual(state.load()[0], 2)
