@@ -6,12 +6,12 @@ hardware acceptance or show that every P2 requirement is complete.
 | Audit item | Delivered and checked in this pass | Still open |
 |---|---|---|
 | P2-01 | Native TemporalJoin: default one-to-one, optional bracketed linear IMU alignment for unequal rates, explicit watermark, bounded queues, and original source stamps. Native test and installed SDK consumer exercise both policies. | Connecting real production sensor adapters and using further sensor-specific policies. |
-| P2-02 | Opt-in typed source and parent/output edges: kind, component count, units, frame ID, and version. Startup rejects mismatches; runtime rejects a broken producer. A versioned graph manifest canonicalizes source/route order and resolves typed modules by host registry name and version. Test covers real push/poll, startup rollback, maximum-size DAG and invalid configuration. | Typed authoring bindings and editor beyond native C++; no implicit unit conversion. |
+| P2-02 | Opt-in typed source and parent/output edges: kind, component count, units, frame ID, and version. Startup rejects mismatches; runtime rejects a broken producer. A versioned graph manifest canonicalizes source/route order and resolves typed modules by host registry name and version. Test covers real push/poll, startup rollback, maximum-size DAG and invalid configuration. | The C/Python/Swift relay registry supports portable authoring; arbitrary native factories and graphical authoring remain host-side or open. No implicit unit conversion. |
 | P2-03 | Join buffers can reserve their fixed numeric observation payload from the same resource governor used by the core. Full queues apply explicit backpressure; tests cover release. | One budget for process RSS, GPU, device driver pools, third-party decoders and mapping. |
 | P2-04 | Host startup backend selection can explicitly fall back to an interface-compatible CPU implementation when a GPU/NPU probe is unavailable. Tests cover failure, thrown probes, incompatible contracts and unavailable CPU. The engine does not switch an already-running task silently. | Real backend scheduling, device-specific profiling and mobile power/thermal qualification. |
 | P2-05 | A reopened metric map can estimate a read-only recovery pose from independently associated known landmarks using a robust consensus gate. An explicit calibrated camera restart starts a distinct segment and cannot rewind time. | Automatic landmark search and relocalization, submap management, long-horizon drift and field recovery. |
 | P2-06 | Camera worker supports explicit segment reset and opt-in single-session durable restoration, including an acknowledgement committed before transmission. Separate tests cover process kill, uncommitted journal, failed writes, and equivalence of recovered depth/stereo poses. | Session discovery, encrypted retention controls and recovery from a damaged volume or physically lost device. |
-| P2-07 | Relocatable CMake consumer loads a manifest using the installed typed graph and join API. Existing C ABI remains unchanged; rebuild C++ clients against updated headers. | Stable C and cross-language authoring bindings for these APIs, plus a release compatibility matrix. |
+| P2-07 | Relocatable CMake consumer loads a manifest using the installed typed graph and join API. Additive C ABI 1.3 graph feature, an installed pure-C consumer, Python ctypes wrapper and a Swift facade; older C entry points are unchanged. | Exposing interpolation and custom registry factories across languages, plus distribution and a released-binary compatibility matrix. |
 | P2-08 | The versioned trajectory report supplies coverage, first divergence, error and sample latency; Studio imports the report locally and lets users scrub unmatched/matched rows and jump to first divergence. | Live profiler, map/trajectory synchronization based on independent registration, and graph editor. |
 
 ## Software acceptance vs. hardware qualification
@@ -27,8 +27,7 @@ For typed edges the host supplies a nonzero physical frame-registry ID and a
 nonzero schema version. Identical frame **labels** are not a calibration,
 and the application must not assign the same registry ID to different
 physical coordinate frames. Unannotated legacy graph edges retain their old
-behavior; a typed consumer cannot connect to an untyped producer. No change
-to the public C ABI is needed for existing C-only consumers.
+behavior; a typed consumer cannot connect to an untyped producer. Existing C consumers need no code changes; negotiate the added feature before opting into the graph interface.
 
 ### Native declarative graph
 
@@ -57,6 +56,24 @@ Unrecognized, duplicate or incompatible entries are rejected; no device
 or module starts before route validation. Serialization sorts sources,
 nodes and stream lists while preserving parent order. Use installed
 `Examples/Consumer` as a runnable example.
+
+### Versioned C and cross-language graph API
+
+With ABI major 1 and feature bit `AS_NATIVE_FEATURE_TYPED_GRAPH`, include
+`aerospatial_graph.h` or use `aerospatial_tools.graph_sdk.Graph` against
+the installed shared library. Swift package consumers can use
+`NativeTypedGraph`. The portable registry supports typed copy from a source,
+or typed copy from one parent; the host Native C++ registry still supports
+custom algorithm factories. A copy preserves port, units, frame and source
+timestamp. Unknown operations, schemas, clock records and excess buffer sizes
+fail without publishing a current result. Reading historical data is explicit.
+The C ABI reports result codes and never calls foreign callbacks. Call close
+only once and after other C operations finish. Free the input manifest and
+registry after open returns.
+
+See `Examples/Consumer/graph_c.c` for a clean installed-library C consumer
+and the Python and Swift tests for equivalent operations. The addition does
+not change any prior C structure or function signature.
 
 TemporalJoin is an intake primitive, not automatic graph fusion. Create it with
 one anchor port first and up to 15 other expected ports. Each producer
