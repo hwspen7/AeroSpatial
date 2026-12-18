@@ -293,7 +293,8 @@ async function renderDeviceStatus(epoch,signal){
   const names={current:'Device adapter connected',disconnected:'Device adapter disconnected',
     simulation:'Simulation source',waiting:'Waiting for a native device sample',stale:'Stale device sample',
     invalid:'Invalid device log',replayed:'Replayed or altered device sample',partial:'Incomplete device sample',
-    unavailable:'Device feed unavailable'};
+    'rotation-required':'Session history full · Start the viewer with trusted device enrollment',
+    unavailable:'Device feed unavailable or trusted enrollment invalid'};
   try{
     const response=await fetch('/api/device-diagnostics',{cache:'no-store',redirect:'error',signal});
     if(!response.ok)throw Error('device status unavailable');
