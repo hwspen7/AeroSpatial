@@ -21,7 +21,7 @@ not evidence that a physical device or damaged volume passed.
 | H-03 | Test kit ready; awaiting physical acceptance | Paired CPU/accelerator reports and independent real placement, power and thermal traces are checked with `Scripts/qualification-accelerator-trace.py`; blank template in `Fixtures/h03-accelerator-template.json`. Visible compute policy or simulation is not placement evidence. |
 | H-04 | Test kit ready; awaiting physical acceptance | `Scripts/qualification-passive-device.py airpods` checks independent orientation, mute/reconnect ordering and blinded per-direction outcomes; the empty AirPods template cannot pass. |
 | H-05 | Passive test kit ready; awaiting stationary evidence; powered performance not qualified | `Scripts/qualification-passive-device.py passive-camera` checks static metadata against independent observation, with zero output and stale updates. It never enables output or treats passive evidence as powered response. |
-| H-06 | Awaiting physical acceptance | iPhone runtime, heat, endurance, storage and interruptions. |
+| H-06 | Test kit ready; awaiting physical acceptance | `Scripts/qualification-passive-device.py iphone-endurance` checks a measured hour, thermal/battery/storage and durable continuity with three interruption classes. Simulator CI cannot supply that evidence. |
 
 P2-06 acceptance output before publishing: full Python suite `Ran 268 tests ... OK`; Linux CTest `100% tests passed out of 41`; independent software audit `50 passed / 0 failed`. GitHub Foundation and iOS reports are separate acceptance evidence.
 

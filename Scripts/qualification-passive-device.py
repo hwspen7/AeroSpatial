@@ -144,16 +144,89 @@ def audit_passive_camera(doc):
         problems.append('static observation exceeded five-degree error')
     return result(problems,**metrics)
 
+def audit_iphone_endurance(doc):
+    if not provenance(doc,'aerospatial.iphone-endurance/1'):
+        return result(['physical iPhone trace, commit and independent review required'])
+    if (type(doc.get('os_version')) is not str or not doc['os_version'].strip() or
+            doc.get('sustained_local_capture') is not True or
+            not number(doc.get('project_battery_budget_points'),1,30) or
+            not number(doc.get('project_rss_limit_mib'),1,4096) or
+            any(type(doc.get(k)) is not int or doc[k]!=0 for k in ('unexpected_exits','durable_corruptions'))):
+        return result(['capture, predeclared resource limits, or zero failure counters not established'])
+    rows=doc.get('observations')
+    if not isinstance(rows,list) or not 61<=len(rows)<=10000:
+        return result(['require at least 61 physical iPhone samples'])
+    stamps=[]
+    counters=[]
+    battery=[]
+    peak_rss=0.
+    min_free=None
+    problems=[]
+    for row in rows:
+        if (not isinstance(row,dict) or stamp(row.get('time_ns')) is None or
+                not number(row.get('battery_percent'),0,100) or
+                not number(row.get('rss_mib'),0.01,65536) or
+                type(row.get('free_bytes')) is not int or not 1<=row['free_bytes']<=2**52 or
+                type(row.get('durable_records')) is not int or not 0<=row['durable_records']<=2**52):
+            return result(['missing or malformed iPhone resource observation'])
+        t=stamp(row['time_ns'])
+        if stamps and not 0<t-stamps[-1]<=90*NS:
+            return result(['observation gap or timestamp regression'])
+        if counters and row['durable_records']<counters[-1]:
+            return result(['durable record counter regressed'])
+        if row.get('thermal_state') not in ('nominal','fair') or row.get('charging') is not False:
+            return result(['thermal state was not nominal/fair or device was charging'])
+        stamps.append(t)
+        counters.append(row['durable_records'])
+        battery.append(row['battery_percent'])
+        peak_rss=max(peak_rss,row['rss_mib'])
+        min_free=row['free_bytes'] if min_free is None else min(min_free,row['free_bytes'])
+    elapsed=(stamps[-1]-stamps[0])/NS
+    records=counters[-1]-counters[0]
+    discharge=max(0.,battery[0]-min(battery))
+    if elapsed<3600 or records<600:
+        problems.append('need a one-hour observation and at least 600 distinct durable records')
+    if peak_rss>doc['project_rss_limit_mib'] or discharge>doc['project_battery_budget_points']:
+        problems.append('RSS or battery use exceeded the predeclared project budget')
+    trials=doc.get('interruptions')
+    wanted={'background-return','process-relaunch','storage-denial'}
+    observed=set()
+    previous=stamps[0]
+    if not isinstance(trials,list) or not 3<=len(trials)<=12:
+        problems.append('need three or more distinct verified interruption trials')
+    else:
+        for row in trials:
+            if not isinstance(row,dict) or type(row.get('kind')) is not str or row['kind'] not in wanted:
+                problems.append('unrecognized interruption')
+                continue
+            begin,end=stamp(row.get('start_ns')),stamp(row.get('recovered_ns'))
+            if (begin is None or end is None or not previous<begin<end<=stamps[-1] or end-begin>30*NS
+                    or not valid_hash(row.get('before_sha256'),64)
+                    or row.get('before_sha256')!=row.get('recovered_sha256')
+                    or row.get('fresh_resume') is not True
+                    or any(type(row.get(k)) is not int or row[k]!=0 for k in ('duplicates','uncommitted_published'))):
+                problems.append('interruption lost checkpoint identity, published invalid data, or recovered late')
+                continue
+            previous=end
+            observed.add(row['kind'])
+        if observed!=wanted:
+            problems.append('background, relaunch and measured storage denial must each be verified')
+    return result(problems,duration_seconds=elapsed,fresh_durable_records=records,peak_rss_mib=peak_rss,
+                  battery_used_points=discharge,min_free_bytes=min_free,verified_interruption_kinds=sorted(observed))
+
+
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('kind',choices=('airpods','passive-camera'))
+    parser.add_argument('kind',choices=('airpods','passive-camera','iphone-endurance'))
     parser.add_argument('observations',type=Path)
     parser.add_argument('raw_log',type=Path)
     args=parser.parse_args()
     try:
         document=json.loads(_read_bytes(args.observations))
-        report=(audit_airpods if args.kind=='airpods' else audit_passive_camera)(document)
+        checks={'airpods':audit_airpods,'passive-camera':audit_passive_camera,
+                'iphone-endurance':audit_iphone_endurance}
+        report=checks[args.kind](document)
         with args.raw_log.open('rb') as raw:
             actual=hashlib.file_digest(raw,'sha256').hexdigest()
         if not isinstance(document,dict) or document.get('raw_log_sha256')!=actual:
