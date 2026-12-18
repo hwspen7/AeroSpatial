@@ -9,7 +9,7 @@ hardware acceptance or show that every P2 requirement is complete.
 | P2-02 | Opt-in typed source and parent/output edges: kind, component count, units, frame ID, and version. Startup rejects mismatches; runtime rejects a broken producer. A versioned graph manifest canonicalizes source/route order and resolves typed modules by host registry name and version. Test covers real push/poll, startup rollback, maximum-size DAG and invalid configuration. | The C/Python/Swift relay registry supports portable authoring; arbitrary native factories and graphical authoring remain host-side or open. No implicit unit conversion. |
 | P2-03 | Join buffers can reserve their fixed numeric observation payload from the same resource governor used by the core. Full queues apply explicit backpressure; tests cover release. | One budget for process RSS, GPU, device driver pools, third-party decoders and mapping. |
 | P2-04 | Host startup backend selection can explicitly fall back to an interface-compatible CPU implementation when a GPU/NPU probe is unavailable. Tests cover failure, thrown probes, incompatible contracts and unavailable CPU. The engine does not switch an already-running task silently. | Real backend scheduling, device-specific profiling and mobile power/thermal qualification. |
-| P2-05 | A reopened map supports known-landmark recovery and automatic read-only RGB-D search. A durable catalog partitions verified maps into overlapping cells, preserves independent session frames, and refuses ambiguous cross-session results. | Automatic live provisioning/alignment, candidate integration with live acquisition, incremental map updates, environmental change detection, and field accuracy. |
+| P2-05 | A reopened map supports known-landmark recovery and automatic read-only RGB-D search. A durable catalog partitions verified maps into overlapping cells, preserves independent session frames, and refuses ambiguous cross-session results. | Read-only alignment between two explicitly chosen snapshots is verified; automatic live provisioning, graph-wide alignment, incremental map updates, environmental change detection, and field accuracy remain open. |
 | P2-06 | Camera worker supports explicit segment reset and opt-in single-session durable restoration, including an acknowledgement committed before transmission. A precommit admission budget rolls back expired staged writes and resets without losing an acknowledgement after a durable commit. Tests cover process kill, write contention and failures, lost replies, and depth/stereo recovery parity. | Session discovery, encrypted retention controls and recovery from a damaged volume or physically lost device. |
 | P2-07 | Relocatable CMake consumer loads a manifest using the installed typed graph and join API. Additive C ABI 1.3 graph feature, an installed pure-C consumer, Python ctypes wrapper and a Swift facade; older C entry points are unchanged. | Exposing interpolation and custom registry factories across languages, plus distribution and a released-binary compatibility matrix. |
 | P2-08 | The versioned trajectory report supplies coverage, first divergence, error and sample latency; Studio imports the report locally and lets users scrub unmatched/matched rows and jump to first divergence. | Live profiler, map/trajectory synchronization based on independent registration, and graph editor. |
@@ -157,11 +157,28 @@ The implementation automatically divides each snapshot into metric cells,
 uses neighboring cells as overlap, and returns exactly one candidate only if
 all plausible results are consistent in the same session and coordinate
 frame. An unresolved strong alias can also block selection. Do not treat two
-session frames as interchangeable. The catalog does not align or merge maps,
+session frames as interchangeable. The catalog search does not implicitly align or merge maps,
 control a device, or commit a tracking reset. Software tests cover reopen
 without original map files, exact and noisy recovery, ambiguous scenes both
 within and across sessions, corrupted snapshots, capacity and concurrent
 revision changes. Field qualification remains separate.
+
+### Offline alignment of two session frames
+
+```sh
+python -m aerospatial_tools.submap_alignment catalog.sqlite3 --source first --target second
+```
+
+The output is a rigid metric transform `target_from_source` acting on
+homogeneous column vectors. It includes both session/frame IDs, snapshot checksums,
+calibration, consensus and held-out residual evidence. It only compares the two
+named snapshots with the same calibration, at most 8,192 verified landmarks per
+snapshot. It rejects insufficient overlap, strong repetitive evidence, scene
+geometry that does not fit a rigid transform, and a catalog revision during
+validation. Holdout pairs are selected independently of point geometry and are not
+used for the initial fit. No map, tracker, or catalog is modified. This is not
+automatic inter-session relocalization, a global frame graph, or a field accuracy
+claim; an operator must select the expected overlapping pair.
 
 ### Optional recoverable camera session
 
