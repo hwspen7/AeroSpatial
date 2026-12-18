@@ -739,16 +739,16 @@ remain unverified.
 
 | Audit item | State | Evidence |
 | --- | --- | --- |
-| Required focused suites reject missing coverage | 0 | Initial regression: 3 tests failed against the missing entry point. `audit-gate focused-test-enforcement` then ran 3/3 with no skips; missing SDK and missing module both returned nonzero. Exact candidate CI and clean regression pending. |
-| Retired map source refresh isolation | 0 | Real SQLite red run: 8 tests, 3 new cases failed before the fix. Green command `python -m unittest -v ToolkitTests.Storage.test_online_relocalization_and_merge ToolkitTests.DeveloperContracts.test_submap_refresh ToolkitTests.DeveloperContracts.test_submap_alignment ToolkitTests.DeveloperContracts.test_submap_catalog`: 37 tests, OK. Three new cases repeated ten times: 30/30. Exact candidate CI and clean regression pending. |
-| Clock domain parity across observation encodings | 0 | Added real SpatialBus regression covering live source clock, simulated host clock, and timestamp, quality and payload parity. Local `swift test --filter CompactHeadTests.testHeadClockAndQualityAgreeAcrossEncodings` exited 127 (toolchain absent); hosted Swift and clean regression required. |
-| Studio session rotation | 0 | `audit-gate studio-session-rotation` exercises 515 sequential sessions and rejects replay and invalid or unreadable enrollment. Exact candidate CI and clean regression pending. |
-| Exact project notice in distributed SDK | 0 | Archive gates compare extracted notice bytes and manifest digest with the pinned source Git blob. Built host assets and exact candidate CI pending. |
-| macOS SDK deployment minimum | 0 | Previously staged two dylibs declare minimum 26.0.0; suite now rejects that minimum and malformed/non-macOS commands and validates the approved 13.0 minimum before use. Packaging pins both targets and prints the installed build metadata. Genuine macOS 13 runtime acceptance pending. |
+| Required focused suites reject missing coverage | 1 | The exact clean `audit-gate focused-test-enforcement` run passed 3/3, including required nonzero exits for a missing SDK and missing module. |
+| Retired map source refresh isolation | 1 | Exact clean map regression: 37/37. Includes preview and apply denial of retired sources, merge races, reopened catalog integrity, and an unaffected lookup. |
+| Clock domain parity across observation encodings | 1 | Exact clean `swift test --filter CompactHeadTests`: 2/2; live and simulated clocks preserve parity across both encodings, and an attempted switch on the same bus is refused. |
+| Studio session rotation | 1 | Exact clean `audit-gate studio-session-rotation`: 5/5 including 515 consecutive rotations and rejected stale or invalid enrollment. |
+| Exact project notice in distributed SDK | 1 | Exact three-platform package workflow passed, and independent `audit-gate sdk-license-notice` verified all six archives against the respective source blobs. Pins below; not a publication or signature result. |
+| macOS SDK deployment minimum | 0 | Exact hosted packaging printed `minos 13.0` for both dylibs and ran both native clients on a newer host. No actual macOS 13.0 arm64 runtime was available. |
 
 The clean run at `f75cc53` exposed a clock test fixture error: the same native bus topic cannot change its clock domain after publishing live observations. The original run counted 3 XCTest assertions. The corrected test uses independent topic lifetimes for JSON/compact parity and asserts both encodings reject a midstream domain switch. The corrected focused Swift run passed 2/2. The public SDK resume guard returned HTTP 404 and curl exit 22; shell tracing stopped before workflow dispatch.
 
-| Independent host clock domains | 0 | New native regression: four independent host IDs align, incompatible/unknown clocks refuse, and legacy built-ins remain unchanged. Release CTest 42/42; focused native repeat 100/100; external C99 client dynamically linked and registered the largest supported ID. Exact hosted and clean final candidate pending. |
+| Independent host clock domains | 1 | Exact clean `audit-gate host-clock-domains`: 4/4, including independent custom clocks, rejection and unchanged legacy contracts. |
 
 ### Original SDK notices: archive verification
 
@@ -766,10 +766,33 @@ The binary floor is fixed and verified in package metadata; the oldest-host runt
 
 | Audit item | State | Evidence |
 | --- | --- | --- |
-| Third-party host example | 0 | `audit-gate external-host` creates a clean installed native SDK and independent wheel, with a Python isolated child outside the checkout. The fixture validates two usable pose and map outputs, three refused failure generations, and native cleanup and reopen. Exact candidate runs pending. |
+| Third-party host example | 1 | Exact installed-only headless test passed in clean checkout and Foundation: two usable maps, three refused failure generations, five native releases, and a healthy reopen. |
 
 ### Cross-platform consumer diagnosis
 
 Foundation run [50408418998](https://github.com/hwspen7/AeroSpatial/actions/runs/50408418998), Windows job 155528414829: all 42 native tests passed; the separately installed C graph consumer then returned a nonzero status with no text. Assertion diagnostics were added without changing any assertion or test inputs so the exact failing contract is visible on rebooted CI.
 
 The diagnostic-only Windows job [155529525392](https://github.com/hwspen7/AeroSpatial/actions/runs/50408746515/job/155529525392) passed both installed consumers; the original silent assertion line was not recovered. Separately reproduced a portability failure in the previous test: on a coarse timer the trivial copy can finish within one tick and legitimately report a zero duration. The unchanged assertion failed on an independently installed validation build with coarse clock resolution. The revised consumer still requires a positive actual duration for a deterministic nontrivial reduction, verifies the exact reduction output, and requires valid bounds and a zero-breach measurement for both the copy and reduction. Real-clock and coarse-clock installed consumer loops each passed 100 repetitions; the Windows gate now repeats the installed C fixture without accepting any failures.
+
+## First audit batch: exact candidate evidence
+
+Candidate: [`59647d40b2b1b913ae9863c7f7f5350c78166910`](https://github.com/hwspen7/AeroSpatial/commit/59647d40b2b1b913ae9863c7f7f5350c78166910). This ledger update changes no tested code, tests, packaging workflow or publication request.
+
+- Fresh Linux checkout and fresh caches: `bash Scripts/run-checks.sh` exited 0, native 42/42, Swift 159/159, Python 475/475 in 122.757 seconds, zero skips. Focused command set exited 0: map 37/37, native clocks 4/4, focused enforcement 3/3, Studio rotation 5/5, installed external host 1/1, and compact clock parity 2/2. Relocated Linux consumers passed 2/2 and the installed C graph ran 100 consecutive times with no failures. The descriptive-name check found zero matches.
+- [Foundation CI](https://github.com/hwspen7/AeroSpatial/actions/runs/50409018990): 16/16, including [Windows relocated consumer and 100 consecutive graph repetitions](https://github.com/hwspen7/AeroSpatial/actions/runs/50409018990/job/155530452087), [macOS native compatibility](https://github.com/hwspen7/AeroSpatial/actions/runs/50409018990/job/155530452495), and [C++/Python and independent host](https://github.com/hwspen7/AeroSpatial/actions/runs/50409018990/job/155530451948) (475 Python tests; external host: two map exports, three rejected generations, five native releases).
+- [iPhone simulator](https://github.com/hwspen7/AeroSpatial/actions/runs/50409018994/job/155530451087): 19 tests, zero failures, `TEST SUCCEEDED`. [DJI linked build](https://github.com/hwspen7/AeroSpatial/actions/runs/50409018961/job/155530450776): `BUILD SUCCEEDED`. Neither is physical-device evidence.
+- [SDK asset jobs](https://github.com/hwspen7/AeroSpatial/actions/runs/50409019029): Linux, Windows and macOS all passed for both ABI generations. Independently checked all three downloaded GitHub ZIP digests and ran `audit-gate sdk-license-notice EVIDENCE --legacy-revision a0929f934da5e2a516437254f87556d68eeb62e2 --current-revision 59647d40b2b1b913ae9863c7f7f5350c78166910`. Exit 0, `status=passed verified=6`; all embedded LICENSE files matched source SHA-256 `10ad39b647773a2a0710b1b40ba99ce8c57a02d41e243c3337134307d13e7245`.
+
+| Package | Generation | Archive SHA-256 | Manifest SHA-256 |
+| --- | --- | --- | --- |
+| sdk-darwin-arm64 | Legacy | `7e008dc07665e3004a513185a40432c7a7e8c68b0a45ad4287708d9cd761d8d7` | `73034b7a80a7a4c4c45d9046921c29a41e37fdf0db04166f121272d44347912d` |
+| sdk-linux-x86_64 | Legacy | `8de4d492b57bd130a64e2089b43fdc6fe3d3be67b61b9bdeb1c8d2f646981f72` | `6a856f0a31d2b36f9769c9501e7320cd6f2ef47f01ae298ae0dae173c034879f` |
+| sdk-windows-x86_64 | Legacy | `0fb288fe4e240e0ce7d2da46c3bab9123a1231feb74e70a09bf1e65b3fc498cd` | `e9c3e980089c9a49e704906bb3b58eca199807167a27dd9e306741f38884a2f9` |
+| sdk-darwin-arm64 | Candidate | `a5044ffb223976283d5cfdd87eaf422dd4f2833a25ab53e6c088710297fd854e` | `fc055588c04bc75b7f0e63b7e592bc1a9bc9d9695c1f2db523c360e2b54e08aa` |
+| sdk-linux-x86_64 | Candidate | `f78a5bfbe3942029789c67f2aa8ffc97300d20348a297779b088820e1eadca87` | `123ca9e31b829c3abd3636aa72af2289b6876bc6c3dfe4ae07674d85acbe1699` |
+| sdk-windows-x86_64 | Candidate | `8c2703e9c20150e4a9cff267cdd69b7938c3505849b45c3e9bd9e77966b628cf` | `a828e021a9b9ea65bc3781b303f3879a9db17ce612cb7507812759900059826f` |
+
+| External acceptance | State | Remaining evidence |
+| --- | --- | --- |
+| Oldest macOS runtime | 0 | [Both exact packages](https://github.com/hwspen7/AeroSpatial/actions/runs/50409019029/job/155530451858) printed `minos 13.0`; run `audit-gate minimum-macos-loader` on actual macOS 13.0 arm64 for native runtime evidence. |
+| Public SDK availability | 0 | Both public release lookups returned 404; the resume guard exited 22 without dispatch. Owner-only release; do not publish the older pre-audit attachment. These archive pins are for validation, not authorization to publish or a signature check. |
