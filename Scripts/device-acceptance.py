@@ -21,6 +21,11 @@ REQUIRED_TRUE = ("physical_device", "propellers_removed", "manual_controller_rea
 COUNTERS = ("encoded_callbacks", "complete_access_units", "decoded_pixel_buffers")
 
 
+def measured_number(value, *, low=0, high=2**53-1):
+    return (type(value) in (int, float) and low <= value <= high
+            and (type(value) is int or math.isfinite(value)))
+
+
 def audit(record: object) -> list[str]:
     if not isinstance(record, dict):
         return ["Evidence must be a JSON object"]
@@ -46,9 +51,9 @@ def audit(record: object) -> list[str]:
             problems.append("Decoded pixel buffers exceed submitted access units")
     for key in ("queue_p95_ms", "decode_p95_ms", "decode_p99_ms", "peak_rss_mb"):
         value = record.get(key)
-        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0 or (key == "peak_rss_mb" and value == 0):
+        if not measured_number(value) or (key == "peak_rss_mb" and value == 0):
             problems.append(f"Missing or non-finite measured value: {key}")
-    if isinstance(record.get("decode_p95_ms"), (int, float)) and isinstance(record.get("decode_p99_ms"), (int, float)):
+    if measured_number(record.get("decode_p95_ms")) and measured_number(record.get("decode_p99_ms")):
         if record["decode_p99_ms"] < record["decode_p95_ms"]:
             problems.append("p99 cannot be less than p95")
     for key in ("evidence_log_sha256", "operator_review"):
@@ -59,7 +64,7 @@ def audit(record: object) -> list[str]:
         problems.append("Evidence log SHA-256 must be lowercase hex")
     if record.get("camera_capture_clock_verified") is True:
         skew = record.get("measured_capture_clock_uncertainty_ms")
-        if isinstance(skew, bool) or not isinstance(skew, (int, float)) or not math.isfinite(skew) or skew < 0:
+        if not measured_number(skew):
             problems.append("Capture clock verification requires measured uncertainty")
     return problems
 

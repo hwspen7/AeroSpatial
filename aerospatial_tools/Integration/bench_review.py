@@ -11,7 +11,8 @@ from aerospatial_tools.events import read_events
 
 
 def number(value, low, high):
-    return type(value) in (int, float) and math.isfinite(value) and low <= value <= high
+    return (type(value) in (int, float) and low <= value <= high
+            and (type(value) is int or math.isfinite(value)))
 
 
 def check_profile(data, minimum_seconds):
@@ -49,6 +50,12 @@ def check_profile(data, minimum_seconds):
             or not number(p.get('mean_cpu_cores'), 0, 1024)
             or not number(p.get('process_peak_rss_bytes'), 1, 2**50)):
         raise ValueError('incomplete profile or sampling interruption')
+    # SessionProfile measures duration from the first to the last sample.
+    # Every interval is at least one second and one interval equals max_gap.
+    intervals, max_gap = total - 1, p['max_sample_gap_s']
+    slack = 1e-6 * max(1., duration)
+    if not max_gap + intervals - 1 - slack <= duration <= max_gap * intervals + slack:
+        raise ValueError('sampling duration contradicts interval count or maximum gap')
     if (type(p.get('video_intervals')) is not int or p['video_intervals'] != total-1
             or type(p.get('video_interruptions')) is not int or p['video_interruptions'] != 0
             or not total-1 <= delta[0] <= 240*duration

@@ -75,22 +75,25 @@ Module transform(std::string name,std::string parent,ASPose3 child) {
         return true;
     }};
 }
+bool directionValue(const double v[3], ASVector3 target, Sample& out) {
+    if (!std::isfinite(v[0]) || !std::isfinite(v[1]) || !std::isfinite(v[2])) return false;
+    ASQuaternion q{},inverse{};
+    ASVector3 local{};
+    // Listener axes: forward, left, up.
+    if (as_euler_to_quaternion(90-v[0],-v[1],v[2],&q)!=AS_OK ||
+        as_quaternion_inverse(q,&inverse)!=AS_OK || as_rotate_vector(inverse,target,&local)!=AS_OK)
+        return false;
+    const double h = std::hypot(local.x,local.y), distance = std::hypot(h,local.z);
+    if (!std::isfinite(distance) || distance < 1e-6) return false;
+    const double degrees = 180.0/std::acos(-1.0);
+    out = {Kind::cue,3,{std::atan2(-local.y,local.x)*degrees,
+                        std::atan2(local.z,h)*degrees,distance}};
+    return true;
+}
 Module direction(std::string name, ASVector3 target) {
     return {std::move(name),{},[target](const Inputs& in,Sample& out){
-        if (in.source.sample.kind != Kind::head) return false;
-        const auto& v = in.source.sample.values;
-        ASQuaternion q{},inverse{};
-        ASVector3 local{};
-        // Listener axes: forward, left, up.
-        if (as_euler_to_quaternion(90-v[0],-v[1],v[2],&q)!=AS_OK ||
-            as_quaternion_inverse(q,&inverse)!=AS_OK || as_rotate_vector(inverse,target,&local)!=AS_OK)
-            return false;
-        const double h = std::hypot(local.x,local.y), distance = std::hypot(h,local.z);
-        if (distance < 1e-6) return false;
-        const double degrees = 180.0/std::acos(-1.0);
-        out = {Kind::cue,3,{std::atan2(-local.y,local.x)*degrees,
-                            std::atan2(local.z,h)*degrees,distance}};
-        return true;
+        return in.source.sample.kind == Kind::head
+            && directionValue(in.source.sample.values.data(),target,out);
     }};
 }
 } // namespace aerospatial

@@ -60,6 +60,10 @@ class BenchReviewTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check_profile(dict(data,**update),60)
         for invalid in [dict(video_interruptions=1),dict(video_start=[0]*3),dict(max_sample_gap_s=5), dict(duration_s=59), dict(thermal_samples=[1]*4),
-                        dict(mean_cpu_cores=float('nan')), dict(fresh_gimbal_samples=25)]:
+                        dict(mean_cpu_cores=float('nan')), dict(fresh_gimbal_samples=25),
+                        dict(duration_s=120), dict(max_sample_gap_s=1.5), dict(mean_cpu_cores=10**400)]:
             with self.assertRaises(ValueError):
                 check_profile(dict(data, session_profile={**profile, **invalid}), 60)
+
+        self.assertTrue(check_profile(dict(data, session_profile={**profile, 'duration_s': 74,
+                                                                 'max_sample_gap_s': 1.5}), 60)['structure'])

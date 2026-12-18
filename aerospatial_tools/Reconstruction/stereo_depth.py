@@ -2,6 +2,27 @@
 import numpy as np
 
 
+def _unique_patch_match(left, right, rounded, span, cv2):
+    """Check photometric alternatives independently of the regularized SGBM map."""
+    h, w = left.shape
+    radius = 2
+    chosen = np.full((h, w), np.inf, dtype=np.float32)
+    alternate = np.full_like(chosen, np.inf)
+    for shift in range(span):
+        # Ignore incomplete patches on both sensors.
+        x0, x1 = shift + radius, w - radius
+        if x0 >= x1:
+            break
+        cost = cv2.boxFilter(cv2.absdiff(left[:, shift:], right[:, :w-shift]), cv2.CV_32F,
+                             (2*radius+1, 2*radius+1), normalize=True)
+        region = (slice(radius, h-radius), slice(x0, x1))
+        candidate = cost[radius:h-radius, radius:w-radius-shift]
+        d = rounded[region]
+        np.copyto(chosen[region], candidate, where=d == shift)
+        np.minimum(alternate[region], candidate, out=alternate[region], where=np.abs(d-shift) > 1)
+    return np.isfinite(chosen) & (alternate > chosen + np.maximum(1.5, .10*chosen))
+
+
 def rectified_depth(left, right, *, fx, baseline_m):
     """Return float32 left-camera depth in meters, NaN for unsupported pixels.
 
@@ -28,6 +49,8 @@ def rectified_depth(left, right, *, fx, baseline_m):
     xr = np.rint(x-d).astype(int)
     back = reverse[y, np.clip(xr, 0, w-1)]
     good = ((xr >= 0) & (xr < w) & (d >= 1) & (back >= 1) & (np.abs(d-back) <= 1))
+    if good.any():
+        good &= _unique_patch_match(left, right, np.rint(d).astype(np.int16), span, cv2)
     z = np.full((h, w), np.nan, dtype=np.float32)
     z[good] = fx * baseline_m / d[good]
     z[(z < .05) | (z > 100)] = np.nan
