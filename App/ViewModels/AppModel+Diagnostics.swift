@@ -16,6 +16,7 @@ extension AppModel {
             "source": mode.rawValue,
             "physical_aircraft_connected": mode == .dji && aircraft.connected,
             "headphone_motion_active": headMotionActive,
+            "head_samples_coalesced": motion.overwritten,
             "recording": recording,
             "armed": armed,
             "decoded_frames_accepted": frame.accepted,

@@ -28,7 +28,17 @@ final class PilotLocationService: NSObject, CLLocationManagerDelegate {
         refreshPermission()
     }
 
+    private func invalidate() {
+        position = nil
+        heading = nil
+        lastPositionUptime = nil
+        lastHeadingUptime = nil
+        headingAccuracyDegrees = nil
+        onUpdate?(nil, nil)
+    }
+
     func stop() {
+        invalidate()
         manager.stopUpdatingLocation()
         manager.stopUpdatingHeading()
     }
@@ -39,6 +49,7 @@ final class PilotLocationService: NSObject, CLLocationManagerDelegate {
             manager.startUpdatingLocation()
             if CLLocationManager.headingAvailable() { manager.startUpdatingHeading() }
         case .restricted, .denied:
+            invalidate()
             onStatus?("Location permission denied. Relative position cues are unavailable.")
         default:
             break
@@ -52,15 +63,18 @@ final class PilotLocationService: NSObject, CLLocationManagerDelegate {
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         guard let location = locations.last, location.horizontalAccuracy > 0,
               location.horizontalAccuracy <= 100 else { return }
-        lastPositionUptime = ProcessInfo.processInfo.systemUptime
+        guard let time = ObservationPolicy.hostTime(measured: location.timestamp, wall: Date(),
+                uptime: ProcessInfo.processInfo.systemUptime), time >= (lastPositionUptime ?? 0) else { return }
+        lastPositionUptime = time
         position = GeoPoint(latitude: location.coordinate.latitude,
                             longitude: location.coordinate.longitude)
         onUpdate?(position, heading)
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateHeading newHeading: CLHeading) {
-        guard newHeading.headingAccuracy >= 0 else { return }
-        guard newHeading.trueHeading >= 0 else {
+        guard let time = ObservationPolicy.hostTime(measured: newHeading.timestamp, wall: Date(),
+                uptime: ProcessInfo.processInfo.systemUptime), time >= (lastHeadingUptime ?? 0) else { return }
+        guard newHeading.headingAccuracy >= 0, newHeading.trueHeading >= 0 else {
             heading = nil
             headingAccuracyDegrees = nil
             lastHeadingUptime = nil
@@ -69,12 +83,13 @@ final class PilotLocationService: NSObject, CLLocationManagerDelegate {
             return
         }
         heading = newHeading.trueHeading
-        lastHeadingUptime = ProcessInfo.processInfo.systemUptime
+        lastHeadingUptime = time
         headingAccuracyDegrees = newHeading.headingAccuracy
         onUpdate?(position, heading)
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        invalidate()
         onStatus?("Location: \(error.localizedDescription)")
     }
 }

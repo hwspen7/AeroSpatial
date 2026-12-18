@@ -55,7 +55,8 @@ extension AppModel {
     func enableLocation() { pilot.start() }
 
     func calibrate() {
-        guard let sample = head, let pitch = aircraft.gimbalPitchDegrees else {
+        aircraft.expireMeasurements(at: ProcessInfo.processInfo.systemUptime)
+        guard aircraft.connected, let sample = head, let pitch = aircraft.gimbalPitchDegrees else {
             show("Head motion and gimbal pitch must be available before calibration.")
             return
         }
@@ -71,11 +72,12 @@ extension AppModel {
     }
 
     func arm() {
-        guard aircraft.connected, calibrated, let head = head else {
+        aircraft.expireMeasurements(at: ProcessInfo.processInfo.systemUptime)
+        guard aircraft.connected, aircraft.gimbalPitchDegrees != nil, calibrated, let head = head else {
             show("Connect, provide fresh head motion, and calibrate first.")
             return
         }
-        guard mode != .dji || capabilities.gimbalAxes.contains(.pitch) else {
+        guard mode != .dji || (adapter.pitchAuthorized && capabilities.gimbalAxes.contains(.pitch)) else {
             show("Live pitch unavailable: verified hardware capability evidence is required.")
             return
         }
@@ -112,11 +114,11 @@ extension AppModel {
         let tickStarted = DispatchTime.now().uptimeNanoseconds
         defer { _ = controlLatency?.record(DispatchTime.now().uptimeNanoseconds - tickStarted) }
         if demoInputEnabled { updateDemoHead() }
-        if mode == .dji && (aircraft.flying || !BenchSafety.allowsExperimentalGimbal) {
-            if armed { disarm() }
-            return
-        }
         let now = ProcessInfo.processInfo.systemUptime
+        var current = aircraft
+        current.expireMeasurements(at: now)
+        if current != aircraft { aircraft = current }
+        calculateRelativePosition()
         if armed && commandGate.checkTimeout(now: now) {
             log("command_timeout", source: "safety", note: "Gimbal callback deadline exceeded")
             disarm()
@@ -135,8 +137,14 @@ extension AppModel {
                 fields: ["related_sensor_uptime": advisory.uptime], note: advisory.code)
             if mode == .dji { audio.announce(advisory.message, key: advisory.code) }
         }
-        synchronized = aligned.head != nil && aligned.aircraft?.connected == true
-        let freshAircraft = aligned.aircraft?.connected == true
+        synchronized = aircraft.connected && aligned.head != nil && aligned.aircraft?.connected == true
+        // Output restrictions never suppress passive monitoring.
+        if mode == .dji && (aircraft.flying || !BenchSafety.allowsExperimentalGimbal ||
+            aircraft.gimbalPitchDegrees == nil || !adapter.pitchAuthorized) {
+            if armed { disarm() }
+            return
+        }
+        let freshAircraft = aircraft.connected && aligned.aircraft?.connected == true
         if armed {
             let verdict = runtimeSupervisor.assess(
                 now: now, authorized: armed, connected: freshAircraft,

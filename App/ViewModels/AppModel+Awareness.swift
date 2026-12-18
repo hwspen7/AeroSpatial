@@ -24,7 +24,7 @@ extension AppModel {
     }
 
     func calculateHeadRelativeCue() {
-        guard let head = head, let pilotFix = location, let target = aircraft.position,
+        guard aircraft.connected, let head = head, let pilotFix = location, let target = aircraft.position,
               let pilotUptime = pilot.lastPositionUptime else {
             headRelativeCue = nil
             return
@@ -36,7 +36,11 @@ extension AppModel {
     }
 
     func calculateRelativePosition() {
-        guard let location = location, let target = aircraft.position,
+        let now = ProcessInfo.processInfo.systemUptime
+        guard ObservationPolicy.fresh(aircraft.uptime, at: now),
+              ObservationPolicy.fresh(pilot.lastPositionUptime, at: now),
+              ObservationPolicy.fresh(pilot.lastHeadingUptime, at: now),
+              let location = location, let target = aircraft.position,
               let heading = phoneHeading, aircraft.connected else {
             relativePosition = nil
             return

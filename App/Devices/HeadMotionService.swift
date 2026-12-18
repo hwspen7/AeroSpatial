@@ -15,7 +15,15 @@ final class HeadMotionService {
         return queue
     }()
 
+    private let delivery = LatestDelivery<HeadSample>()
+    private var generation: UInt64 = 0
+    var overwritten: UInt64 { delivery.overwritten }
+
     func start() {
+        manager.stopDeviceMotionUpdates()
+        generation = delivery.reset()
+        let token = generation
+        let mailbox = delivery
         guard manager.isDeviceMotionAvailable else {
             onActiveChange?(false)
             onStatus?("No compatible headphone motion source. Pair supported AirPods and try again.")
@@ -24,8 +32,10 @@ final class HeadMotionService {
         manager.startDeviceMotionUpdates(to: queue) { [weak self] motion, error in
             if let error = error {
                 Task { @MainActor [weak self] in
+                    guard self?.generation == token else { return }
+                    self?.stop()
                     self?.onStatus?("Head motion: \(error.localizedDescription)")
-                    self?.onActiveChange?(false)
+
                 }
                 return
             }
@@ -35,13 +45,18 @@ final class HeadMotionService {
                                     pose: HeadPose(yaw: motion.attitude.yaw * degrees,
                                                    pitch: motion.attitude.pitch * degrees,
                                                    roll: motion.attitude.roll * degrees))
-            Task { @MainActor [weak self] in self?.onSample?(sample) }
+            guard mailbox.offer(sample, generation: token) else { return }
+            Task { @MainActor [weak self] in
+                guard let value = mailbox.take(generation: token) else { return }
+                self?.onSample?(value)
+            }
         }
         onActiveChange?(true)
         onStatus?("Headphone motion stream started. Calibrate before enabling gimbal control.")
     }
 
     func stop() {
+        generation = delivery.reset()
         manager.stopDeviceMotionUpdates()
         onActiveChange?(false)
         onStatus?("Headphone motion stopped.")

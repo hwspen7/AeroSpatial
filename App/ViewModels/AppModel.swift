@@ -108,7 +108,7 @@ final class AppModel: ObservableObject {
         pilot.onStatus = { [weak self] status in self?.show(status) }
         recorder.onWriteFailure = { [weak self] error in
             guard let self, self.recording else { return }
-            self.stopRecording()
+            self.finishRecording(failure: error)
             self.show("Recording interrupted: \(error.localizedDescription)")
         }
         configureAdapter()
@@ -153,6 +153,7 @@ final class AppModel: ObservableObject {
         disarm()
         motion.stop()
         adapter.disconnect()
+        relativePosition = nil
         tracking.reset()
         calibrated = false
         head = nil
@@ -201,13 +202,26 @@ final class AppModel: ObservableObject {
             // telemetry timestamp has not advanced. They are not fresh data.
             if !snapshot.connected {
                 self.aircraft = snapshot
+                self.aircraft.expireMeasurements(at: ProcessInfo.processInfo.systemUptime)
                 self.disarm()
+                self.tracking.reset()
+                self.calibrated = false
+                self.synchronizer.reset()
+                self.sensorHealth.reset()
+                self.synchronized = false
+                self.relativePosition = nil
+                self.headRelativeCue = nil
+                self.spatialAwareness.reset()
+                self.spatialCalibrated = false
+                self.audio.silence()
                 for alert in self.advisor.observe(snapshot) {
                     self.latestAdvisory = alert
                     self.log("advisory", source: "advisor", note: alert.code)
                 }
                 return
             }
+            var snapshot = snapshot
+            snapshot.expireMeasurements(at: ProcessInfo.processInfo.systemUptime)
             guard self.sensorHealth.observeAircraft(snapshot, receivedAt: ProcessInfo.processInfo.systemUptime) == .accepted,
                   self.synchronizer.append(snapshot) else { return }
             self.aircraft = snapshot
@@ -223,6 +237,8 @@ final class AppModel: ObservableObject {
                 }
             }
             var fields: [String: Double] = ["sensor_uptime": snapshot.uptime]
+            if let time = snapshot.gimbalUptime { fields["gimbal_uptime"] = time }
+            if let time = snapshot.batteryUptime { fields["battery_uptime"] = time }
             if let pitch = snapshot.gimbalPitchDegrees { fields["gimbal_pitch"] = pitch }
             if let battery = snapshot.batteryPercent { fields["battery_percent"] = Double(battery) }
             if let position = snapshot.position {
