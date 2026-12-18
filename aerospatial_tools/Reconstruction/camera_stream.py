@@ -159,6 +159,17 @@ def restore_record(payload, response):
     else:
         exposures = response.get('exposure_ns')
         last_stamp = exposures[-1] if isinstance(exposures,list) and exposures else None
+    tracking_context=response.get('tracking_context')
+    if tracking_context is not None:
+        from aerospatial_tools.tracking_handoff import checked_tracking_context
+        checked_tracking_context(tracking_context,response.get('frame'))
+        if response['status']!='accepted' or not np.array_equal(result[0]._first_from_enu,np.eye(4)):
+            raise ValueError('checkpoint does not preserve surveyed tracking frame')
+    elif response.get('frame')!='first-sensor-meters':
+        # Refuse unexpected post-transition metadata, while preserving legacy
+        # acknowledgements that omit their implicit initial camera frame.
+        if response.get('frame') is not None:
+            raise ValueError('checkpoint has unexpected tracking frame')
     if (scale != response.get('scale') or calibration != response.get('calibration')
             or str(exposure) != last_stamp):
         raise ValueError('checkpoint state contradicts its acknowledgement')
@@ -265,8 +276,11 @@ def _serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_n
           max_precommit_ns=None, ready_event=False, allow_reset=False, checkpoint=None,
           expected_checkpoint=None, max_rss_bytes=None, rss_scope='process', relocalization_catalog=None,
           relocalization_max_age_ns=2_000_000_000, require_exposure_proof=False,
-          resource_budget=None):
+          resource_budget=None,allow_map_handoff=False):
     """Consume one local filename per line; emit one result before reading the next."""
+    if type(allow_map_handoff) is not bool or allow_map_handoff and (
+            relocalization_catalog is None or checkpoint is None):
+        raise ValueError('map state handoff requires an explicitly enabled catalog and durable checkpoint')
     if max_service_ns is not None and (type(max_service_ns) is not int or not 0 < max_service_ns <= 60_000_000_000):
         raise ValueError('invalid service budget')
     if checkpoint is not None and max_service_ns is not None:
@@ -299,6 +313,7 @@ def _serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_n
     else:
         recovered = checkpoint.load() if checkpoint is not None else None
     capture_clock = None
+    tracking_context = None
     if recovered is None:
         initial_segment = _open_segment(initial,require_exposure_proof=require_exposure_proof)
         estimator, schema, scale, calibration, last_exposure = initial_segment[:5]
@@ -312,6 +327,7 @@ def _serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_n
         generation, payload, last_response = recovered
         estimator, schema, scale, calibration, last_exposure = restore_record(payload, last_response)
         segment = last_response['segment']
+        tracking_context = last_response.get('tracking_context')
         capture_clock = last_response.get('capture_clock')
         if require_exposure_proof != (capture_clock is not None):
             raise ValueError('checkpoint exposure-proof admission mode does not agree with the worker')
@@ -325,6 +341,8 @@ def _serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_n
         event = dict(status='ready', scale=scale, calibration=calibration, segment=segment)
         if capture_clock is not None:
             event['capture_clock'] = capture_clock
+        if tracking_context is not None:
+            event['tracking_context']=tracking_context
         if checkpoint is not None:
             event.update(checkpoint_generation=generation, last_committed=last_response)
         print(json.dumps(event, allow_nan=False), file=output, flush=True)
@@ -384,6 +402,41 @@ def _serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_n
                         raise ValueError('map anchor changed; verify a fresh proposal')
                     result['status'] = 'map-anchor-verified'
                 result['batch'] = name
+            elif name.startswith('apply-map-handoff:'):
+                if not allow_map_handoff or not has_accepted_anchor or last_response is None:
+                    raise ValueError('map state handoff requires a recent committed camera batch')
+                from aerospatial_tools.submap_catalog import SubmapCatalog
+                from aerospatial_tools.tracking_handoff import prepare_tracking_handoff
+                digest, sep, proof_file = name.removeprefix('apply-map-handoff:').partition(':')
+                if not sep:
+                    raise ValueError('map state handoff needs a pinned independent state file')
+                # Keep the same catalog generation visible until the camera
+                # checkpoint commits. A rollback-journal reader prevents a
+                # competing catalog writer from committing during this step.
+                try:
+                    with SubmapCatalog(relocalization_catalog,read_only=True) as pinned_catalog:
+                        if pinned_catalog.db.execute('PRAGMA journal_mode').fetchone()[0] not in (
+                                'delete','truncate','persist'):
+                            raise ValueError('tracking handoff requires a rollback-journal catalog')
+                        pinned_catalog.db.execute('BEGIN')
+                        pinned_catalog.db.execute('SELECT count(*) FROM map_session').fetchone()
+                        proposal=_map_anchor(estimator,relocalization_catalog,calibration,segment,
+                                             relocalization_max_age_ns,worker_nonce)
+                        trial, context, expiry=prepare_tracking_handoff(
+                            estimator,proposal,last_response,inbox,proof_file,digest)
+                        end=expiry if deadline is None else min(expiry,deadline)
+                        result=dict(batch=name,status='accepted',transition='verified-map-state',
+                                    segment=segment,calibration=calibration,scale=scale,
+                                    exposure_ns=[str(last_exposure)],frame=context['frame_id'],
+                                    pose_matrices=[(trial._body@trial._anchor.body_from_camera).tolist()],
+                                    tracking_context=context)
+                        if capture_clock is not None:
+                            result['capture_clock']=capture_clock
+                        generation=checkpoint.commit(generation,_checkpoint(trial,calibration),result,
+                                                     deadline_ns=end,**storage_checks)
+                except DatabaseError as exc:
+                    raise ValueError('tracking handoff catalog or storage unavailable') from exc
+                estimator,tracking_context,last_response=trial,context,result
             elif name.startswith('reset:'):
                 if not allow_reset:
                     raise ValueError('explicit segment reset is not enabled')
@@ -409,6 +462,8 @@ def _serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_n
                 if require_exposure_proof:
                     capture_clock = candidate[5]
                 segment += 1
+                tracking_context=None
+                last_response=result if checkpoint is not None else None
                 has_accepted_anchor = False
             else:
                 archive_path = _file(inbox,name)
@@ -434,17 +489,24 @@ def _serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_n
                     poses, evidence = trial.advance(frames, data['imu_ns'], data['imu'],
                                                         max_compute_ns=max_compute_ns, deadline_ns=deadline)
                 result = dict(batch=name, status='accepted', scale=scale, calibration=calibration, segment=segment,
-                              frame='first-sensor-meters', pose_matrices=poses.tolist(),
+                              frame='first-sensor-meters' if tracking_context is None else tracking_context['frame_id'],
+                              pose_matrices=poses.tolist(),
                               exposure_ns=[str(int(f.exposure_ns)) for f in frames],
                               inliers=evidence.inliers, pixel_rms=evidence.pixel_rms)
                 if measured is not None:
                     result['capture_clock'] = measured
+                if tracking_context is not None:
+                    result['tracking_context']=tracking_context
+                if allow_map_handoff:
+                    result['handoff_body_from_camera']=[f.body_from_camera.tolist() for f in frames]
                 if check_rss is not None:
                     check_rss()
                 if checkpoint is not None:
                     generation = checkpoint.commit(generation, _checkpoint(trial,calibration),
                                                    result, deadline_ns=deadline, **storage_checks)
                 estimator = trial
+                if checkpoint is not None:
+                    last_response=result
                 if measured is not None:
                     capture_clock = measured
                 last_exposure = int(frames[-1].exposure_ns)
@@ -480,6 +542,8 @@ def main():
                         help='current process, current tree, or host process high-water RSS')
     parser.add_argument('--relocalization-catalog',type=Path,help='enable read-only locate and map-anchor requests')
     parser.add_argument('--relocalization-max-age-ms',type=int,default=2000)
+    parser.add_argument('--allow-map-state-handoff',action='store_true',
+                        help='permit pinned independent measured tracking state to transition a durable estimator')
     parser.add_argument('--opencv-threads', type=int, default=1)
     args = parser.parse_args()
     if args.max_compute_ms is not None and not 1 <= args.max_compute_ms <= 60000:
@@ -507,7 +571,7 @@ def main():
     options = dict(ready_event=args.ready_event, allow_reset=args.allow_explicit_reset, max_rss_bytes=max_rss,
                    require_exposure_proof=args.require_exposure_proof,
                    rss_scope=args.rss_scope,
-                   relocalization_catalog=args.relocalization_catalog,
+                   relocalization_catalog=args.relocalization_catalog,allow_map_handoff=args.allow_map_state_handoff,
                    relocalization_max_age_ns=args.relocalization_max_age_ms*1_000_000,
                    max_compute_ns=None if args.max_compute_ms is None else args.max_compute_ms*1_000_000,
                    max_service_ns=None if args.max_service_ms is None else args.max_service_ms*1_000_000,
