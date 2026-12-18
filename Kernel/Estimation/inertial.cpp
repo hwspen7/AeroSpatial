@@ -117,23 +117,21 @@ extern "C" ASStatus as_inertial_predict(ASInertialState *state,double time,ASVec
     if(!valid(next.position_m)||!valid(next.velocity_mps)||!covariance_valid(pc))return AS_INVALID_ARGUMENT;
     std::copy(pc,pc+225,next.covariance);next.last_time_s=time;*state=next;return AS_OK;
 }
-extern "C" ASStatus as_inertial_update_position(ASInertialState *state,ASVector3 measurement,
-                                                   double std,double gate,double *nis){
-    if(!state||!state->initialized||!nis||!valid(measurement)||!valid(state->position_m)||
+static ASStatus correct3(ASInertialState *state, const double innovation[3], int offset,
+                         double std, double gate, double *nis) {
+    if (!state->initialized || !nis || !valid(state->position_m) ||
        !std::isfinite(std)||std<=0||std>1e5||!std::isfinite(gate)||gate<=0||!covariance_valid(state->covariance))return AS_INVALID_ARGUMENT;
     const double variance=std*std;
     double s[9]{},si[9]{};for(int i=0;i<3;++i)for(int j=0;j<3;++j)
-        s[3*i+j]=state->covariance[N*i+j]+(i==j?variance:0);
+        s[3*i+j]=state->covariance[N*(i+offset)+j+offset]+(i==j?variance:0);
     if(!invert3(s,si))return AS_INVALID_ARGUMENT;
-    const double innovation[3]={measurement.x-state->position_m.x,
-                                  measurement.y-state->position_m.y,measurement.z-state->position_m.z};
     double y[3]{};for(int i=0;i<3;++i)for(int j=0;j<3;++j)y[i]+=si[3*i+j]*innovation[j];
     const double d=innovation[0]*y[0]+innovation[1]*y[1]+innovation[2]*y[2];
     if(!std::isfinite(d))return AS_INVALID_ARGUMENT;
     *nis=d;if(d>gate)return AS_OUTLIER_REJECTED;
     double k[45]{},dx[15]{};
     for(int i=0;i<N;++i)for(int j=0;j<3;++j)for(int a=0;a<3;++a)
-        k[3*i+j]+=state->covariance[N*i+a]*si[3*a+j];
+        k[3*i+j]+=state->covariance[N*i+a+offset]*si[3*a+j];
     for(int i=0;i<N;++i)for(int j=0;j<3;++j)dx[i]+=k[3*i+j]*innovation[j];
     ASInertialState next=*state;
     next.position_m.x+=dx[0];next.position_m.y+=dx[1];next.position_m.z+=dx[2];
@@ -143,7 +141,7 @@ extern "C" ASStatus as_inertial_update_position(ASInertialState *state,ASVector3
     next.body_to_enu=mul(next.body_to_enu,dq(dx+6));norm(next.body_to_enu);
     // Joseph form (I-KH)P(I-KH)^T + KRK^T, then orientation-error reset.
     double ikh[225]{},tmp[225]{},pc[225]{};
-    for(int i=0;i<N;++i){ikh[N*i+i]=1;for(int j=0;j<3;++j)ikh[N*i+j]-=k[3*i+j];}
+    for(int i=0;i<N;++i){ikh[N*i+i]=1;for(int j=0;j<3;++j)ikh[N*i+j+offset]-=k[3*i+j];}
     for(int i=0;i<N;++i)for(int j=0;j<N;++j)for(int h=0;h<N;++h)tmp[N*i+j]+=ikh[N*i+h]*next.covariance[N*h+j];
     for(int i=0;i<N;++i)for(int j=0;j<N;++j){for(int h=0;h<N;++h)pc[N*i+j]+=tmp[N*i+h]*ikh[N*j+h];
         for(int h=0;h<3;++h)pc[N*i+j]+=variance*k[3*i+h]*k[3*j+h];}
@@ -159,4 +157,26 @@ extern "C" ASStatus as_inertial_update_position(ASInertialState *state,ASVector3
     if(!valid(next.position_m)||!valid(next.velocity_mps)||!valid(next.accelerometer_bias_mps2)||
        !valid(next.gyroscope_bias_rps)||!covariance_valid(next.covariance))return AS_INVALID_ARGUMENT;
     *state=next;return AS_OK;
+}
+
+extern "C" ASStatus as_inertial_update_position(ASInertialState *state, ASVector3 measurement,
+                                                 double std, double gate, double *nis) {
+    if (!state || !valid(measurement)) return AS_INVALID_ARGUMENT;
+    const double residual[3] = {measurement.x-state->position_m.x, measurement.y-state->position_m.y,
+                                measurement.z-state->position_m.z};
+    return correct3(state, residual, 0, std, gate, nis);
+}
+
+extern "C" ASStatus as_inertial_update_rotation(ASInertialState *state, ASQuaternion q,
+                                                 double std, double gate, double *nis) {
+    if (!state || !validquat(q) || !validquat(state->body_to_enu) ||
+        std::abs(q.w*q.w+q.x*q.x+q.y*q.y+q.z*q.z-1)>1e-5) return AS_INVALID_ARGUMENT;
+    auto r = state->body_to_enu;
+    auto d = mul({r.w,-r.x,-r.y,-r.z}, q);
+    norm(d);
+    // Right-multiplicative attitude error, shortest arc on SO(3).
+    const double v = std::hypot(d.x,d.y,d.z);
+    const double factor = std::copysign(v < 1e-12 ? 2.0 : 2*std::atan2(v,std::abs(d.w))/v,d.w);
+    const double residual[3] = {factor*d.x,factor*d.y,factor*d.z};
+    return correct3(state, residual, 6, std, gate, nis);
 }

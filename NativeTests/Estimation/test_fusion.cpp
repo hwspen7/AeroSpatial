@@ -66,4 +66,27 @@ int main() {
     REQUIRE(as_fusion_position_replay(bounded,1,1.01,{0,0,0},1,16)==AS_INVALID_ARGUMENT);
     REQUIRE(as_fusion_position_replay(bounded,1,3.99,{0,0,0},1,16)==AS_OK);
     as_fusion_destroy(bounded);
+
+    // Split and replay must equal explicit integration at the actual exposure.
+    const double uncertain[]={1,.2,1,.01,.01};
+    auto *split=as_fusion_create(1,pose,uncertain,noise);
+    auto *exact=as_fusion_create(1,pose,uncertain,noise);
+    REQUIRE(split && exact);
+    for (int i=1;i<=5;++i) {
+        REQUIRE(as_fusion_imu(split,i,1+.01*i,gravity,zero)==AS_OK);
+        REQUIRE(as_fusion_imu(exact,2*i,1+.01*i,gravity,zero)==AS_OK);
+        if (i==3) {
+            REQUIRE(as_fusion_imu(exact,7,1.035,gravity,zero)==AS_OK);
+            REQUIRE(as_fusion_pose_timed(exact,1,1.035,zero,{.9238795325,0,0,.3826834324},.1,.01,16)==AS_OK);
+        }
+    }
+    REQUIRE(as_fusion_pose_timed(split,1,1.035,zero,{.9238795325,0,0,.3826834324},.1,.01,16)==AS_OK);
+    REQUIRE(as_fusion_snapshot(exact,&state_a,&report_a));
+    REQUIRE(as_fusion_snapshot(split,&state_b,&report_b));
+    REQUIRE(std::abs(state_b.body_to_enu.z-.3826834324)<.001);
+    REQUIRE(std::abs(state_a.body_to_enu.z-state_b.body_to_enu.z)<1e-12);
+    for (int i=0;i<225;++i) REQUIRE(std::abs(state_a.covariance[i]-state_b.covariance[i])<1e-12);
+    REQUIRE(as_fusion_pose_timed(split,2,1.04,zero,{1,0,0,0},.1,.001,4)==AS_OUTLIER_REJECTED);
+    as_fusion_destroy(exact);
+    as_fusion_destroy(split);
 }

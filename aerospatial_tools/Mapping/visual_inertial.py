@@ -1,4 +1,4 @@
-"""Loosely coupled metric visual positions and native body-frame IMU propagation."""
+"""Loosely coupled metric visual poses and native body-frame IMU propagation."""
 from __future__ import annotations
 
 import ctypes as c
@@ -45,7 +45,9 @@ def _bind(library):
         'create': (P, [D, _Pose, c.POINTER(D), _Noise]),
         'destroy': (None, [P]),
         'imu': (c.c_int, [P, U, D, _Vec, _Vec]),
-        'position_replay': (c.c_int, [P, U, D, _Vec, D, D]),
+        'clone': (P,[P]),
+        'pose_timed': (c.c_int, [P, U, D, _Vec, _Quat, D, D, D]),
+        'checkpoint': (c.c_int, [P, D, c.POINTER(_State)]),
         'snapshot': (c.c_int, [P, c.POINTER(_State), c.POINTER(_Report)])
     }
     for suffix, (result, arguments) in signatures.items():
@@ -86,11 +88,18 @@ class VisualInertial:
     """One metric map per filter. First camera and initial body pose are simultaneous.
 
     IMU times are mapped monotonic ns. The map's camera times plus camera_offset_ns
-    must coincide with retained IMU checkpoints. Start at rest. Only the position
-    enters the native correction, including the rotated camera lever arm.
+    must lie within retained IMU history. Start at rest. Position and attitude
+    corrections are jointly committed after both innovation gates pass.
     """
     def __init__(self, library, mapping, *, calibration, enu_from_body, body_from_camera,
-                 initial_std, noise, camera_offset_ns, position_std_m, maximum_nis):
+                 initial_std, noise, camera_offset_ns, position_std_m, maximum_nis,
+                 rotation_std_rad=.1, maximum_time_error_ns=2_000_000):
+        mapping.flush()
+        if (not 0 < rotation_std_rad <= 3.15 or type(maximum_time_error_ns) is not int
+                or not 0 <= maximum_time_error_ns <= 25_000_000):
+            raise ValueError('invalid angular noise or time budget')
+        self._time_limit = maximum_time_error_ns
+        self._angular = rotation_std_rad
         first = mapping.db.execute('SELECT min(time_ns) FROM metric_poses').fetchone()[0]
         if (first is None or mapping.db.execute('SELECT calibration FROM metric_info WHERE id=1'
                 ).fetchone() != (calibration,) or type(camera_offset_ns) is not int or
@@ -109,6 +118,7 @@ class VisualInertial:
         camera = _transform(body_from_camera)
         self._enu_from_map = body @ camera
         self._camera_from_body = np.linalg.inv(camera)
+        self._model = camera
         x, y, z, w = Rotation.from_matrix(body[:3, :3]).as_quat()
         pose = _Pose(_Vec(*body[:3, 3]), _Quat(w, x, y, z))
         self._sdk = _bind(library)
@@ -116,6 +126,32 @@ class VisualInertial:
             0., pose, (D*5)(*_vector(initial_std, 5)), _Noise(*_vector(noise, 5)))
         if not self._handle:
             raise ValueError('invalid filter initialization')
+        with mapping.db:
+            mapping.db.execute("INSERT OR IGNORE INTO visual_review(time_ns,status) "
+                               "SELECT time_ns,'candidate' FROM metric_poses")
+            self._confirm(first, np.eye(4))
+
+    def _confirm(self, stamp, pose):
+        db = self._map.db
+        r, t = pose[:3,:3], pose[:3,3]
+        prior = db.execute("SELECT status,x,y,z,rotation FROM visual_review WHERE time_ns=?", (stamp,)).fetchone()
+        if prior[0] == 'confirmed':
+            if (not np.allclose(t,prior[1:4],rtol=0,atol=1e-8) or
+                    not np.allclose(r.ravel(),np.frombuffer(prior[4],'<f8'),rtol=0,atol=1e-8)):
+                raise ValueError('conflicting replay requires an independent map')
+            return
+        if prior[0] != 'candidate':
+            raise ValueError('rejected observations cannot be reintroduced')
+        db.execute("UPDATE visual_review SET status='confirmed',x=?,y=?,z=?,rotation=? WHERE time_ns=?",
+                   (*map(float,t),r.astype('<f8').tobytes(),stamp))
+        for k,x,y,z,desc in db.execute(
+                'SELECT t.id,t.x,t.y,t.z,m.descriptor FROM metric_tracks t JOIN metric_points m USING(id) '
+                'WHERE t.time_ns=?',(stamp,)):
+            point = r @ [x,y,z]+t
+            db.execute('''INSERT INTO confirmed_points VALUES(?,?,?,?,1,?,?,?)
+                ON CONFLICT(id) DO UPDATE SET
+                x=x+(excluded.x-x)/(hits+1),y=y+(excluded.y-y)/(hits+1),z=z+(excluded.z-z)/(hits+1),
+                hits=hits+1,last_ns=excluded.last_ns''',(k,*map(float,point),stamp,stamp,desc))
 
     def _check(self):
         if not self._handle:
@@ -133,10 +169,12 @@ class VisualInertial:
             self._imu += 1
             self._last_imu = time_ns
 
-    def correct(self, camera_ns):
+    def correct(self, camera_ns, *, body_from_camera=None, time_error_ns=0):
         """Use the registered camera pose at its measurement time. Reject double counting."""
         with self._lock:
             self._check()
+            if (type(time_error_ns) is not int or not 0 <= time_error_ns <= self._time_limit):
+                raise ValueError('time uncertainty exceeds budget')
             if (type(camera_ns) is not int or not self._last_visual < camera_ns < 2**63
                     or camera_ns + self._offset > self._last_imu):
                 raise ValueError('invalid or duplicate camera time')
@@ -147,12 +185,39 @@ class VisualInertial:
             pose = np.eye(4)
             pose[:3, :3] = np.frombuffer(row[3], '<f8').reshape(3, 3)
             pose[:3, 3] = row[:3]
-            body = self._enu_from_map @ _transform(pose) @ self._camera_from_body
-            status = self._sdk.as_fusion_position_replay(
-                self._handle, self._visual+1, (camera_ns+self._offset-self._origin)*1e-9,
-                _Vec(*body[:3, 3]), max(self._std, row[5]), self._gate)
+            camera = self._model if body_from_camera is None else _transform(body_from_camera)
+            body = self._enu_from_map @ _transform(pose) @ np.linalg.inv(camera)
+            x,y,z,w = Rotation.from_matrix(body[:3,:3]).as_quat()
+            time = (camera_ns+self._offset-self._origin)*1e-9
+            trial = self._sdk.as_fusion_clone(self._handle)
+            if not trial:
+                raise MemoryError('cannot stage pose')
+            try:
+                status = self._sdk.as_fusion_pose_timed(trial, self._visual+1, time, _Vec(*body[:3,3]),
+                    _Quat(w,x,y,z), max(self._std,row[5]), self._angular, self._gate)
+                db = self._map.db
+                if status not in (0,3):
+                    raise ValueError('unavailable or inconsistent checkpoint')
+                with db:
+                    db.execute("BEGIN IMMEDIATE")
+                    if status == 3:
+                        if not db.execute("UPDATE visual_review SET status='rejected' "
+                                          "WHERE time_ns=? AND status='candidate'",(camera_ns,)).rowcount:
+                            raise ValueError('conflicting replay')
+                    else:
+                        state = _State()
+                        if not self._sdk.as_fusion_checkpoint(trial,time,c.byref(state)):
+                            raise ValueError('missing corrected checkpoint')
+                        corrected = np.eye(4)
+                        corrected[:3,3] = [state.p.x,state.p.y,state.p.z]
+                        q = state.q
+                        corrected[:3,:3] = Rotation.from_quat([q.x,q.y,q.z,q.w]).as_matrix()
+                        self._confirm(camera_ns,np.linalg.inv(self._enu_from_map) @ corrected @ camera)
+                self._handle, trial = trial, self._handle
+            finally:
+                self._sdk.as_fusion_destroy(trial)
             if status:
-                raise ValueError('visual outlier' if status == 3 else 'unavailable or inconsistent checkpoint')
+                raise ValueError('visual outlier')
             self._last_visual = camera_ns
             self._visual += 1
 

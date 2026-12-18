@@ -6,6 +6,7 @@ One writer per database. A transaction commits an entire registration or none.
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 import math
 import sqlite3
@@ -75,7 +76,12 @@ class MetricMap:
                 not .0001 <= tolerance_m <= 2):
             raise ValueError('invalid calibration or bounds')
         self.loop_interval = loop_interval
-        self.last_refinement = None
+        self._last_refinement = None
+        self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix='map-solver')
+        self._job = None
+        self._dirty = False
+        self.coalesced = 0
+        self.discarded = 0
         self.tolerance = tolerance_m
         self.max_points, self.max_frames = max_points, max_frames
         self.db = sqlite3.connect(path)
@@ -94,6 +100,10 @@ class MetricMap:
                 self.db.execute('''CREATE TABLE IF NOT EXISTS metric_tracks(
                     time_ns INTEGER, id TEXT, x REAL, y REAL, z REAL,
                     PRIMARY KEY(time_ns,id)) WITHOUT ROWID''')
+                _capacity(self.db, max_points, max_frames)
+                self.db.execute("CREATE TABLE IF NOT EXISTS visual_review(time_ns INTEGER PRIMARY KEY, status TEXT, x REAL,y REAL,z REAL,rotation BLOB)")
+                self.db.execute("CREATE TABLE IF NOT EXISTS confirmed_points AS SELECT * FROM metric_points WHERE 0")
+                self.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS confirmed_id ON confirmed_points(id)")
         except Exception:
             self.db.close()
             raise
@@ -102,7 +112,15 @@ class MetricMap:
         return self
 
     def __exit__(self, *_):
-        self.db.close()
+        try:
+            self.flush()
+        finally:
+            self._executor.shutdown()
+            self.db.close()
+
+    @property
+    def reviewing(self):
+        return bool(self.db.execute("SELECT 1 FROM visual_review LIMIT 1").fetchone())
 
     def observe(self, time_ns, points, *, descriptors=None):
         """Stable point IDs with coordinates in the current sensor frame, meters."""
@@ -119,7 +137,9 @@ class MetricMap:
                 any(k not in points or type(v) is not bytes or len(v) != 32
                     for k, v in descriptors.items())):
             raise ValueError('invalid descriptors')
-        refinement = None
+        self._collect(wait=False)
+        reviewing = self.reviewing
+        reference = 'confirmed_points' if reviewing else 'metric_points'
         with self.db:
             self.db.execute('BEGIN IMMEDIATE')
             count, last = self.db.execute('SELECT count(*),max(time_ns) FROM metric_poses').fetchone()
@@ -128,11 +148,15 @@ class MetricMap:
             total = self.db.execute('SELECT count(*) FROM metric_points').fetchone()[0]
             known = {}
             for k in ids:
-                row = self.db.execute('SELECT x,y,z,hits FROM metric_points WHERE id=?', (k,)).fetchone()
+                row = self.db.execute(f'SELECT x,y,z,hits FROM {reference} WHERE id=?', (k,)).fetchone()
                 if row is not None:
                     known[k] = row
             new = len(ids) - len(known)
-            if total + new > self.max_points:
+            existing = set()
+            if reviewing:
+                existing = {k for k in ids if k not in known and self.db.execute(
+                    'SELECT 1 FROM metric_points WHERE id=?',(k,)).fetchone()}
+            if total + new - len(existing) > self.max_points:
                 raise ValueError('landmark capacity exceeded')
             if count:
                 if len(known) < 4:
@@ -147,6 +171,9 @@ class MetricMap:
             transformed = xyz @ r.T + t
             for k, p in zip(ids, transformed):
                 if k not in known:
+                    if k in existing:
+                        self.db.execute('UPDATE metric_points SET hits=hits+1,last_ns=? WHERE id=?', (time_ns,k))
+                        continue
                     self.db.execute('INSERT INTO metric_points VALUES(?,?,?,?,1,?,?,?)',
                                     (k, *map(float, p), time_ns, time_ns, descriptors.get(k)))
                 elif k in accepted:
@@ -161,25 +188,67 @@ class MetricMap:
             self.db.executemany('INSERT INTO metric_tracks VALUES(?,?,?,?,?)',
                 ((time_ns, k, *map(float, v)) for k, v in zip(ids, xyz)
                  if k not in known or k in accepted))
-            if self.loop_interval and (count+1) % self.loop_interval == 0:
-                from aerospatial_tools.map_refinement import refine
-                refinement = refine(self.db, self.tolerance)
-                if refinement:
-                    x, y, z, blob = self.db.execute(
-                        'SELECT x,y,z,rotation FROM metric_poses WHERE time_ns=?', (time_ns,)).fetchone()
-                    r, t = np.frombuffer(blob, '<f8').reshape(3, 3).copy(), np.array([x, y, z])
-        if refinement:
-            self.last_refinement = refinement
+            if reviewing:
+                self.db.execute("INSERT INTO visual_review(time_ns,status) VALUES(?,'candidate')", (time_ns,))
+        if self.loop_interval and (count+1) % self.loop_interval == 0:
+            self._schedule()
         return Registration(time_ns, r, t, len(accepted), rejected, new, rms)
 
-    def optimize(self):
-        """Refine historical poses and landmarks together, or leave the map intact."""
-        from aerospatial_tools.map_refinement import refine
+    def _version(self):
+        return self.db.total_changes, self.db.execute('PRAGMA data_version').fetchone()[0]
+
+    def _schedule(self):
+        if self._job:
+            self.coalesced += 1
+            self._dirty = True
+            return
+        if self.db.in_transaction:
+            raise ValueError('cannot snapshot uncommitted map')
+        version = self._version()
+        snapshot = sqlite3.connect(':memory:', check_same_thread=False)
+        try:
+            self.db.backup(snapshot)
+            self._job = version, self._executor.submit(_solve, snapshot, self.tolerance)
+        except BaseException:
+            snapshot.close()
+            raise
+
+    def _collect(self, wait):
+        if not self._job:
+            return
+        version, job = self._job
+        if not wait and not job.done():
+            return
+        self._job = None
+        dirty, self._dirty = self._dirty, False
+        result, poses, points = job.result()
         with self.db:
             self.db.execute('BEGIN IMMEDIATE')
-            result = refine(self.db, self.tolerance)
-        self.last_refinement = result
-        return result
+            if version != self._version():
+                self.discarded += 1
+                dirty = True
+            elif result:
+                self.db.executemany('UPDATE metric_poses SET x=?,y=?,z=?,rotation=? WHERE time_ns=?',poses)
+                self.db.executemany('UPDATE metric_points SET x=?,y=?,z=? WHERE id=?',points)
+        if dirty:
+            self._schedule()
+        else:
+            self._last_refinement = result
+
+    def flush(self):
+        """Drain the single worker and publish only matching revisions."""
+        while self._job:
+            self._collect(wait=True)
+        return self._last_refinement
+
+    @property
+    def last_refinement(self):
+        return self.flush()
+
+    def optimize(self):
+        self.flush()
+        self._schedule()
+        return self.flush()
 
     def rgbd(self, time_ns, gray, depth_m, intrinsics):
         """Associate ORB descriptors with stored points using mutual Hamming matches."""
@@ -194,7 +263,8 @@ class MetricMap:
         keys, features = cv2.ORB_create(nfeatures=768).detectAndCompute(gray, None)
         if features is None:
             raise ValueError('no descriptors')
-        reference = self.db.execute('SELECT id,descriptor FROM metric_points WHERE descriptor IS NOT NULL '
+        table = 'confirmed_points' if self.reviewing else 'metric_points'
+        reference = self.db.execute(f'SELECT id,descriptor FROM {table} WHERE descriptor IS NOT NULL '
                                     'ORDER BY hits DESC,last_ns DESC,id LIMIT 8192').fetchall()
         matches = {}
         if reference:
@@ -218,14 +288,40 @@ class MetricMap:
         return read_scene(self.db, self.max_points, self.max_frames)
 
 
-def read_scene(db, max_points=100000, max_frames=10000):
+def _solve(db, tolerance):
+    try:
+        from aerospatial_tools.map_refinement import refine
+        result = refine(db,tolerance)
+        if result is None:
+            return None, (), ()
+        return (result, db.execute('SELECT x,y,z,rotation,time_ns FROM metric_poses').fetchall(),
+                db.execute('SELECT x,y,z,id FROM metric_points').fetchall())
+    finally:
+        db.close()
+
+
+def _capacity(db, points, frames):
+    if (db.execute('SELECT count(*) FROM metric_points').fetchone()[0] > points or
+            db.execute('SELECT count(*) FROM metric_poses').fetchone()[0] > frames):
+        raise ValueError('existing map exceeds requested capacity')
+
+
+def read_scene(db, max_points=100000, max_frames=10000, *, visual_only=False):
     """Read from an open connection, including read-only SQLite snapshots."""
+    _capacity(db, max_points, max_frames)
+    confirmed = (not visual_only and db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='visual_review'").fetchone()
+        and db.execute('SELECT 1 FROM visual_review LIMIT 1').fetchone())
+    table = 'confirmed_points' if confirmed else 'metric_points'
+    query = ("SELECT v.time_ns,v.x,v.y,v.z,v.rotation,p.inliers,p.rejected,p.added,p.rms "
+             "FROM visual_review v JOIN metric_poses p USING(time_ns) WHERE v.status='confirmed'"
+             if confirmed else "SELECT * FROM metric_poses")
     points = [dict(id=k, xyz=[x, y, z], hits=n, first=str(first), last=str(last))
               for k, x, y, z, n, first, last in db.execute(
-                  'SELECT id,x,y,z,hits,first_ns,last_ns FROM metric_points ORDER BY id LIMIT ?',
+                  f'SELECT id,x,y,z,hits,first_ns,last_ns FROM {table} ORDER BY id LIMIT ?',
                   (max_points,))]
     trajectory = [dict(time=str(t), xyz=[x, y, z], rotation=np.frombuffer(r, '<f8').tolist(),
                        inliers=n, rejected=bad, added=added, rms=rms)
                   for t, x, y, z, r, n, bad, added, rms in db.execute(
-                      'SELECT * FROM metric_poses ORDER BY time_ns LIMIT ?', (max_frames,))]
-    return dict(schema=1, frame='first-sensor-meters', points=points, trajectory=trajectory)
+                      query+' ORDER BY time_ns LIMIT ?', (max_frames,))]
+    return dict(schema=1, product='fusion-confirmed' if confirmed else 'independent-visual', frame='first-sensor-meters', points=points, trajectory=trajectory)

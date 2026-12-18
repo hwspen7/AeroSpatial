@@ -71,13 +71,48 @@ class RefinementTests(unittest.TestCase):
                 m.observe(i, dict(list(cloud().items())[:4]))
             self.assertIsNone(m.optimize())
 
-    def test_optimizer_error_does_not_commit_new_frame(self):
+    def test_optimizer_error_preserves_original_registration(self):
         with MetricMap(':memory:', 'k', max_frames=4, loop_interval=4) as m:
             with patch('aerospatial_tools.pose_graph.PoseGraph.optimize', side_effect=ValueError):
+                loop(m)
                 with self.assertRaises(ValueError):
-                    loop(m)
-            self.assertEqual(len(m.scene()['trajectory']), 3)
-            self.assertEqual(m.db.execute('SELECT max(time_ns) FROM metric_tracks').fetchone()[0], 3)
+                    m.flush()
+            self.assertEqual(len(m.scene()['trajectory']), 4)
+            self.assertEqual(m.db.execute('SELECT max(time_ns) FROM metric_tracks').fetchone()[0], 4)
+
+
+    def test_no_revisit_for_continuous_visibility_and_no_silent_truncation(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root)/'map.db'
+            with MetricMap(path,'k') as m:
+                for i in range(12):
+                    m.observe(i+1, {k:v-[i*.1,0,0] for k,v in cloud().items()})
+                result = m.optimize()
+                self.assertEqual((result.loops,result.covisibility),(0,9))
+            for limit in [dict(max_frames=6),dict(max_points=8)]:
+                with self.assertRaises(ValueError):
+                    MetricMap(path,'k',**limit)
+
+    def test_worker_does_not_lock_writer_and_stale_revision_is_discarded(self):
+        from threading import Event
+        from aerospatial_tools.map_refinement import refine
+        started, release = Event(), Event()
+        def busy(db, tolerance):
+            started.set()
+            self.assertTrue(release.wait(5))
+            return refine(db,tolerance)
+        with MetricMap(':memory:','k',max_frames=10,loop_interval=4) as m:
+            with patch('aerospatial_tools.map_refinement.refine',side_effect=busy):
+                loop(m)
+                try:
+                    self.assertTrue(started.wait(5))
+                    self.assertFalse(m.db.in_transaction)
+                    m.observe(5,cloud())
+                    self.assertEqual(len(m.scene()['trajectory']),5)
+                finally:
+                    release.set()
+                m.flush()
+                self.assertGreaterEqual(m.discarded,1)
 
 
 class SurfaceTests(unittest.TestCase):
@@ -110,6 +145,14 @@ class SurfaceTests(unittest.TestCase):
         self.assertIn('element face 30', out.read_text())
         with self.assertRaises(FileExistsError):
             mesh.save(out)
+
+    def test_sampling_never_bridges_unsampled_trench_or_ridge(self):
+        for value in (np.nan,0,4,np.inf):
+            d = np.full((5,5),2.)
+            d[:,1] = value
+            mesh = reconstruct(self.scene,[(1,d),(2,d)],self.k,step=2)
+            self.assertEqual(len(mesh.faces),4)
+            self.assertTrue((mesh.vertices[mesh.faces,0] >= 0).all())
 
     def test_occlusions_and_invalid_depth(self):
         self.depth[:, 3:] += 1
@@ -213,6 +256,39 @@ class VisualInertialTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             b.correct(time)
 
+    def test_candidate_rejection_cannot_leak_to_export(self):
+        f = self.make()
+        self.feed(f,1)
+        t = self.origin + 5000000
+        self.m.observe(t,{**{k:v-[50,0,0] for k,v in cloud().items()},'bad':[0,1,2]})
+        self.assertEqual(len(self.m.scene()['trajectory']),1)
+        with self.assertRaisesRegex(ValueError,'outlier'):
+            f.correct(t)
+        self.assertEqual(self.m.db.execute("SELECT status FROM visual_review WHERE time_ns=?",(t,)).fetchone()[0],'rejected')
+        self.assertEqual(len(self.m.scene()['trajectory']),1)
+        self.assertNotIn('bad',[p['id'] for p in self.m.scene()['points']])
+        self.m.observe(t+5000000,cloud())
+        f.correct(t+5000000)
+        self.assertEqual(len(self.m.scene()['trajectory']),2)
+        self.assertTrue(all(p['hits']==2 for p in self.m.scene()['points']))
+
+    def test_database_rejection_rolls_back_filter_and_allows_35ms_retry(self):
+        import sqlite3
+        f = self.make()
+        for i in range(1,6):
+            self.feed(f,i)
+        t = self.origin+35000000
+        self.m.observe(t,cloud())
+        with self.assertRaisesRegex(ValueError,'uncertainty'):
+            f.correct(t,time_error_ns=3_000_000)
+        self.m.db.execute("CREATE TRIGGER fail BEFORE UPDATE ON confirmed_points BEGIN SELECT RAISE(ABORT,'fail'); END")
+        with self.assertRaises(sqlite3.IntegrityError):
+            f.correct(t)
+        self.assertEqual(f.snapshot().corrected,0)
+        self.m.db.execute('DROP TRIGGER fail')
+        f.correct(t)
+        self.assertEqual(f.snapshot().corrected,1)
+
     def test_gap_and_inconsistent_measurements_fail_closed(self):
         with self.assertRaises(ValueError):
             self.make('wrong')
@@ -222,7 +298,7 @@ class VisualInertialTests(unittest.TestCase):
             self.m.observe(self.origin+dt, {k:v-100 for k,v in cloud().items()})
             with self.assertRaises(ValueError):
                 f.correct(self.origin+dt)
-        self.assertEqual(f.snapshot().outliers, 1)
+        self.assertEqual(f.snapshot().outliers, 2)
         np.testing.assert_allclose(f.snapshot().position_enu, [12,4,1])
         with self.assertRaises(ValueError):
             self.feed(f, 30)

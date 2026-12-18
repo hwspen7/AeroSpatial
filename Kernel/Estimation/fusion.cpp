@@ -15,6 +15,17 @@ struct PositionCorrection {
     ASVector3 position{};
     double standard_deviation = 0;
     double maximum_nis = 0;
+    ASQuaternion rotation{};
+    double angular_std = 0;
+
+    ASStatus apply(ASInertialState &state, double &nis) const {
+        auto status = as_inertial_update_position(&state, position, standard_deviation, maximum_nis, &nis);
+        if (status != AS_OK || angular_std == 0) return status;
+        double angular_nis = 0;
+        status = as_inertial_update_rotation(&state, rotation, angular_std, maximum_nis, &angular_nis);
+        if (angular_nis > nis) nis = angular_nis;
+        return status;
+    }
 };
 struct HistoryStep {
     ASInertialState state{}; // State after every correction at this timestamp.
@@ -34,7 +45,9 @@ struct ASFusion {
 
 namespace {
 ASStatus observe(ASFusion *fusion, uint64_t sequence, double time,
-                 ASVector3 position, double std, double gate, bool allow_delayed, bool split_step=false) {
+                 ASVector3 position, double std, double gate, bool allow_delayed, bool split_step=false,
+                 ASQuaternion rotation={}, double angular_std=0) {
+    const PositionCorrection observation{position,std,gate,rotation,angular_std};
     if (!fusion) return AS_INVALID_ARGUMENT;
     std::lock_guard<std::mutex> guard(fusion->lock);
     if (!sequence || sequence <= fusion->stats.last_position_sequence ||
@@ -80,8 +93,7 @@ ASStatus observe(ASFusion *fusion, uint64_t sequence, double time,
         // one fixed-size correction slot, and no history-wide copy.
         ASInertialState updated = fusion->state;
         double innovation = 0;
-        const ASStatus status = as_inertial_update_position(&updated, position,
-                                                              std, gate, &innovation);
+        const ASStatus status = observation.apply(updated,innovation);
         if (status == AS_OUTLIER_REJECTED) {
             ++fusion->stats.rejected_outlier;
             fusion->stats.last_nis = innovation;
@@ -92,7 +104,7 @@ ASStatus observe(ASFusion *fusion, uint64_t sequence, double time,
             return status;
         }
         auto &step = fusion->history.back();
-        step.corrections[step.correction_count++] = {position, std, gate};
+        step.corrections[step.correction_count++] = observation;
         step.state = updated;
         fusion->state = updated;
         fusion->stats.last_nis = innovation;
@@ -116,8 +128,7 @@ ASStatus observe(ASFusion *fusion, uint64_t sequence, double time,
             revised.insert(revised.begin()+index,partial);
         }
         double innovation = 0;
-        ASStatus status = as_inertial_update_position(&revised[index].state, position,
-                                                        std, gate, &innovation);
+        ASStatus status = observation.apply(revised[index].state,innovation);
         if (status == AS_OUTLIER_REJECTED) {
             ++fusion->stats.rejected_outlier;
             fusion->stats.last_nis = innovation;
@@ -128,7 +139,7 @@ ASStatus observe(ASFusion *fusion, uint64_t sequence, double time,
             return status;
         }
         auto &current = revised[index];
-        current.corrections[current.correction_count++] = {position, std, gate};
+        current.corrections[current.correction_count++] = observation;
         for (size_t i = index + 1; i < revised.size(); ++i) {
             auto &step = revised[i];
             ASInertialState predicted = revised[i - 1].state;
@@ -141,8 +152,7 @@ ASStatus observe(ASFusion *fusion, uint64_t sequence, double time,
             for (size_t j = 0; j < step.correction_count; ++j) {
                 const auto &correction = step.corrections[j];
                 double replay_nis = 0;
-                status = as_inertial_update_position(&predicted, correction.position,
-                    correction.standard_deviation, correction.maximum_nis, &replay_nis);
+                status = correction.apply(predicted,replay_nis);
                 if (status != AS_OK) {
                     ++fusion->stats.rejected_invalid;
                     return status;
@@ -264,4 +274,23 @@ extern "C" ASFusion *as_fusion_clone(const ASFusion *source) {
         copy->state = source->state;
         return copy.release();
     } catch (...) { return nullptr; }
+}
+
+extern "C" ASStatus as_fusion_pose_timed(ASFusion *fusion, uint64_t sequence, double time,
+                              ASVector3 position, ASQuaternion rotation, double std,
+                              double angular_std, double gate) {
+    if (!(angular_std > 0)) return AS_INVALID_ARGUMENT;
+    return observe(fusion,sequence,time,position,std,gate,true,true,rotation,angular_std);
+}
+
+extern "C" int as_fusion_checkpoint(const ASFusion *fusion, double time, ASInertialState *state) {
+    if (!fusion || !state || !std::isfinite(time)) return 0;
+    std::lock_guard<std::mutex> guard(fusion->lock);
+    for (const auto &step: fusion->history) {
+        if (std::abs(step.state.last_time_s - time) <= kTimeToleranceSeconds) {
+            *state = step.state;
+            return 1;
+        }
+    }
+    return 0;
 }
