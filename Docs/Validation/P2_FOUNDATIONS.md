@@ -12,7 +12,7 @@ hardware acceptance or show that every P2 requirement is complete.
 | P2-05 | A reopened map supports known-landmark recovery and automatic read-only RGB-D search. A durable catalog partitions verified maps into overlapping cells, preserves independent session frames, and refuses ambiguous cross-session results. Held-out verification for named-session alignment and same-frame snapshot refresh/landmark change preview are supported. The camera worker provides read-only candidates and exact re-verification against current inputs. | Accepted live tracking handoff, graph-wide alignment, online map merging, and field accuracy. |
 | P2-06 | Camera worker supports explicit segment reset and opt-in single-session durable restoration, including an acknowledgement committed before transmission. A precommit admission budget rolls back expired staged writes and resets without losing an acknowledgement after a durable commit. Read-only session discovery and exact-token resume are verified; newly created checkpoints can additionally seal imagery and replies with an explicit key. Read-only age/count retention preview protects unverified and explicitly pinned sessions. Verified legacy-to-encrypted copies and recovery from an independently held intact backup preserve the exact committed generation without overwriting either file. Tests cover process kill, write contention, lost replies, key/record validation, and depth/stereo recovery parity. | Approved retention enforcement and audit history; device/volume qualification and recovery without an intact backup are not established. |
 | P2-07 | C, Python and Swift support the typed host registry and one shared, calibrated IMU bracket policy. An external installed consumer verifies ABI 1.5; a previously built 1.4 C consumer also runs with 1.5 on Linux x86-64. | Actual released binaries and cross-platform distribution qualification. |
-| P2-08 | The versioned trajectory report supplies coverage, first divergence, error and sample latency; Studio imports the report locally and lets users scrub unmatched/matched rows and jump to first divergence. | Live profiler, map/trajectory synchronization based on independent registration, and graph editor. |
+| P2-08 | Studio includes offline graph authoring, exact-export trajectory linkage and read-only live camera reply status. It retains unmatched rows; it no longer lets a stale, partial or disconnected feed look current. | Per-node profiling, actual device sources, and independent external frame registration still require separate evidence. |
 
 ### Passive bus ingestion and clock trust
 
@@ -415,3 +415,24 @@ No implicit registration, rescaling or time shift is performed. In
 uses sample order, not uniform clock intervals; individual rows show the exact
 nanosecond timestamp, error, and latency. Opening a report does not change the
 loaded map. All processing stays local.
+
+### Studio: live camera status and bound trajectory review
+
+Start the existing camera worker with its reply stream directed to a private
+local NDJSON file. In another shell run `python Studio/serve.py camera-replies.ndjson`,
+then open the printed loopback URL and start diagnostics. The status endpoint
+serves only bounded reply metadata: current/partial/stale/unavailable, latest
+status, segment, batch size, and elapsed wall time since the log update. Raw
+camera matrices, names, and arbitrary files are never served. Log update age is
+not sensor latency, independent trajectory evidence, a durable checkpoint
+identity, or per-node profiling. No commands can be sent to the worker from
+Studio. The direct file-open workflow has no polling.
+
+To link a review to an exported map, run
+`python -m aerospatial_tools.trajectory_review scene.json aligned-reference.json
+--map-frame-id survey-01 > bound-review.json`. Use a reference already
+independently registered into the map's coordinate frame; this command
+does not derive or attest the transform. Loading the exact scene bytes and
+bound review couples both sliders. A same-timestamp but different map and
+legacy unbound reports do not drive the map selection. The graph editor
+continues to edit and export drafts, without executing them.
