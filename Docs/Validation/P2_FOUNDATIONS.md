@@ -9,7 +9,7 @@ hardware acceptance or show that every P2 requirement is complete.
 | P2-02 | Opt-in typed source and parent/output edges: kind, component count, units, frame ID, and version. Startup rejects mismatches; runtime rejects a broken producer. A versioned graph manifest canonicalizes source/route order and resolves typed modules by host registry name and version. Test covers real push/poll, startup rollback, maximum-size DAG and invalid configuration. | Native hosts can register trusted stateless callbacks and author offline manifests with the Studio graph editor. Python/Swift custom callbacks and the release compatibility matrix remain open under P2-07. No implicit unit conversion or execution from imported graphical drafts. |
 | P2-03 | Join buffers can reserve their fixed numeric observation payload from the same resource governor used by the core. App bus payloads and opt-in luma recording share one logical native budget. The recorder charges retained padded NV12 planes and its packed scratch before admitting work and releases on success or rejection. Optional current-RSS admission covers host camera, map writes and refinement, offline OpenCV and CPU ONNX calls. | Process-tree/kernel caps, GPU/NPU memory, device decoder/inference buffers and device-driver pools are not covered by the host guard. |
 | P2-04 | Host startup backend selection can explicitly fall back to an interface-compatible CPU implementation when a GPU/NPU probe is unavailable. Tests cover failure, thrown probes, incompatible contracts and unavailable CPU. The engine does not switch an already-running task silently. Passive dense mesh now chooses CPU or physical CUDA before each projection and reports frame counts and reasons. Simulator parity is deliberately not accelerator admission. | Real GPU profiling and thermal/power evidence, Apple NPU scheduling and assignment verification, and device-specific admission beyond CUDA geometry. |
-| P2-05 | A reopened map supports known-landmark recovery and automatic read-only RGB-D search. A durable catalog partitions verified maps into overlapping cells, preserves independent session frames, and refuses ambiguous cross-session results. Held-out verification for named-session alignment and same-frame snapshot refresh/landmark change preview are supported. The camera worker provides read-only candidates and exact re-verification against current inputs. | Accepted live tracking handoff, graph-wide alignment, online map merging, and field accuracy. |
+| P2-05 | A reopened map supports known-landmark recovery and automatic read-only RGB-D search. A durable catalog partitions verified maps into overlapping cells, preserves independent session frames, and refuses ambiguous cross-session results. Held-out verification for named-session alignment and same-frame snapshot refresh/landmark change preview are supported. The camera worker provides read-only candidates, exact re-verification, and a read-only map-frame transform anchored to an accepted RGB-D tracking batch. | Accepted live tracking handoff, graph-wide alignment, online map merging, and field accuracy. |
 | P2-06 | Camera worker supports explicit segment reset and opt-in single-session durable restoration, including an acknowledgement committed before transmission. A precommit admission budget rolls back expired staged writes and resets without losing an acknowledgement after a durable commit. Read-only session discovery and exact-token resume are verified; newly created checkpoints can additionally seal imagery and replies with an explicit key. Read-only age/count retention preview protects unverified and explicitly pinned sessions. Verified legacy-to-encrypted copies and recovery from an independently held intact backup preserve the exact committed generation without overwriting either file. Tests cover process kill, write contention, lost replies, key/record validation, and depth/stereo recovery parity. | Approved retention enforcement and audit history; device/volume qualification and recovery without an intact backup are not established. |
 | P2-07 | C, Python and Swift support the typed host registry and one shared, calibrated IMU bracket policy. An external installed consumer verifies ABI 1.5; a previously built 1.4 C consumer also runs with 1.5 on Linux x86-64. | Actual released binaries and cross-platform distribution qualification. |
 | P2-08 | Studio includes offline graph authoring, exact-export trajectory linkage and read-only live camera reply status. It retains unmatched rows; it no longer lets a stale, partial or disconnected feed look current. | Per-node profiling, actual device sources, and independent external frame registration still require separate evidence. |
@@ -244,6 +244,29 @@ writes the camera checkpoint. There is no automatic transition into the map
 frame: safe acceptance still requires independently verified frame and camera
 to IMU transforms, plus pose/velocity/bias initialization. Online map merging
 and target-device tracking are separate gaps.
+
+### Accepted-anchor coordinate projection
+
+With the same catalog option, `map-anchor` uses the RGB-D image and depth
+retained from the most recent successfully accepted tracking batch, with its
+original timing and calibration. No new input archive or external pose can be
+substituted. A startup/reset image by itself, a stale or future exposure,
+stereo-only input, and any ambiguous catalog result cannot yield a projection.
+`verify-map-anchor:<anchor_token>` computes the match again; an old token cannot
+verify after a different accepted anchor, a changed calibration-visible
+catalog, or a worker restart. Rejected camera batches do not move the anchor.
+
+A verified response has a source segment, target frame and session, catalog
+snapshot, anchor exposure, and monotonic expiration. The transform is
+`map_from_anchor_camera @ inverse(first_sensor_from_anchor_camera)`.
+Left-multiply a matching same-worker, same-segment accepted
+`first-sensor-meters` camera pose to render its coordinates in the named map
+frame. This is an explicitly separate, point-in-time view, not a new tracked
+pose or a live guarantee. Do not carry it across a reconnect or catalog
+change; obtain a new verified view for a new batch rather than reusing a
+previous verification. The worker does not retain this transform, rewrite
+pose results, update checkpoints, or change bias, velocity, or tracking state.
+Automatic estimator handoff and online map merging remain separate.
 
 ### Cross-session submap catalog
 

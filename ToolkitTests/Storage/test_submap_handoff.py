@@ -58,9 +58,112 @@ class SubmapHandoffTests(unittest.TestCase):
                 iterator=iter(lines(output))
                 source=SimpleNamespace(readline=lambda _:next(iterator,''))
             serve(self.fixture.initial,self.root,source,output,checkpoint=checkpoint,
-                  relocalization_catalog=self.catalog,relocalization_max_age_ns=2_000_000_000)
+                  relocalization_catalog=self.catalog,relocalization_max_age_ns=2_000_000_000,
+                  allow_reset=True)
             final=checkpoint.load()
         return list(map(json.loads,output.getvalue().splitlines())),final
+
+    def anchor_batch(self, *, age=650_000_000):
+        origin=perf_counter_ns()-age
+        self.fixture.times+=origin
+        self.fixture.samples+=origin
+        self.fixture.init(0,self.fixture.initial,'v1')
+        self.fixture.batch([1,2],'one.npz','v1')
+        self.fixture.batch([3],'two.npz','v1')
+        self.fixture.batch([3],'gap.npz','v1',bad=True)
+        self.fixture.init(4,self.root/'new.npz','v2')
+        frame=self.fixture.frames([2])
+        points,desc=rgbd_features(frame['luma'][0],frame['depth_m'][0],self.k)
+        # Fresh catalog and a noncommuting transform to verify pose direction.
+        self.catalog=self.root/'anchor-catalog.sqlite3'
+        self.desc=desc
+        rotation=np.array([[0.,-1.,0.],[1.,0.,0.],[0.,0.,1.]])
+        shift=np.array([2.,-1.,.6])
+        self.add_map('accepted-anchor',points@rotation.T+shift)
+        return rotation,shift
+
+    def test_verified_anchor_projects_real_nonzero_trajectory_without_changing_it(self):
+        rotation,shift=self.anchor_batch()
+        def lines(out):
+            yield 'map-anchor\n'
+            yield 'one.npz\n'
+            yield 'map-anchor\n'
+            proposal=json.loads(out.getvalue().splitlines()[-1])
+            request='verify-map-anchor:'+proposal.get('anchor_token','0'*64)+'\n'
+            yield 'verify-map-anchor:'+'0'*64+'\n'
+            yield request
+            yield 'gap.npz\n'
+            yield request
+            yield 'two.npz\n'
+            yield request
+        results,final=self.run_locate(lines)
+        self.assertEqual([x['status'] for x in results],[
+            'rejected','accepted','map-anchor-proposal','rejected','map-anchor-verified',
+            'rejected','map-anchor-verified','accepted','rejected'])
+        pose,verified,later=results[1],results[4],results[7]
+        mat=np.asarray(verified['map_from_first_sensor'])
+        self.assertEqual(verified['anchor_exposure_ns'],pose['exposure_ns'][-1])
+        self.assertEqual(verified['frame_id'],'frame-accepted-anchor')
+        anchored=mat@np.asarray(pose['pose_matrices'][-1])
+        np.testing.assert_allclose(anchored[:3,:3],rotation,atol=1e-8)
+        np.testing.assert_allclose(anchored[:3,3],shift,atol=1e-8)
+        projected=mat@np.asarray(later['pose_matrices'][0])
+        np.testing.assert_allclose(projected[:3,3],shift+[0.,.04,0.],atol=.002)
+        self.assertEqual(final[0],2)
+        self.assertEqual(final[2],later)
+        self.assertEqual(later['frame'],'first-sensor-meters')
+
+    def test_anchor_token_does_not_survive_catalog_change_or_restart(self):
+        self.anchor_batch()
+        saved={}
+        def lines(out):
+            yield 'one.npz\n'
+            yield 'map-anchor\n'
+            proposal=json.loads(out.getvalue().splitlines()[-1])
+            saved['token']=proposal.get('anchor_token','0'*64)
+            self.add_map('plausible-but-wrong',np.random.default_rng(11).normal(size=(len(self.desc),3)))
+            yield 'verify-map-anchor:'+saved['token']+'\n'
+            yield 'map-anchor\n'
+        (pose,proposal,changed,fresh),final=self.run_locate(lines)
+        self.assertEqual(changed['status'],'rejected')
+        self.assertIn('changed',changed['reason'])
+        self.assertNotEqual(proposal['catalog_snapshot'],fresh['catalog_snapshot'])
+        (replay,),after=self.run_locate('verify-map-anchor:'+fresh['anchor_token']+'\n')
+        self.assertEqual(replay['status'],'rejected')
+        self.assertEqual(final[0],1)
+        self.assertEqual(after,final)
+
+    def test_expired_or_reset_anchor_cannot_publish_map_coordinates(self):
+        self.anchor_batch(age=5_000_000_000)
+        (accepted,stale,reset,reset_only),final=self.run_locate(
+            'one.npz\nmap-anchor\nreset:new.npz\nmap-anchor\n')
+        self.assertEqual(accepted['status'],'accepted')
+        self.assertEqual(stale['status'],'rejected')
+        self.assertIn('stale',stale['reason'])
+        self.assertNotIn('map_from_first_sensor',stale)
+        self.assertEqual(reset['status'],'reset')
+        self.assertEqual(reset_only['status'],'rejected')
+        self.assertIn('successful camera batch',reset_only['reason'])
+        self.assertEqual(final[0],2)
+        self.assertEqual(final[2],reset)
+
+    def test_anchor_catalog_ambiguity_fails_without_altering_checkpoint(self):
+        self.anchor_batch()
+        def lines(out):
+            yield 'one.npz\n'
+            yield 'map-anchor\n'
+            token=json.loads(out.getvalue().splitlines()[-1])['anchor_token']
+            frame=self.fixture.frames([2])
+            points,_=rgbd_features(frame['luma'][0],frame['depth_m'][0],self.k)
+            self.add_map('competing-frame',points+[4.,5.,6.])
+            yield 'verify-map-anchor:'+token+'\n'
+        (accepted,proposal,rejected),final=self.run_locate(lines)
+        self.assertEqual(proposal['status'],'map-anchor-proposal')
+        self.assertEqual(rejected['status'],'rejected')
+        self.assertRegex(rejected['reason'],'independent|ambiguous')
+        self.assertNotIn('map_from_first_sensor',rejected)
+        self.assertEqual(final[0],1)
+        self.assertEqual(final[2],accepted)
 
     def test_proposal_is_bound_to_verified_map_and_observation_without_reset(self):
         raw=self.catalog.read_bytes()

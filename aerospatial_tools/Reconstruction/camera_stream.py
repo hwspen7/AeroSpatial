@@ -8,6 +8,7 @@ from hmac import compare_digest
 import json
 from math import prod
 from pathlib import Path
+from secrets import token_bytes
 from sqlite3 import DatabaseError
 import sys
 from time import perf_counter_ns
@@ -205,6 +206,48 @@ def _locate_candidate(path, catalog_path, calibration, segment, last_exposure, m
     return result
 
 
+def _map_anchor(estimator, catalog_path, calibration, segment, maximum_age, worker_nonce):
+    """Match retained RGB-D from a committed batch, never a producer-supplied duplicate."""
+    from aerospatial_tools.landmark_search import rgbd_features
+    from aerospatial_tools.submap_catalog import SubmapCatalog
+
+    anchor = estimator._anchor
+    if anchor.depth_m is None:
+        raise ValueError('map anchor requires accepted aligned RGB-D; stereo is not supported')
+
+    def verify_freshness():
+        now = perf_counter_ns()
+        if not (0 < anchor.exposure_ns <= anchor.receipt_ns <= now
+                and now - anchor.exposure_ns + anchor.uncertainty_ns <= maximum_age):
+            raise ValueError('accepted RGB-D anchor is stale or outside the host clock')
+
+    verify_freshness()
+    points, descriptors = rgbd_features(anchor.image, anchor.depth_m, estimator._k)
+    try:
+        with SubmapCatalog(catalog_path, read_only=True) as catalog:
+            hit = catalog.query(anchor.exposure_ns, points, descriptors, calibration=calibration)
+    except DatabaseError as exc:
+        raise ValueError('relocalization catalog unavailable or unreadable') from exc
+    verify_freshness()
+    first_from_camera = estimator._first_from_enu @ estimator._body @ anchor.body_from_camera
+    map_from_camera = np.eye(4)
+    map_from_camera[:3, :3] = hit.pose.rotation
+    map_from_camera[:3, 3] = hit.pose.position
+    map_from_first = map_from_camera @ np.linalg.inv(first_from_camera)
+    if not np.all(np.isfinite(map_from_first)):
+        raise ValueError('non-finite map alignment')
+    result = dict(status='map-anchor-proposal', segment=segment, calibration=calibration,
+                  session_id=hit.session_id, frame_id=hit.frame_id, catalog_snapshot=hit.snapshot,
+                  anchor_exposure_ns=str(anchor.exposure_ns),
+                  expires_monotonic_ns=str(anchor.exposure_ns + maximum_age - anchor.uncertainty_ns),
+                  map_from_first_sensor=map_from_first.tolist(), inliers=hit.pose.inliers, rms_m=hit.pose.rms_m)
+    # This comparison token is worker-scoped and matches the exact accepted anchor and
+    # reviewed result. It cannot authorize a reset, map write, or estimator update.
+    review = json.dumps(result, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
+    result['anchor_token'] = sha256(b'AeroSpatial accepted map anchor 1\0' + worker_nonce + review).hexdigest()
+    return result
+
+
 def serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_ns=None,
           max_precommit_ns=None, ready_event=False, allow_reset=False, checkpoint=None,
           expected_checkpoint=None, max_rss_bytes=None, rss_scope='process', relocalization_catalog=None,
@@ -251,6 +294,8 @@ def serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_ns
         segment = last_response['segment']
         del payload
     del recovered
+    has_accepted_anchor = last_response is not None and last_response['status'] == 'accepted'
+    worker_nonce = token_bytes(32) if relocalization_catalog is not None else None
     if check_rss is not None:
         check_rss()
     if ready_event:
@@ -294,6 +339,26 @@ def serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_ns
                         raise ValueError('relocalization candidate changed')
                     result['status']='relocalization-candidate-verified'
                 result['batch']=name
+            elif name == 'map-anchor' or name.startswith('verify-map-anchor:'):
+                if relocalization_catalog is None:
+                    raise ValueError('relocalization is not enabled')
+                if not has_accepted_anchor:
+                    raise ValueError('map anchor requires a successful camera batch')
+                expected = name.partition(':')[2]
+                if name != 'map-anchor' and (len(expected) != 64 or any(c not in '0123456789abcdef' for c in expected)):
+                    raise ValueError('invalid map anchor token')
+                result = _map_anchor(estimator, relocalization_catalog, calibration, segment,
+                                     relocalization_max_age_ns, worker_nonce)
+                if check_rss is not None:
+                    check_rss()
+                now = perf_counter_ns()
+                if (deadline is not None and now > deadline) or now > int(result['expires_monotonic_ns']):
+                    raise ValueError('map anchor exceeded its deadline or expired')
+                if expected:
+                    if not compare_digest(expected, result['anchor_token']):
+                        raise ValueError('map anchor changed; verify a fresh proposal')
+                    result['status'] = 'map-anchor-verified'
+                result['batch'] = name
             elif name.startswith('reset:'):
                 if not allow_reset:
                     raise ValueError('explicit segment reset is not enabled')
@@ -312,6 +377,7 @@ def serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_ns
                                                    result, deadline_ns=deadline, **storage_checks)
                 estimator, schema, scale, calibration, last_exposure = candidate
                 segment += 1
+                has_accepted_anchor = False
             else:
                 with _archive(_file(inbox, name), schema) as data:
                     frames = read_frames(data, 1, 5)
@@ -332,6 +398,7 @@ def serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_ns
                                                    result, deadline_ns=deadline, **storage_checks)
                 estimator = trial
                 last_exposure = int(frames[-1].exposure_ns)
+                has_accepted_anchor = True
         except (ValueError, KeyError, OSError, EOFError, BadZipFile, CompressionError) as exc:
             result = dict(batch=name, status='rejected', reason=str(exc))
         finally:
@@ -358,7 +425,7 @@ def main():
     parser.add_argument('--expected-checkpoint', help='resume only the exact inspected generation and digest')
     parser.add_argument('--max-rss-mib',type=int,help='cooperative current RSS admission in MiB')
     parser.add_argument('--rss-scope',choices=('process','tree'),default='process',help='admit on this process or conservative RSS including descendants')
-    parser.add_argument('--relocalization-catalog',type=Path,help='opt in to read-only locate: candidate requests')
+    parser.add_argument('--relocalization-catalog',type=Path,help='enable read-only locate and map-anchor requests')
     parser.add_argument('--relocalization-max-age-ms',type=int,default=2000)
     parser.add_argument('--opencv-threads', type=int, default=1)
     args = parser.parse_args()
