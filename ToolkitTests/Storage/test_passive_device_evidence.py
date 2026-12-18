@@ -81,3 +81,52 @@ class PassiveCameraOrientation(unittest.TestCase):
         doc=self.fixture()
         del doc['observations'][20:26]
         self.assertNotEqual(kit.audit_passive_camera(doc)['decision'],'observation-gates-met')
+
+
+class IPhoneEnduranceAcceptance(unittest.TestCase):
+    def fixture(self):
+        begin=2**53
+        observations=[]
+        for i in range(61):
+            observations.append(dict(time_ns=str(begin+i*60_000_000_000),thermal_state='fair',
+                battery_percent=95-i//4,charging=False,rss_mib=400,free_bytes=2**32,
+                durable_records=i*12))
+        trials=[]
+        for i,kind in enumerate(('background-return','process-relaunch','storage-denial')):
+            t=begin+(i+1)*600_000_000_000
+            trials.append(dict(kind=kind,start_ns=str(t),recovered_ns=str(t+8_000_000_000),
+                before_sha256='b'*64,recovered_sha256='b'*64,fresh_resume=True,
+                duplicates=0,uncommitted_published=0))
+        return dict(schema='aerospatial.iphone-endurance/1',physical_device=True,simulated=False,
+                    device_model='fixture only',app_commit='e'*40,raw_log_sha256='f'*64,
+                    independent_review='fixture is not actual hardware',os_version='unit-fixture',
+                    sustained_local_capture=True,project_battery_budget_points=25,project_rss_limit_mib=640,
+                    unexpected_exits=0,durable_corruptions=0,observations=observations,interruptions=trials)
+
+    def test_endurance_fixture_represents_only_evidence_gate(self):
+        report=kit.audit_iphone_endurance(self.fixture())
+        self.assertEqual(report['decision'],'observation-gates-met')
+        self.assertFalse(report['attestation'])
+        self.assertEqual(report['duration_seconds'],3600)
+        self.assertEqual(report['fresh_durable_records'],720)
+
+    def test_rejects_thermal_battery_storage_and_checkpoint_discontinuities(self):
+        cases=[
+            ('observations',30,'thermal_state','serious'),
+            ('observations',30,'charging',True),
+            ('observations',45,'rss_mib',800),
+            ('observations',40,'free_bytes',0),
+            ('observations',60,'battery_percent',55),
+            ('interruptions',0,'recovered_sha256','a'*64),
+            ('interruptions',1,'duplicates',1),
+            ('interruptions',2,'uncommitted_published',1),
+            ('interruptions',1,'kind','background-return'),
+        ]
+        for collection,index,key,value in cases:
+            doc=self.fixture()
+            doc[collection][index][key]=value
+            with self.subTest(key=key):
+                self.assertNotEqual(kit.audit_iphone_endurance(doc)['decision'],'observation-gates-met')
+        doc=self.fixture()
+        del doc['observations'][20:24]
+        self.assertNotEqual(kit.audit_iphone_endurance(doc)['decision'],'observation-gates-met')

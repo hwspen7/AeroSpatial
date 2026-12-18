@@ -245,3 +245,42 @@ PYTHONPATH=. python Scripts/qualification-passive-device.py passive-camera obser
 The output always leaves powered performance null and hardware attestation
 false. A software regression, simulated scene or disconnected physical
 actuator is not powered-response validation.
+
+## H-06: iPhone endurance and durable recovery
+
+Use a physical test iPhone with the exact candidate build and private,
+disposable test artifacts. Record OS/build, app commit and run configuration.
+Start with enough storage and battery for the test. Do not delete personal
+data, deliberately fill a device, or force operation through a thermal
+warning. A terminated or externally powered run cannot be reused as the
+requested battery endurance evidence.
+
+- Run passive local capture for at least 60 minutes. Record at least 61
+  same-clock observations at intervals of at most 90 seconds. Each has
+  decimal-string monotonic `time_ns`, `thermal_state`, `battery_percent`,
+  `charging`, measured `rss_mib`, `free_bytes`, and cumulatively distinct
+  `durable_records` as verified from the log. Require at least 600 new
+  durable records, no unexpected exits or corruption, and nominal/fair
+  thermal state throughout. Declare battery percentage-point and RSS
+  budgets before starting; this kit caps the acceptable budget at 30 points
+  and 4096 MiB. These caps are project gates, not device guarantees.
+- Independently record a background/return, normal process relaunch, and
+  storage admission denial observed on a test device. Do not simulate the
+  denial and label it physical. If a genuine denial cannot be captured
+  safely, leave that trial pending. For each event record `kind`
+  (`background-return`, `process-relaunch`, or `storage-denial`),
+  `start_ns`, `recovered_ns`, `before_sha256`, `recovered_sha256`,
+  `fresh_resume`, `duplicates`, and `uncommitted_published`. Hash the
+  same immutable committed snapshot before and after recovery (before resumed
+  writes), and then verify a fresh acknowledged batch. Require matching hashes,
+  zero duplicates/uncommitted publications, and recovery within 30 seconds.
+- Fill the `iphone-endurance` section of
+  `Fixtures/h04-h06-passive-templates.json` in a separate private file. Run:
+
+```sh
+PYTHONPATH=. python Scripts/qualification-passive-device.py iphone-endurance observations.json raw-trace.jsonl
+```
+
+The report only checks declared observations and the exact trace digest.
+No iPhone run, thermal evidence, or genuine storage interruption means
+pending physical acceptance even if simulator tests pass.
