@@ -7,6 +7,7 @@ It deliberately cannot grant flight or gimbal permissions.
 """
 
 import argparse
+import hashlib
 import json
 import math
 import sys
@@ -24,6 +25,8 @@ def audit(record: object) -> list[str]:
     if not isinstance(record, dict):
         return ["Evidence must be a JSON object"]
     problems: list[str] = []
+    if record.get("simulated", False) is not False or record.get("synthetic", False) is not False:
+        problems.append("Synthetic or ambiguous input is not physical evidence")
     for key in REQUIRED_STRING:
         if not isinstance(record.get(key), str) or not record[key].strip():
             problems.append(f"Missing {key}")
@@ -64,6 +67,7 @@ def audit(record: object) -> list[str]:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Validate collected Mavic Air 2 bench evidence")
     parser.add_argument("evidence", type=Path)
+    parser.add_argument("--log", type=Path, help="Match the raw evidence log against its declared SHA-256")
     args = parser.parse_args()
     try:
         record = json.loads(args.evidence.read_text(encoding="utf-8"))
@@ -71,11 +75,24 @@ def main() -> int:
         print(f"BLOCKED: unable to read evidence: {error}")
         return 2
     problems = audit(record)
+    if args.log:
+        digest = hashlib.sha256()
+        try:
+            with args.log.open("rb") as source:
+                for block in iter(lambda: source.read(1048576), b""):
+                    digest.update(block)
+        except OSError as error:
+            print(f"BLOCKED: unable to read log: {error}")
+            return 2
+        if not isinstance(record, dict) or record.get("evidence_log_sha256") != digest.hexdigest():
+            problems.append("Raw log digest mismatches evidence")
     if problems:
         print("BLOCKED: physical preflight evidence is incomplete")
         for problem in problems:
             print(" -", problem)
         return 2
+    if not args.log:
+        print("Structural check only. Raw log digest was not verified.")
     print("EVIDENCE CHECK PASSED: required bench observations were supplied.")
     print("This is not proof of measurement authenticity, flightworthiness, or calibrated SLAM.")
     return 0

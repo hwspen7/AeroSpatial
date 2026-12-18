@@ -27,6 +27,25 @@ class DeviceAcceptanceTests(unittest.TestCase):
     def test_explicit_complete_record_passes_structural_gate(self):
         self.assertEqual(mod.audit(self.example()), [])
 
+    def test_simulation_flag_and_raw_log_digest(self):
+        import hashlib
+        import tempfile
+        import subprocess
+        import sys
+        import json
+        record = self.example()
+        self.assertTrue(mod.audit(dict(record, simulated=True)))
+        with tempfile.TemporaryDirectory() as root:
+            raw = pathlib.Path(root)/'bench.log'
+            evidence = pathlib.Path(root)/'review.json'
+            raw.write_bytes(b'fixture')
+            record['evidence_log_sha256'] = hashlib.sha256(raw.read_bytes()).hexdigest()
+            evidence.write_text(json.dumps(record))
+            args = [sys.executable, SPEC.origin, str(evidence), '--log', str(raw)]
+            self.assertEqual(subprocess.run(args, capture_output=True).returncode, 0)
+            raw.write_bytes(b'changed')
+            self.assertEqual(subprocess.run(args, capture_output=True).returncode, 2)
+
     def test_negative_and_malformed_metrics_are_blocked(self):
         record = self.example()
         record["decoded_pixel_buffers"] = record["complete_access_units"] + 1
