@@ -436,3 +436,24 @@ does not derive or attest the transform. Loading the exact scene bytes and
 bound review couples both sliders. A same-timestamp but different map and
 legacy unbound reports do not drive the map selection. The graph editor
 continues to edit and export drafts, without executing them.
+
+### Read-only retention backup confirmation
+
+An age/count preview is not evidence that an old checkpoint can be restored.
+After separately publishing an encrypted backup, repeat the retention policy
+and verify the exact source token from the local session inventory:
+
+```sh
+python -m aerospatial_tools.camera_retention private-sessions --max-age-days 30 --keep-latest 3 \
+  --verify-session session-01 --expected-checkpoint EXACT_TOKEN \
+  --backup private-archives/session-01.sqlite3 --backup-key-file archive-key.bin
+```
+
+Use `--key-file` when the **source** is encrypted. The check opens both
+files read-only, verifies eligibility twice, refuses live sidecars and aliases,
+validates both resume states, and compares generation, decrypted state and
+acknowledgement. An old backup with the right filename is not enough. Separate
+filesystem status is informational; it cannot prove separate hardware.
+No documents are removed or rewritten, and a successful check grants no
+retirement authorization. A retained and separately verified offline copy
+and controlled key storage are still needed for device-loss protection.
