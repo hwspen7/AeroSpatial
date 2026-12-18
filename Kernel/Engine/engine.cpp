@@ -325,7 +325,29 @@ bool Engine::add(Module m) {
     if (s.retiring || s.running || !m.process || m.abi != 1 || m.name.empty() || m.name.size()>96 ||
         s.ids.count(m.name) || s.nodes.size()>=64 || m.parents.size()>64 || m.streams.size()>64 ||
         m.backend < Backend::cpu || m.backend > Backend::npu) return false;
-    if (m.bind) m.bind(m);
+    if (m.bind) {
+        // Binding creates per-engine execution state. It must not rewrite the
+        // identity or contracts already declared to the graph.
+        const auto name=m.name;
+        const auto parents=m.parents;
+        const auto streams=m.streams;
+        const auto source=m.source_port;
+        const auto output=m.output_port;
+        const auto parent_ports=m.parent_ports;
+        const auto backend=m.backend;
+        const auto same=[](const auto& before,const auto& after) {
+            return before.has_value()==after.has_value() && (!before || samePort(*before,*after));
+        };
+        try {
+            const auto bind=m.bind;
+            bind(m);
+        } catch (...) { return false; }
+        if (!m.process || m.abi!=1 || name!=m.name || parents!=m.parents || streams!=m.streams || backend!=m.backend ||
+            !same(source,m.source_port) || !same(output,m.output_port) ||
+            parent_ports.size()!=m.parent_ports.size() ||
+            !std::equal(parent_ports.begin(),parent_ports.end(),m.parent_ports.begin(),samePort))
+            return false;
+    }
     if ((m.source_port && !validPort(*m.source_port)) || (m.output_port && !validPort(*m.output_port)) ||
         (!m.parent_ports.empty() && (m.parent_ports.size()!=m.parents.size() ||
          !std::all_of(m.parent_ports.begin(),m.parent_ports.end(),validPort)))) return false;
