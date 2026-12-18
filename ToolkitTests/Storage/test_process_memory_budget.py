@@ -23,15 +23,49 @@ class ResidentMemoryTests(unittest.TestCase):
             guard.check()
         self.assertEqual(data[0],37)
 
+    def test_peak_policy_records_released_pages_on_host(self):
+        import sys
+        from textwrap import dedent
+        child=subprocess.run([sys.executable,'-c',dedent("""
+            import mmap,sys
+            from aerospatial_tools.process_memory import (current_rss_bytes,peak_rss_bytes,
+                                                           ResidentMemoryGuard,ResidentMemoryLimit)
+            if not sys.platform.startswith('linux') and sys.platform not in ('darwin','win32'):
+                try:
+                    peak_rss_bytes()
+                except OSError:
+                    sys.exit(0)   # Explicit refusal on an unsupported operating system.
+                raise AssertionError('unsupported system silently accepted')
+            before=max(peak_rss_bytes(),current_rss_bytes())
+            limit=before+32*1024**2
+            guard=ResidentMemoryGuard(limit,scope='process-peak')
+            assert guard.check()<=limit
+            with mmap.mmap(-1,96*1024**2) as touched:
+                for offset in range(0,len(touched),mmap.PAGESIZE):
+                    touched[offset]=11
+                assert current_rss_bytes()>limit
+                measured=peak_rss_bytes()
+                assert limit<measured<before+192*1024**2,measured
+            after=peak_rss_bytes()
+            assert limit<after<before+192*1024**2 and current_rss_bytes()<limit,after
+            try:
+                guard.check()
+            except ResidentMemoryLimit as error:
+                assert 'process-peak' in str(error)
+            else:
+                raise AssertionError('released pages no longer accounted for')
+        """)],capture_output=True,text=True,timeout=30)
+        self.assertEqual(child.returncode,0,child.stderr)
+
     def test_camera_peak_policy_detects_pages_released_between_admissions(self):
         import sys
         from textwrap import dedent
-        if not sys.platform.startswith('linux'):
-            with self.assertRaisesRegex(OSError,'Linux'):
+        if not (sys.platform.startswith('linux') or sys.platform in ('darwin','win32')):
+            with self.assertRaisesRegex(OSError,'unsupported'):
                 ResidentMemoryGuard(2**62,scope='process-peak').check()
             return
         child=subprocess.run([sys.executable,'-c',dedent(r"""
-            import io, json, mmap
+            import io, json, mmap, sys
             from pathlib import Path
             from ToolkitTests.Spatial.test_p2_camera_checkpoint import CameraCheckpointTests
             from aerospatial_tools.camera_checkpoint import CameraCheckpoint
@@ -41,10 +75,16 @@ class ResidentMemoryTests(unittest.TestCase):
             fixture=CameraCheckpointTests()
             fixture.setUp()
             try:
-                def vmhwm():
+                def kernel_peak():
+                    if sys.platform=='darwin':
+                        from resource import getrusage,RUSAGE_SELF
+                        return getrusage(RUSAGE_SELF).ru_maxrss
+                    if sys.platform=='win32':
+                        import psutil
+                        return psutil.Process().memory_info().peak_wset
                     rows=Path('/proc/self/status').read_text().splitlines()
                     return int(next(s for s in rows if s.startswith('VmHWM:')).split()[1])*1024
-                limit=max(current_rss_bytes(),vmhwm())+48*1024**2
+                limit=max(current_rss_bytes(),kernel_peak())+48*1024**2
                 output=io.StringIO()
                 class Feed(io.StringIO):
                     calls=0
@@ -55,7 +95,7 @@ class ResidentMemoryTests(unittest.TestCase):
                                 for i in range(0,len(temporary),mmap.PAGESIZE):
                                     temporary[i]=61
                                 assert current_rss_bytes()>limit
-                            assert vmhwm()>limit
+                            assert kernel_peak()>limit
                             assert ResidentMemoryGuard(limit).check()<=limit
                         return super().readline(*args)
                 with CameraCheckpoint(fixture.state) as checkpoint:
@@ -81,7 +121,7 @@ class ResidentMemoryTests(unittest.TestCase):
             "_solve_image(b'unreadable',.08,max_rss_bytes=1,rss_scope='process-peak')"],
             capture_output=True,text=True,timeout=20)
         self.assertNotEqual(child.returncode,0)
-        self.assertIn('process-peak' if sys.platform.startswith('linux') else 'Linux',child.stderr)
+        self.assertIn('process-peak',child.stderr)
         self.assertNotIn('malformed',child.stderr)
 
     def test_invalid_limit_is_never_treated_as_unbounded(self):

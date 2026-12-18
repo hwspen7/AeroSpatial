@@ -71,9 +71,14 @@ shared pages can be counted twice, a detached process is not included,
 and a short peak between admission checks can be missed. It is not a
 kernel-enforced process-tree cap or an accelerator memory claim.
 
-On Linux, `--rss-scope process-peak --max-rss-mib 512` explicitly uses
-the maximum of current RSS and the kernel-reported process high-water mark
-([procfs documentation](https://docs.kernel.org/6.17/filesystems/proc.html)).
+`--rss-scope process-peak --max-rss-mib 512` explicitly uses the maximum
+of current RSS and the host's resident high-water estimate. Linux reads
+[procfs VmHWM](https://docs.kernel.org/6.17/filesystems/proc.html) in KiB,
+macOS uses [getrusage](https://github.com/apple/darwin-xnu/blob/main/bsd/man/man2/getrusage.2)
+in bytes, and Windows uses
+[PeakWorkingSetSize](https://learn.microsoft.com/windows/win32/api/psapi/ns-psapi-process_memory_counters)
+in bytes via psutil. The OS counters are estimates, not exact identical
+measurements; on Linux small differences across consecutive reads are possible.
 Use `rss_scope="process-peak"` for offline video, inference, and map APIs.
 This can reject a result after memory was allocated and released entirely
 between admission checks. An already committed camera reply remains valid;
