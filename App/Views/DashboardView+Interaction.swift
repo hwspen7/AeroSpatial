@@ -151,12 +151,13 @@ extension DashboardView {
             Text("Session data stays local. Sharing requires preparing a separate privacy-reduced log without GPS coordinates, notes, or absolute timestamps.")
                 .font(.caption).foregroundStyle(.secondary)
             HStack {
-                Button(model.recording ? "Stop recording" : "Start recording") {
+                Button(model.savingRecording ? "Saving…" : (model.recording ? "Stop recording" : "Start recording")) {
                     if model.recording { model.stopRecording() }
                     else { model.startRecording() }
                 }
                 .buttonStyle(.borderedProminent)
-                if model.latestSession != nil && !model.recording {
+                .disabled(model.savingRecording)
+                if model.latestSession != nil && !model.recording && !model.savingRecording {
                     Button("Prepare safe export") { model.prepareSafeExport() }
                 }
                 if let url = model.shareableSession {
