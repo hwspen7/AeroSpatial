@@ -1,0 +1,37 @@
+{
+  "candidate": {
+    "role": "estimator",
+    "metric": true,
+    "recording_kind": "uncollected-template",
+    "capture_id": null,
+    "shared_frame_id": null,
+    "producer_id": null,
+    "clock_id": null,
+    "simulated": true,
+    "source_clock_verified": false,
+    "clock_uncertainty_ns": null,
+    "trajectory": []
+  },
+  "reference": {
+    "role": "independent-reference",
+    "metric": true,
+    "recording_kind": "uncollected-template",
+    "capture_id": null,
+    "shared_frame_id": null,
+    "producer_id": null,
+    "clock_id": null,
+    "simulated": true,
+    "source_clock_verified": false,
+    "clock_uncertainty_ns": null,
+    "trajectory": []
+  },
+  "registration": {
+    "schema": "aerospatial.field-registration/1",
+    "capture_id": null,
+    "frame_id": null,
+    "fit_source": null,
+    "held_out_controls": null,
+    "held_out_p95_m": null,
+    "operator_review": null
+  }
+}
