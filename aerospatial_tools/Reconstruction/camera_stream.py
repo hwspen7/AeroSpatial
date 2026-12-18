@@ -18,7 +18,7 @@ from zlib import error as CompressionError
 import numpy as np
 
 from aerospatial_tools.camera_replay import tracks
-from aerospatial_tools.process_memory import ResidentMemoryGuard, resident_memory_guard
+from aerospatial_tools.process_memory import RSS_SCOPES, ResidentMemoryGuard, resident_memory_guard
 from aerospatial_tools.incremental_vio import CalibratedFrame, IncrementalVIO, StereoObservation
 
 
@@ -423,8 +423,9 @@ def main():
                         help='opt in to local durable recovery; stores the last frame and pose')
     parser.add_argument('--checkpoint-key-file', type=Path, help='encrypt a new checkpoint with a private raw key')
     parser.add_argument('--expected-checkpoint', help='resume only the exact inspected generation and digest')
-    parser.add_argument('--max-rss-mib',type=int,help='cooperative current RSS admission in MiB')
-    parser.add_argument('--rss-scope',choices=('process','tree'),default='process',help='admit on this process or conservative RSS including descendants')
+    parser.add_argument('--max-rss-mib',type=int,help='cooperative RSS admission in MiB')
+    parser.add_argument('--rss-scope',choices=RSS_SCOPES,default='process',
+                        help='current process, current tree, or Linux process high-water RSS')
     parser.add_argument('--relocalization-catalog',type=Path,help='enable read-only locate and map-anchor requests')
     parser.add_argument('--relocalization-max-age-ms',type=int,default=2000)
     parser.add_argument('--opencv-threads', type=int, default=1)
@@ -438,8 +439,8 @@ def main():
             parser.error('--max-precommit-ms requires --checkpoint and must be between 1 and 60000')
     if args.checkpoint is None and (args.expected_checkpoint is not None or args.checkpoint_key_file is not None):
         parser.error('checkpoint snapshot and key options require --checkpoint')
-    if args.rss_scope=='tree' and args.max_rss_mib is None:
-        parser.error('process-tree RSS scope requires --max-rss-mib')
+    if args.rss_scope!='process' and args.max_rss_mib is None:
+        parser.error(f'{args.rss_scope} RSS scope requires --max-rss-mib')
     if args.max_rss_mib is not None and not 1 <= args.max_rss_mib <= 65536:
         parser.error('RSS admission limit must be between 1 and 65536 MiB')
     if not 1<=args.relocalization_max_age_ms<=60000:

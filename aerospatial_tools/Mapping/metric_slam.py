@@ -15,7 +15,7 @@ import sqlite3
 
 import numpy as np
 
-from aerospatial_tools.process_memory import ResidentMemoryGuard, resident_memory_guard
+from aerospatial_tools.process_memory import resident_memory_guard
 
 
 @dataclass(frozen=True)
@@ -304,6 +304,8 @@ class MetricMap:
         self._check_rss()
         version = self._version()
         rss_options = {} if self._rss is None else {'max_rss_bytes':self._rss.limit_bytes}
+        if self._rss is not None and self._rss.scope=='process-peak':
+            rss_options['rss_scope']='process-peak'
         snapshot = sqlite3.connect(':memory:', check_same_thread=False)
         try:
             self.db.backup(snapshot)
@@ -398,27 +400,29 @@ class MetricMap:
         return read_scene(self.db, self.max_points, self.max_frames)
 
 
-def _solve_image(data, tolerance, *, max_rss_bytes=None):
-    if max_rss_bytes is not None:
-        ResidentMemoryGuard(max_rss_bytes).check()
+def _solve_image(data, tolerance, *, max_rss_bytes=None, rss_scope='process'):
+    guard=resident_memory_guard(max_rss_bytes,rss_scope)
+    if guard is not None:
+        guard.check()
     db = sqlite3.connect(':memory:')
     try:
         db.deserialize(data)
     except BaseException:
         db.close()
         raise
-    return (_solve(db,tolerance) if max_rss_bytes is None
-            else _solve(db,tolerance,max_rss_bytes=max_rss_bytes))
+    return _solve(db,tolerance,max_rss_bytes=max_rss_bytes,rss_scope=rss_scope)
 
 
-def _solve(db, tolerance, *, max_rss_bytes=None):
+def _solve(db, tolerance, *, max_rss_bytes=None, rss_scope='process'):
     try:
-        guard = None if max_rss_bytes is None else ResidentMemoryGuard(max_rss_bytes)
+        guard=resident_memory_guard(max_rss_bytes,rss_scope)
         if guard is not None:
             guard.check()
         from aerospatial_tools.map_refinement import refine
         result = refine(db,tolerance)
         if result is None:
+            if guard is not None:
+                guard.check()
             return None, (), ()
         poses=db.execute('SELECT x,y,z,rotation,time_ns FROM metric_poses').fetchall()
         points=db.execute('SELECT x,y,z,id FROM metric_points').fetchall()
