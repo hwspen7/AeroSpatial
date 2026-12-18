@@ -749,3 +749,7 @@ remain unverified.
 The clean run at `f75cc53` exposed a clock test fixture error: the same native bus topic cannot change its clock domain after publishing live observations. The original run counted 3 XCTest assertions. The corrected test uses independent topic lifetimes for JSON/compact parity and asserts both encodings reject a midstream domain switch. The corrected focused Swift run passed 2/2. The public SDK resume guard returned HTTP 404 and curl exit 22; shell tracing stopped before workflow dispatch.
 
 | Independent host clock domains | 0 | New native regression: four independent host IDs align, incompatible/unknown clocks refuse, and legacy built-ins remain unchanged. Release CTest 42/42; focused native repeat 100/100; external C99 client dynamically linked and registered the largest supported ID. Exact hosted and clean final candidate pending. |
+
+### Original SDK notices: archive verification
+
+On the hosted SDK asset run [50407432828](https://github.com/hwspen7/AeroSpatial/actions/runs/50407432828), fetched the three exact hosted ZIPs, then checked their GitHub SHA-256 digests before reading only their named SDK members. Ran `audit-gate sdk-license-notice EVIDENCE --legacy-revision LEGACY --current-revision CANDIDATE` on those real archives. Output: `status=passed verified=6`; every LICENSE SHA-256 was `10ad39b647773a2a0710b1b40ba99ce8c57a02d41e243c3337134307d13e7245`. Release verifier unit suite: 12 tests, OK. This historical artifact run does not finalize the new clean candidate.

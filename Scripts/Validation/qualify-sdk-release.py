@@ -382,6 +382,36 @@ def fetched_release(repo,expected,folder,*,require_prerelease=False):
         require((folder/name).stat().st_size==candidates[0]['size'],'GitHub asset size mismatch')
 
 
+def verify_notice_matrix(root, legacy_revision, current_revision):
+    """Independently verify all six archived project license notices without native loading."""
+    expected_systems = (("darwin", "arm64"), ("linux", "x86_64"), ("windows", "x86_64"))
+    names = {f"sdk-{system}-{arch}{extension}"
+             for system, arch in expected_systems for extension in (".tar.gz", ".json")}
+    receipts = []
+    with tempfile.TemporaryDirectory(prefix="sdk-notice-review-") as tmp:
+        for role, revision in (("old", legacy_revision), ("new", current_revision)):
+            folder = Path(root) / role
+            require(folder.is_dir() and not folder.is_symlink()
+                    and {path.name for path in folder.iterdir()} == names,
+                    "expected exact three platform packages for each generation")
+            for system, arch in expected_systems:
+                stem = f"sdk-{system}-{arch}"
+                manifest_path, archive = folder / f"{stem}.json", folder / f"{stem}.tar.gz"
+                manifest_pin = file_sha(manifest_path, MANIFEST_LIMIT)
+                document = json.loads(manifest_path.read_bytes())
+                archive_pin = file_sha(archive, ARCHIVE_LIMIT)
+                require(document.get("schema") == SCHEMA and document.get("revision") == revision
+                        and document.get("platform", "").lower() == system
+                        and document.get("architecture") == arch and document.get("archive") == archive.name
+                        and document.get("archive_sha256") == archive_pin, "SDK package identity mismatch")
+                unpacked = Path(tmp) / f"{role}-{stem}"
+                extract(archive, unpacked)
+                license = check_project_license(unpacked, revision, document.get("project_license"))
+                receipts.append(dict(role=role, target=stem, revision=revision, archive_sha256=archive_pin,
+                                     manifest_sha256=manifest_pin, license_sha256=license["sha256"]))
+    return dict(status="passed", verified=len(receipts), receipts=receipts)
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     cmds=parser.add_subparsers(required=True,dest='operation')
