@@ -526,3 +526,25 @@ host always has the final word on available modules, resources and startup
 hooks. The browser smoke exercises invalid routes/edges and, when run
 with an installed SDK, executes the graph exported by the browser with
 trusted host test modules.
+
+### Optional observed CUDA residency admission
+
+`dense_mesh --max-cuda-observed-mib` and `Scripts/qualification-backend.py
+--max-cuda-observed-mib` opt in to an observed occupancy budget, separate from the
+estimated per-operation workspace budget. This uses the active Numba CUDA
+context's reported total/free bytes and device identity
+([context memory API](https://nvidia.github.io/numba-cuda/reference/host.html),
+[device UUID](https://nvidia.github.io/numba-cuda/user/device-management.html)).
+The scope is the **active CUDA memory domain**, not one process's private memory.
+It can include other workloads.
+
+Before launch, subtract free from total and check whether the resulting
+occupancy plus estimated workspace fits the declared budget. Unknown identity
+or accounting does not admit CUDA; `auto` may select CPU before launch, while
+explicit CUDA refuses. After CUDA runs, a missing or changed device sample,
+or an over-budget sample, rejects the result rather than rerunning through CPU.
+Reports expose only observed bytes, not device identifiers, and only when the
+option is selected. The recorded maximum is the largest before/after sample,
+not a peak during the kernel. This is not a hard driver cap, a reservation
+against other clients, per-PID accounting, thermal/power evidence, or proof of
+NPU execution. A physical device qualification remains separate.

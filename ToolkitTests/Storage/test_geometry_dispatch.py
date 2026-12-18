@@ -99,6 +99,39 @@ print(json.dumps([dict(auto.backend_frames),dict(auto.dispatch_reasons),len(auto
         self.assertFalse(checked['physical_accelerator_qualified'])
         self.assertLessEqual(checked['maximum_error_m'],1e-10)
 
+    def test_residency_policy_refuses_projected_or_observed_overage_and_identity_changes(self):
+        from aerospatial_tools.geometry_dispatch import CUDAResidencyBudget, CUDADeviceSnapshot, AcceleratorBudgetViolation
+        uid='GPU-01234567-89ab-cdef-0123-456789abcdef'
+        other='GPU-fedcba98-7654-3210-fedc-ba9876543210'
+        before=CUDADeviceSnapshot(uid,free_bytes=650,total_bytes=1000)
+        policy=CUDAResidencyBudget(500)
+        self.assertIsNone(policy.preflight(before,150))
+        self.assertEqual(policy.preflight(before,151),'cuda-observed-residency-budget')
+        self.assertEqual(policy.preflight(None,1),'cuda-accounting-unverified')
+        self.assertEqual(policy.preflight(CUDADeviceSnapshot(None,650,1000),1),'cuda-accounting-unverified')
+        self.assertEqual(policy.confirm(before,CUDADeviceSnapshot(uid,500,1000)),500)
+        with self.assertRaisesRegex(AcceleratorBudgetViolation,'residency'):
+            policy.confirm(before,CUDADeviceSnapshot(uid,499,1000))
+        for invalid in (None,CUDADeviceSnapshot(other,650,1000),CUDADeviceSnapshot(uid,650,1001)):
+            with self.subTest(after=invalid), self.assertRaisesRegex(AcceleratorBudgetViolation,'accounting'):
+                policy.confirm(before,invalid)
+
+    def test_opt_in_limit_preserves_real_cpu_results_and_never_invents_cuda_accounting(self):
+        cpu=dispatch_transform([[1.,2.,3.]],np.eye(3),[1,1,1],preference='cpu',
+                               maximum_cuda_observed_bytes=256*1024**2)
+        np.testing.assert_array_equal(cpu.points,[[2,3,4]])
+        self.assertIsNone(cpu.cuda_observed_used_before_bytes)
+        self.assertIsNone(cpu.cuda_observed_used_after_bytes)
+        with self.assertRaisesRegex(ValueError,'residency'):
+            dispatch_transform([[1,2,3]],np.eye(3),[0,0,0],maximum_cuda_observed_bytes=True)
+        args=[sys.executable,'Scripts/qualification-backend.py','--points','32','--repeats','3',
+              '--backend','cuda','--max-cuda-observed-mib','256']
+        simulator=subprocess.run(args,capture_output=True,text=True,timeout=30,
+                                 env=dict(os.environ,NUMBA_ENABLE_CUDASIM='1'))
+        self.assertEqual(simulator.returncode,3,simulator.stderr)
+        self.assertEqual(json.loads(simulator.stdout)['reason'],'cuda-simulator')
+        self.assertNotIn('maximum_sampled_cuda_used_bytes',json.loads(simulator.stdout))
+
     def test_mesh_cli_report_is_opt_in_and_tracks_actual_backend(self):
         from ToolkitTests.Spatial import test_surface_p1 as fixtures
 
@@ -113,3 +146,9 @@ print(json.dumps([dict(auto.backend_frames),dict(auto.dispatch_reasons),len(auto
         output=json.loads(subprocess.check_output(cmd,text=True,timeout=20))
         self.assertEqual((output['requested'],output['backend_frames'],output['faces']),('auto',{'cpu':2},30))
         self.assertEqual(output['dispatch_reasons'],{'below-cuda-batch-threshold':2})
+        self.assertNotIn('maximum_sampled_cuda_used_bytes',output)
+        cmd[cmd.index(str(fixture.path/'report.ply'))]=str(fixture.path/'observed-limit.ply')
+        policy=json.loads(subprocess.check_output(cmd+['--max-cuda-observed-mib','256'],text=True,timeout=20))
+        self.assertIsNone(policy['maximum_sampled_cuda_used_bytes'])
+        self.assertEqual(policy['cuda_observed_residency_limit_bytes'],256*1024**2)
+        self.assertEqual(policy['backend_frames'],{'cpu':2})
