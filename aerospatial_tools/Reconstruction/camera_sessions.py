@@ -20,6 +20,19 @@ _NAME = re.compile(r'([A-Za-z0-9][A-Za-z0-9_.-]{0,63})\.sqlite3\Z')
 
 def discover(directory, *, encryption_key=None):
     """Return validated resume choices, not a guessed 'most recent' camera."""
+    return [item for item,_,_ in checkpoint_inventory(directory,encryption_key=encryption_key)]
+
+
+def _identity(info):
+    return (info.st_dev,info.st_ino,info.st_size,info.st_mtime_ns,info.st_ctime_ns,info.st_mode,info.st_nlink)
+
+
+def _sidecars(path):
+    return any(os.path.lexists(str(path)+suffix) for suffix in ('-journal','-wal','-shm'))
+
+
+def checkpoint_inventory(directory, *, encryption_key=None):
+    """Collect validated rows plus observed main-file metadata, without repair."""
     directory = Path(directory)
     mode = directory.lstat().st_mode
     if not stat.S_ISDIR(mode) or (os.name=='posix' and mode & 0o077):
@@ -44,25 +57,29 @@ def discover(directory, *, encryption_key=None):
             total_bytes += info.st_size
             if total_bytes > _SCAN_BYTES:
                 raise ValueError('checkpoint directory read budget exceeded')
-            choices.append((name[1], Path(entry.path), info.st_size))
+            choices.append((name[1], Path(entry.path), info))
 
     results = []
-    for name,path,maximum_payload in sorted(choices):
+    for name,path,info in sorted(choices):
         item = dict(session_id=name, checkpoint=path.name)
         try:
+            if _sidecars(path) or _identity(path.lstat())!=_identity(info):
+                raise ValueError('checkpoint is busy or changed during discovery')
             try:
                 with CameraCheckpoint(path, read_only=True) as checkpoint:
-                    record = checkpoint.load_versioned(maximum_payload_bytes=maximum_payload)
+                    record = checkpoint.load_versioned(maximum_payload_bytes=info.st_size)
             except CheckpointLocked:
                 if encryption_key is None:
                     raise
                 with CameraCheckpoint(path, read_only=True, encryption_key=encryption_key) as checkpoint:
-                    record = checkpoint.load_versioned(maximum_payload_bytes=maximum_payload)
+                    record = checkpoint.load_versioned(maximum_payload_bytes=info.st_size)
             if record is None:
                 item['status'] = 'empty'
             else:
                 generation, data, ack, token = record
                 _, _, scale, calibration, exposure = restore_record(data, ack)
+                if _sidecars(path) or _identity(path.lstat())!=_identity(info):
+                    raise ValueError('checkpoint changed during load')
                 item.update(status='resumable', snapshot=token, generation=generation,
                             segment=ack['segment'], scale=scale, calibration=calibration,
                             last_exposure_ns=str(exposure))
@@ -71,7 +88,7 @@ def discover(directory, *, encryption_key=None):
         except (ValueError, OSError, EOFError, BadZipFile, CompressionError):
             # Do not repair, consume or silently substitute a different source.
             item['status'] = 'unavailable'
-        results.append(item)
+        results.append((item,info.st_mtime_ns,info.st_size))
     return results
 
 

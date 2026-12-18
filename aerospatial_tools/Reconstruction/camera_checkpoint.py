@@ -161,6 +161,15 @@ class CameraCheckpoint:
             raise OSError('camera checkpoint read failed') from exc
 
     def commit(self, expected, payload, response, *, deadline_ns=None):
+        return self._write(expected, expected+1, payload, response, deadline_ns=deadline_ns)
+
+    def seed_encrypted(self, generation, payload, response):
+        """Import a verified snapshot only into an empty encrypted checkpoint."""
+        if self._cipher is None:
+            raise ValueError('import requires an encrypted destination')
+        return self._write(0,generation,payload,response)
+
+    def _write(self, expected, generation, payload, response, *, deadline_ns=None):
         if self.read_only:
             raise ValueError('cannot commit to a read-only checkpoint')
 
@@ -178,8 +187,7 @@ class CameraCheckpoint:
         ack = json.dumps(response, allow_nan=False, separators=(',',':'))
         if not 0 < len(payload) <= _MAX_STATE or len(ack.encode('utf-8')) > _MAX_ACK:
             raise ValueError('camera checkpoint exceeds capacity')
-        generation = expected+1
-        if not 0 < generation < 2**63:
+        if type(generation) is not int or not 0 < generation < 2**63:
             raise ValueError('camera checkpoint generation overflow')
         if self._cipher is not None:
             payload,ack=self._cipher.seal(generation,payload,ack),_SEALED_ACK

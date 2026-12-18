@@ -10,7 +10,7 @@ hardware acceptance or show that every P2 requirement is complete.
 | P2-03 | Join buffers can reserve their fixed numeric observation payload from the same resource governor used by the core. App bus payloads and opt-in luma recording share one logical native budget. The recorder charges retained padded NV12 planes and its packed scratch before admitting work and releases on success or rejection. | Process RSS, GPU, device drivers, third-party decoders, live inference and mapping are not completely accounted for. |
 | P2-04 | Host startup backend selection can explicitly fall back to an interface-compatible CPU implementation when a GPU/NPU probe is unavailable. Tests cover failure, thrown probes, incompatible contracts and unavailable CPU. The engine does not switch an already-running task silently. | Real backend scheduling, device-specific profiling and mobile power/thermal qualification. |
 | P2-05 | A reopened map supports known-landmark recovery and automatic read-only RGB-D search. A durable catalog partitions verified maps into overlapping cells, preserves independent session frames, and refuses ambiguous cross-session results. Held-out verification for named-session alignment and same-frame snapshot refresh/landmark change preview are supported. | Automatic live provisioning, graph-wide alignment, online map merging, and field accuracy. |
-| P2-06 | Camera worker supports explicit segment reset and opt-in single-session durable restoration, including an acknowledgement committed before transmission. A precommit admission budget rolls back expired staged writes and resets without losing an acknowledgement after a durable commit. Read-only session discovery and exact-token resume are verified; newly created checkpoints can additionally seal imagery and replies with an explicit key. Tests cover process kill, write contention, lost replies, key/record validation, and depth/stereo recovery parity. | Session retention, secure migration of legacy checkpoints, damaged-volume recovery, and field-device recovery. |
+| P2-06 | Camera worker supports explicit segment reset and opt-in single-session durable restoration, including an acknowledgement committed before transmission. A precommit admission budget rolls back expired staged writes and resets without losing an acknowledgement after a durable commit. Read-only session discovery and exact-token resume are verified; newly created checkpoints can additionally seal imagery and replies with an explicit key. Read-only age/count retention preview protects unverified and explicitly pinned sessions. Verified legacy-to-encrypted copies and recovery from an independently held intact backup preserve the exact committed generation without overwriting either file. Tests cover process kill, write contention, lost replies, key/record validation, and depth/stereo recovery parity. | Approved retention enforcement and audit history; device/volume qualification and recovery without an intact backup are not established. |
 | P2-07 | Relocatable CMake consumer loads a manifest using the installed typed graph and join API. Additive C ABI 1.3 graph feature, an installed pure-C consumer, Python ctypes wrapper and a Swift facade; older C entry points are unchanged. | Exposing interpolation and custom registry factories across languages, plus distribution and a released-binary compatibility matrix. |
 | P2-08 | The versioned trajectory report supplies coverage, first divergence, error and sample latency; Studio imports the report locally and lets users scrub unmatched/matched rows and jump to first divergence. | Live profiler, map/trajectory synchronization based on independent registration, and graph editor. |
 
@@ -225,7 +225,24 @@ labels unavailable/empty sessions, and returns metadata, not stored imagery
 or the complete pose reply. It never guesses which session you intended.
 Choose one and use its reported snapshot token. The worker refuses a stale
 token or a missing file without falling back to a fresh session. This is
-discovery and selection, not retention, repair or encryption.
+discovery and selection, not repair or encryption.
+
+For a read-only retention preview, specify max age, a minimum number of
+newest verified sessions to retain, and any session IDs to protect:
+
+```sh
+python -m aerospatial_tools.camera_retention private --max-age-days 30 \
+  --keep-latest 3 --protect important --as-of 2026-12-18T15:00:00Z
+```
+
+Omit `--as-of` for the current wall clock. Use `--key-file` to inspect
+encrypted sessions; locked, unavailable, busy or changed databases are held
+rather than recommended for review. Age is based on the main file's
+modification time, not capture time. Copies can change that timestamp.
+The report protects all ties at the keep-count boundary and includes the
+observed size of each main file, not space reclaimable or a guarantee that a
+writer is inactive. The tool has no delete or apply operation. Review the
+reported candidates and backups separately.
 
 The default legacy mode stores the last anchor, calibration and pose in
 a private but **unencrypted** local database. New databases can opt into
@@ -248,6 +265,25 @@ backups and protect it with the platform's file access controls. Missing
 or wrong keys do not fall back to plaintext. An existing plaintext database
 is not converted or erased in place, and other files (including original
 input imagery, logs and old backups) are not encrypted by this feature.
+For safe migration, stop the checkpoint writer, inspect its token, and
+preview a verified copy to a new path. For real recovery, put the backup
+on a different volume, then use that verified healthy file as the source.
+
+```sh
+python -m aerospatial_tools.camera_transfer private/legacy.sqlite3 private/sealed.sqlite3 \
+  --expected-checkpoint GENERATION:SHA256 --target-key-file /private/key.bin
+```
+
+Repeat with `--publish` to write a staged AES-GCM copy, reopen it and
+verify the identical acknowledgement and state, then publish it without
+overwriting an existing path. For an encrypted source add
+`--source-key-file`. Use the returned target token for pinned resume.
+Copy the encrypted backup and hold its key separately; this cannot recover
+lost data from a physically unreadable volume if no intact copy exists.
+The source is left untouched, so switching back to it is reversible.
+Publication is atomic on filesystems supporting same-volume hard links;
+a reported unverified directory sync is not proof of power-loss durability.
+
 Apply your usual retention policy separately. The database is not an
 archive of all images. Do not enable it on network filesystems. Filesystem
 flush latency is not bounded, so the CLI rejects combining this option
