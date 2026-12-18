@@ -57,8 +57,9 @@ def _snapshot(path, stale_after):
     if type(event.get('status')) is not str:
         return dict(result,state='invalid')
     status=event['status']
+    map_anchor=status in ('map-anchor-proposal','map-anchor-verified')
     if status not in ('ready','accepted','rejected','reset','relocalization-candidate',
-                      'relocalization-candidate-verified'):
+                      'relocalization-candidate-verified') and not map_anchor:
         return dict(result,state='invalid')
     segment=event.get('segment')
     if segment is not None and (type(segment) is not int or not 1<=segment<=2**32-1):
@@ -73,7 +74,17 @@ def _snapshot(path, stale_after):
         if ticks[-1]>=2**63 or any(a>=b for a,b in zip(ticks,ticks[1:])):
             return dict(result,state='invalid')
         frames=len(captures)
-    return dict(result,state='stale' if age>stale_after*1e9 else 'current',
+    expired=False
+    if map_anchor:
+        ticks=[event.get(key) for key in ('anchor_exposure_ns','expires_monotonic_ns')]
+        if (segment is None or any(type(t) is not str or re.fullmatch(r'[1-9][0-9]{0,18}',t) is None for t in ticks)):
+            return dict(result,state='invalid')
+        stamp,expiry=map(int,ticks)
+        now=time.perf_counter_ns()
+        if not (stamp<=now and 0<=expiry-stamp<=60_000_000_000 and expiry<2**63):
+            return dict(result,state='invalid')
+        expired=now>expiry
+    return dict(result,state='stale' if expired or age>stale_after*1e9 else 'current',
                 latest_status=status,age_ms=min(age//1_000_000,2**31-1),segment=segment,frames=frames)
 
 
