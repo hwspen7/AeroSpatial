@@ -18,6 +18,7 @@ from zlib import error as CompressionError
 import numpy as np
 
 from aerospatial_tools.camera_replay import tracks
+from aerospatial_tools.capture_sync import check_continuity, proof_for_frames, read_proven_archive
 from aerospatial_tools.process_memory import (RSS_SCOPES, ResidentMemoryGuard, budget_allocation,
                                               check_host_budgets, resident_memory_guard)
 from aerospatial_tools.incremental_vio import CalibratedFrame, IncrementalVIO, StereoObservation
@@ -96,7 +97,10 @@ def _file(folder, name):
     return candidate
 
 
-def _open_segment(path, *, checkpoint=False):
+def _open_segment(path, *, checkpoint=False, require_exposure_proof=False):
+    proof = None
+    if require_exposure_proof:
+        path,proof = read_proven_archive(path,MAX_ARCHIVE_BYTES)
     extra = {'first_from_enu','max_features'} if checkpoint else set()
     with _archive(path, (INITIAL_FIELDS | extra, STEREO_INITIAL | extra)) as data:
         if (str(data['clock_domain']) != 'host-monotonic'
@@ -107,6 +111,7 @@ def _open_segment(path, *, checkpoint=False):
             raise ValueError('missing calibration version')
         calibration = str(version)
         first, = read_frames(data, 1, 1)
+        measured = None if proof is None else proof_for_frames(proof,[first],calibration)
         stereo = first.stereo is not None
         baseline = np.asarray(data['stereo_baseline_m']) if stereo else None
         if stereo and (baseline.shape or baseline.dtype.kind != 'f'):
@@ -119,7 +124,8 @@ def _open_segment(path, *, checkpoint=False):
             from aerospatial_tools.visual_inertial import _transform
             estimator._first_from_enu = _transform(data['first_from_enu']).copy()
         schema, scale = ((STEREO_BATCH,), 'calibrated-sparse-stereo-m') if stereo else ((BATCH_FIELDS,), 'aligned-depth-m')
-    return estimator, schema, scale, calibration, int(first.exposure_ns)
+    result = estimator, schema, scale, calibration, int(first.exposure_ns)
+    return (*result,measured) if require_exposure_proof else result
 
 
 def _checkpoint(estimator, calibration):
@@ -258,7 +264,8 @@ def serve(initial, inbox, source, output, *, resource_budget=None, resource_work
 def _serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_ns=None,
           max_precommit_ns=None, ready_event=False, allow_reset=False, checkpoint=None,
           expected_checkpoint=None, max_rss_bytes=None, rss_scope='process', relocalization_catalog=None,
-          relocalization_max_age_ns=2_000_000_000,resource_budget=None):
+          relocalization_max_age_ns=2_000_000_000, require_exposure_proof=False,
+          resource_budget=None):
     """Consume one local filename per line; emit one result before reading the next."""
     if max_service_ns is not None and (type(max_service_ns) is not int or not 0 < max_service_ns <= 60_000_000_000):
         raise ValueError('invalid service budget')
@@ -291,8 +298,13 @@ def _serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_n
         del pinned
     else:
         recovered = checkpoint.load() if checkpoint is not None else None
+    capture_clock = None
     if recovered is None:
-        estimator, schema, scale, calibration, last_exposure = _open_segment(initial)
+        initial_segment = _open_segment(initial,require_exposure_proof=require_exposure_proof)
+        estimator, schema, scale, calibration, last_exposure = initial_segment[:5]
+        if require_exposure_proof:
+            capture_clock = initial_segment[5]
+        del initial_segment
         segment = 1
         generation = 0
         last_response = None
@@ -300,6 +312,9 @@ def _serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_n
         generation, payload, last_response = recovered
         estimator, schema, scale, calibration, last_exposure = restore_record(payload, last_response)
         segment = last_response['segment']
+        capture_clock = last_response.get('capture_clock')
+        if require_exposure_proof != (capture_clock is not None):
+            raise ValueError('checkpoint exposure-proof admission mode does not agree with the worker')
         del payload
     del recovered
     has_accepted_anchor = last_response is not None and last_response['status'] == 'accepted'
@@ -308,6 +323,8 @@ def _serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_n
         check_rss()
     if ready_event:
         event = dict(status='ready', scale=scale, calibration=calibration, segment=segment)
+        if capture_clock is not None:
+            event['capture_clock'] = capture_clock
         if checkpoint is not None:
             event.update(checkpoint_generation=generation, last_committed=last_response)
         print(json.dumps(event, allow_nan=False), file=output, flush=True)
@@ -370,41 +387,66 @@ def _serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_n
             elif name.startswith('reset:'):
                 if not allow_reset:
                     raise ValueError('explicit segment reset is not enabled')
-                candidate = _open_segment(_file(inbox, name.removeprefix('reset:')))
-                if candidate[-1] <= last_exposure:
+                candidate = _open_segment(_file(inbox, name.removeprefix('reset:')),
+                                          require_exposure_proof=require_exposure_proof)
+                if require_exposure_proof:
+                    check_continuity(capture_clock,candidate[5],reset=True)
+                if candidate[4] <= last_exposure:
                     raise ValueError('replacement anchor must be newer than the last accepted exposure')
                 if deadline is not None and perf_counter_ns() > deadline:
                     raise ValueError('replacement segment exceeded service deadline')
                 result = dict(batch=name, status='reset', segment=segment+1, scale=candidate[2],
                               calibration=candidate[3], anchor_exposure_ns=str(candidate[4]),
                               frame='first-sensor-meters')
+                if require_exposure_proof:
+                    result['capture_clock'] = candidate[5]
                 if check_rss is not None:
                     check_rss()
                 if checkpoint is not None:
                     generation = checkpoint.commit(generation, _checkpoint(candidate[0],candidate[3]),
                                                    result, deadline_ns=deadline, **storage_checks)
-                estimator, schema, scale, calibration, last_exposure = candidate
+                estimator, schema, scale, calibration, last_exposure = candidate[:5]
+                if require_exposure_proof:
+                    capture_clock = candidate[5]
                 segment += 1
                 has_accepted_anchor = False
             else:
-                with _archive(_file(inbox, name), schema) as data:
+                archive_path = _file(inbox,name)
+                measured = None
+                if require_exposure_proof:
+                    archive_path,proof = read_proven_archive(archive_path,MAX_ARCHIVE_BYTES)
+                    if check_rss is not None:
+                        check_rss()
+                    if deadline is not None and perf_counter_ns()>deadline:
+                        raise ValueError('camera exposure proof exceeded service deadline')
+                with _archive(archive_path,schema) as data:
                     frames = read_frames(data, 1, 5)
                     run_calibration = np.asarray(data['calibration'])
                     if run_calibration.shape or run_calibration.dtype.kind != 'U' or str(run_calibration) != calibration:
                         raise ValueError('camera stream calibration changed')
-                    trial = estimator if checkpoint is None and check_rss is None else copy(estimator)
+                    if require_exposure_proof:
+                        measured = proof_for_frames(proof,frames,calibration)
+                        check_continuity(capture_clock,measured)
+                        if deadline is not None and perf_counter_ns()>deadline:
+                            raise ValueError('camera exposure proof exceeded service deadline')
+                    trial = (estimator if checkpoint is None and check_rss is None and not require_exposure_proof
+                             else copy(estimator))
                     poses, evidence = trial.advance(frames, data['imu_ns'], data['imu'],
                                                         max_compute_ns=max_compute_ns, deadline_ns=deadline)
                 result = dict(batch=name, status='accepted', scale=scale, calibration=calibration, segment=segment,
                               frame='first-sensor-meters', pose_matrices=poses.tolist(),
                               exposure_ns=[str(int(f.exposure_ns)) for f in frames],
                               inliers=evidence.inliers, pixel_rms=evidence.pixel_rms)
+                if measured is not None:
+                    result['capture_clock'] = measured
                 if check_rss is not None:
                     check_rss()
                 if checkpoint is not None:
                     generation = checkpoint.commit(generation, _checkpoint(trial,calibration),
                                                    result, deadline_ns=deadline, **storage_checks)
                 estimator = trial
+                if measured is not None:
+                    capture_clock = measured
                 last_exposure = int(frames[-1].exposure_ns)
                 has_accepted_anchor = True
         except (ValueError, KeyError, OSError, EOFError, BadZipFile, CompressionError) as exc:
@@ -412,7 +454,7 @@ def _serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_n
         finally:
             # Neither a rejected trial nor the previous request's image arrays
             # should stay alive while the worker awaits the next input.
-            frames = poses = evidence = trial = candidate = run_calibration = None
+            frames = poses = evidence = trial = candidate = run_calibration = archive_path = proof = measured = None
         print(json.dumps(result, allow_nan=False), file=output, flush=True)
 
 
@@ -427,6 +469,8 @@ def main():
     parser.add_argument('--ready-event', action='store_true', help='emit initialization acknowledgement')
     parser.add_argument('--allow-explicit-reset', action='store_true',
                         help='accept a reset:filename.npz request containing a new calibrated anchor')
+    parser.add_argument('--require-exposure-proof',action='store_true',
+                        help='require bounded measured-exposure proof beside each input NPZ')
     parser.add_argument('--checkpoint', type=Path,
                         help='opt in to local durable recovery; stores the last frame and pose')
     parser.add_argument('--checkpoint-key-file', type=Path, help='encrypt a new checkpoint with a private raw key')
@@ -461,6 +505,7 @@ def main():
     cv2.setNumThreads(args.opencv_threads)
     max_rss = None if args.max_rss_mib is None else args.max_rss_mib*1024**2
     options = dict(ready_event=args.ready_event, allow_reset=args.allow_explicit_reset, max_rss_bytes=max_rss,
+                   require_exposure_proof=args.require_exposure_proof,
                    rss_scope=args.rss_scope,
                    relocalization_catalog=args.relocalization_catalog,
                    relocalization_max_age_ns=args.relocalization_max_age_ms*1_000_000,

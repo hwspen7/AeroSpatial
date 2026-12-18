@@ -117,12 +117,13 @@ def _ceil_div(n,d):
     return (n+d-1)//d
 
 
-def _validate_capture_clock(proof,*,clip_digest,receipts,exposures,errors,calibration):
-    if (not isinstance(proof,dict) or proof.get('schema')!='aerospatial.camera-capture-clock/1'
+def _validate_capture_clock(proof,*,clip_digest,receipts,exposures,errors,calibration,
+                            schema='aerospatial.camera-capture-clock/1',digest_field='clip_sha256'):
+    if (not isinstance(proof,dict) or proof.get('schema')!=schema
             or proof.get('clock_domain')!='host-monotonic' or proof.get('source_kind')!='measured-exposure'):
         raise ValueError('expected independently supplied measured exposure clock evidence, not receipt time')
-    if proof.get('clip_sha256')!=clip_digest:
-        raise ValueError('capture clock clip digest mismatch')
+    if proof.get(digest_field)!=clip_digest:
+        raise ValueError('capture clock '+('clip' if digest_field=='clip_sha256' else 'archive')+' digest mismatch')
     source=proof.get('source_clock')
     capture=proof.get('capture_id')
     generation=proof.get('generation')
@@ -159,11 +160,14 @@ def _validate_capture_clock(proof,*,clip_digest,receipts,exposures,errors,calibr
         raise ValueError('capture clock requires separate held-out timing observations')
     previous=low[0]
     last_host=low[1]
+    maximum_holdout_error=0
     for raw,observed,sigma in map(_clock_point,holdout):
         if not previous<raw<high[0] or not last_host<observed<high[1]:
             raise ValueError('held-out timing observations are not strictly within the anchors')
         center,minimum=mapped(raw)
-        if abs(observed-center)>minimum+sigma:
+        residual=abs(observed-center)
+        maximum_holdout_error=max(maximum_holdout_error,residual)
+        if residual>minimum+sigma:
             raise ValueError('held-out clock observation contradicts the declared accuracy')
         previous,last_host=raw,observed
 
@@ -194,9 +198,12 @@ def _validate_capture_clock(proof,*,clip_digest,receipts,exposures,errors,calibr
             raise ValueError('exposure interval overlaps a prior capture or extends beyond receipt')
         previous,sequence,upper_bound=raw,next_sequence,upper
         raw_exposures.append(raw)
-    return (dict(validation='bound-to-independent-clock-input',hardware_attested=False,
-                 capture_id=capture,generation=generation,source_clock=source,clip_sha256=clip_digest),
-            raw_exposures)
+    metadata=dict(validation='bound-to-independent-clock-input',hardware_attested=False,
+                  capture_id=capture,generation=generation,source_clock=source)
+    metadata[digest_field]=clip_digest
+    if digest_field!='clip_sha256':
+        metadata['maximum_holdout_error_ns']=maximum_holdout_error
+    return metadata,raw_exposures
 
 
 def _read_capture_clock(path):
