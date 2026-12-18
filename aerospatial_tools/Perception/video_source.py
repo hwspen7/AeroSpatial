@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 import math
 
-from aerospatial_tools.process_memory import resident_memory_guard
+from aerospatial_tools.process_memory import budget_allocation, check_host_budgets, resident_memory_guard
 
 
 @dataclass(frozen=True)
@@ -25,7 +25,7 @@ class DecodedFrame:
 class VideoFileSource:
     def __init__(self, path: str | Path, *, maximum_pixels: int = 4096 * 2160,
                  maximum_frames: int = 50_000, max_rss_bytes: int | None = None,
-                 rss_scope: str = 'process'):
+                 rss_scope: str = 'process', resource_budget=None, resource_workspace_bytes=None):
         if type(maximum_pixels) is not int or not 1 <= maximum_pixels <= 100_000_000:
             raise ValueError('invalid pixel budget')
         if type(maximum_frames) is not int or not 1 <= maximum_frames <= 1_000_000:
@@ -36,12 +36,17 @@ class VideoFileSource:
         self.maximum_pixels = maximum_pixels
         self.maximum_frames = maximum_frames
         self._rss = resident_memory_guard(max_rss_bytes,rss_scope)
+        self._resources,self._workspace=resource_budget,resource_workspace_bytes
+        budget_allocation(self._resources,'video decode',self._workspace)
 
     def _check_rss(self):
-        if self._rss is not None:
-            self._rss.check()
+        check_host_budgets(self._rss,self._resources)
 
     def frames(self):
+        with budget_allocation(self._resources,'video decode',self._workspace):
+            yield from self._frames()
+
+    def _frames(self):
         self._check_rss()
         try:
             import cv2

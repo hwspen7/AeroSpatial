@@ -15,7 +15,7 @@ import sqlite3
 
 import numpy as np
 
-from aerospatial_tools.process_memory import resident_memory_guard
+from aerospatial_tools.process_memory import budget_allocation, check_host_budgets, resident_memory_guard
 
 
 @dataclass(frozen=True)
@@ -71,7 +71,8 @@ def _register(local, world, tolerance):
 
 class MetricMap:
     def __init__(self, path, calibration, *, tolerance_m=.08, max_points=20000, max_frames=2000,
-                 loop_interval=0, max_rss_bytes=None, rss_scope='process'):
+                 loop_interval=0, max_rss_bytes=None, rss_scope='process',
+                 resource_budget=None, resource_workspace_bytes=None):
         if (not isinstance(calibration, str) or not 1 <= len(calibration) <= 128 or
                 type(max_points) is not int or not 4 <= max_points <= 100000 or
                 type(max_frames) is not int or not 1 <= max_frames <= 10000 or
@@ -80,12 +81,14 @@ class MetricMap:
                 not .0001 <= tolerance_m <= 2):
             raise ValueError('invalid calibration or bounds')
         self._rss = resident_memory_guard(max_rss_bytes,rss_scope)
+        self._resources,self._workspace=resource_budget,resource_workspace_bytes
+        budget_allocation(self._resources,'mapping',self._workspace)
         self._check_rss()
         self.loop_interval = loop_interval
         self._last_refinement = None
         # A spawned worker avoids competing for the foreground interpreter.
         # In-memory and embedded clients without importable main use a thread.
-        self._process = (bool(loop_interval) and str(path) != ':memory:' and
+        self._process = (resource_budget is None and bool(loop_interval) and str(path) != ':memory:' and
                          not str(getattr(__main__, '__file__', None) or '<').startswith('<') and
                          hasattr(sqlite3.Connection, 'serialize'))
         self._executor = (ProcessPoolExecutor(max_workers=1, mp_context=multiprocessing.get_context('spawn'))
@@ -135,11 +138,15 @@ class MetricMap:
                 self.flush()
         finally:
             self._executor.shutdown()
+            lease=getattr(self,'_job_lease',None)
+            if lease is not None:
+                self._job_lease=None
+                self._job=None
+                lease.__exit__(None,None,None)
             self.db.close()
 
     def _check_rss(self):
-        if self._rss is not None:
-            self._rss.check()
+        check_host_budgets(self._rss,self._resources)
 
     @property
     def reviewing(self):
@@ -147,6 +154,10 @@ class MetricMap:
 
     def observe(self, time_ns, points, *, descriptors=None):
         """Stable point IDs with coordinates in the current sensor frame, meters."""
+        with budget_allocation(self._resources,'mapping registration',self._workspace):
+            return self._observe(time_ns,points,descriptors=descriptors)
+
+    def _observe(self,time_ns,points,*,descriptors=None):
         self._check_rss()
         if (type(time_ns) is not int or not 0 < time_ns < 2**63 or
                 not isinstance(points, dict) or not 4 <= len(points) <= 2048 or
@@ -306,8 +317,11 @@ class MetricMap:
         rss_options = {} if self._rss is None else {'max_rss_bytes':self._rss.limit_bytes}
         if self._rss is not None and self._rss.scope=='process-peak':
             rss_options['rss_scope']='process-peak'
-        snapshot = sqlite3.connect(':memory:', check_same_thread=False)
+        lease=budget_allocation(self._resources,'mapping optimization',self._workspace)
+        lease.__enter__()
+        snapshot=None
         try:
+            snapshot = sqlite3.connect(':memory:', check_same_thread=False)
             self.db.backup(snapshot)
             if self._process:
                 data = snapshot.serialize()
@@ -319,9 +333,19 @@ class MetricMap:
                 self._job = version, self._executor.submit(_solve_image, data, self.tolerance, **rss_options)
             else:
                 self._check_rss()
+                if self._resources is not None:
+                    rss_options['resource_budget']=self._resources
                 self._job = version, self._executor.submit(_solve, snapshot, self.tolerance, **rss_options)
+            if self._resources is not None:
+                # Keep the workspace charged until publication or abandonment,
+                # including the allocation held by the completed future.
+                self._job_lease=lease
+            else:
+                lease.__exit__(None,None,None)
         except BaseException:
-            snapshot.close()
+            if snapshot is not None:
+                snapshot.close()
+            lease.__exit__(None,None,None)
             raise
 
     def _collect(self, wait):
@@ -331,6 +355,8 @@ class MetricMap:
         if not wait and not job.done():
             return
         self._job = None
+        lease=getattr(self,'_job_lease',None)
+        self._job_lease=None
         dirty, self._dirty = self._dirty, False
         try:
             result, poses, points = job.result()
@@ -347,6 +373,9 @@ class MetricMap:
         except Exception as exc:
             self._record_refinement_error(exc)
             return
+        finally:
+            if lease is not None:
+                lease.__exit__(None,None,None)
         if dirty:
             self._schedule_safely()
         else:
@@ -372,6 +401,10 @@ class MetricMap:
 
     def rgbd(self, time_ns, gray, depth_m, intrinsics):
         """Associate ORB descriptors with stored points using mutual Hamming matches."""
+        with budget_allocation(self._resources,'mapping feature extraction',self._workspace):
+            return self._rgbd(time_ns,gray,depth_m,intrinsics)
+
+    def _rgbd(self,time_ns,gray,depth_m,intrinsics):
         self._check_rss()
         import cv2
         from aerospatial_tools.landmark_search import rgbd_features
@@ -393,7 +426,7 @@ class MetricMap:
             name = matches.get(index, f'rgbd-{time_ns}-{index}')
             points[name] = point
             descriptors[name] = features[index].tobytes()
-        return self.observe(time_ns, points, descriptors=descriptors)
+        return self._observe(time_ns, points, descriptors=descriptors)
 
     def scene(self):
         """Read a bounded snapshot. Timestamps are decimal strings for JavaScript."""
@@ -413,21 +446,18 @@ def _solve_image(data, tolerance, *, max_rss_bytes=None, rss_scope='process'):
     return _solve(db,tolerance,max_rss_bytes=max_rss_bytes,rss_scope=rss_scope)
 
 
-def _solve(db, tolerance, *, max_rss_bytes=None, rss_scope='process'):
+def _solve(db, tolerance, *, max_rss_bytes=None, rss_scope='process', resource_budget=None):
     try:
         guard=resident_memory_guard(max_rss_bytes,rss_scope)
-        if guard is not None:
-            guard.check()
+        check_host_budgets(guard,resource_budget)
         from aerospatial_tools.map_refinement import refine
         result = refine(db,tolerance)
         if result is None:
-            if guard is not None:
-                guard.check()
+            check_host_budgets(guard,resource_budget)
             return None, (), ()
         poses=db.execute('SELECT x,y,z,rotation,time_ns FROM metric_poses').fetchall()
         points=db.execute('SELECT x,y,z,id FROM metric_points').fetchall()
-        if guard is not None:
-            guard.check()
+        check_host_budgets(guard,resource_budget)
         return result,poses,points
     finally:
         db.close()
