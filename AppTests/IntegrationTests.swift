@@ -3,6 +3,13 @@ import AeroSpatialCore
 @testable import AeroSpatial
 
 final class IntegrationTests: XCTestCase {
+    func testInstalledApplicationKeepsUsageDescriptions() {
+        for key in ["NSMotionUsageDescription", "NSLocationWhenInUseUsageDescription", "DJISDKAppKey"] {
+            let value = Bundle.main.object(forInfoDictionaryKey: key) as? String
+            XCTAssertFalse(value?.isEmpty ?? true, "Missing installed key \(key)")
+        }
+    }
+
     @MainActor func testDisabledOutputStillMonitorsStaleLink() async {
         let model = AppModel()
         model.switchMode(.dji)

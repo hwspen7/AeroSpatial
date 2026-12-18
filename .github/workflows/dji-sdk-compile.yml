@@ -21,6 +21,10 @@ jobs:
         run: |
           plutil -lint App/Info.plist
           xcodegen generate
+          git diff --exit-code -- App/Info.plist
+          for key in NSMotionUsageDescription NSLocationWhenInUseUsageDescription DJISDKAppKey; do
+            test -n "$(plutil -extract "$key" raw App/Info.plist)"
+          done
           pod install --repo-update
       - name: Compile the DJI-linked application without signing
         run: |

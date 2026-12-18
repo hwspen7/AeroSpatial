@@ -17,7 +17,12 @@ jobs:
       - name: Install XcodeGen
         run: brew install xcodegen
       - name: Generate project
-        run: xcodegen generate
+        run: |
+          xcodegen generate
+          git diff --exit-code -- App/Info.plist
+          for key in NSMotionUsageDescription NSLocationWhenInUseUsageDescription DJISDKAppKey; do
+            test -n "$(plutil -extract "$key" raw App/Info.plist)"
+          done
       - name: Build iOS simulator, without DJI SDK
         run: |
           xcodebuild -project AeroSpatial.xcodeproj \
