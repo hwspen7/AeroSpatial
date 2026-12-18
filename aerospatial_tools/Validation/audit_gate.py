@@ -3,6 +3,7 @@
 import argparse
 import contextlib
 import json
+import platform
 import runpy
 from pathlib import Path
 import re
@@ -49,6 +50,12 @@ def main(argv=None):
     notices.add_argument("evidence", type=Path)
     notices.add_argument("--legacy-revision", required=True)
     notices.add_argument("--current-revision", required=True)
+    minimum = commands.add_parser("minimum-macos-loader", help="Load both SDK generations on the declared oldest OS")
+    minimum.add_argument("old_assets", type=Path)
+    minimum.add_argument("new_assets", type=Path)
+    minimum.add_argument("legacy_probe_dir", type=Path)
+    minimum.add_argument("--old", required=True, nargs=4)
+    minimum.add_argument("--new", required=True, nargs=4)
     for contract in sorted(_CONTRACTS):
         commands.add_parser(contract)
     args = parser.parse_args(argv)
@@ -88,6 +95,25 @@ def main(argv=None):
         except (ValueError, KeyError, OSError, TypeError, subprocess.SubprocessError, tarfile.TarError) as error:
             parser.exit(1, f"SDK notice review failed: {error}\n")
         print(json.dumps(receipt, sort_keys=True))
+        return 0
+    if args.command == "minimum-macos-loader":
+        if platform.system() != "Darwin" or platform.machine().lower() != "arm64":
+            parser.exit(1, "Minimum macOS runtime verification requires a real macOS 13.0 arm64 host\n")
+        try:
+            os_release = subprocess.check_output(["/usr/bin/sw_vers", "-productVersion"],
+                                                 text=True, timeout=10).strip()
+            if re.fullmatch(r"13\.0(?:\.[0-9]+)?", os_release) is None:
+                parser.exit(1, f"Expected macOS 13.0 runtime, found {os_release}\n")
+            result = subprocess.run(
+                [sys.executable, "Scripts/Validation/qualify-sdk-release.py", "local",
+                 str(args.old_assets), str(args.new_assets), str(args.legacy_probe_dir),
+                 "--old", *args.old, "--new", *args.new],
+                check=True, capture_output=True, text=True, timeout=300,
+            )
+            receipt = json.loads(result.stdout)
+        except (ValueError, OSError, subprocess.SubprocessError) as error:
+            parser.exit(1, f"Minimum macOS runtime check failed: {error}\n")
+        print(json.dumps(dict(os_release=os_release, native=receipt, passed=True), sort_keys=True))
         return 0
     return _test_contract(_CONTRACTS[args.command])
 

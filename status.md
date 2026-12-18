@@ -753,3 +753,11 @@ The clean run at `f75cc53` exposed a clock test fixture error: the same native b
 ### Original SDK notices: archive verification
 
 On the hosted SDK asset run [50407432828](https://github.com/hwspen7/AeroSpatial/actions/runs/50407432828), fetched the three exact hosted ZIPs, then checked their GitHub SHA-256 digests before reading only their named SDK members. Ran `audit-gate sdk-license-notice EVIDENCE --legacy-revision LEGACY --current-revision CANDIDATE` on those real archives. Output: `status=passed verified=6`; every LICENSE SHA-256 was `10ad39b647773a2a0710b1b40ba99ce8c57a02d41e243c3337134307d13e7245`. Release verifier unit suite: 12 tests, OK. This historical artifact run does not finalize the new clean candidate.
+
+### Minimum macOS runtime evidence
+
+1. The two original candidate dylibs declared 26.0.0 and were rejected by the manifest verifier. The replacement macOS job [155525088691](https://github.com/hwspen7/AeroSpatial/actions/runs/50407432828/job/155525088691) printed `minos 13.0` for both fresh archives and ran both legacy ABI probes successfully on its available newer host.
+2. The real `audit-gate minimum-macos-loader old new client --old old a b 4 --new new c d 6` invocation from the Linux cloud exited 1 with `Minimum macOS runtime verification requires a real macOS 13.0 arm64 host`. The gate compares the actual host product version and runs both native libraries from the pinned assets.
+3. Checked the [GitHub hosted macOS image retirement notice](https://github.com/actions/runner-images/issues/13046): the macOS 13 arm64 lane is retired. No enrolled 13.0 arm64 session or permitted virtual guest is available to this workspace.
+
+The binary floor is fixed and verified in package metadata; the oldest-host runtime item remains 0 until executed.
