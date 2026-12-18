@@ -283,6 +283,12 @@ jobs:
           OPENBLAS_NUM_THREADS: '1'
         run: python -m unittest ToolkitTests.DeveloperContracts.test_p2_submap_alignment -v
 
+      - name: Test atomic submap refresh and stationary-frame change preview
+        env:
+          PYTHONPATH: .
+          OPENBLAS_NUM_THREADS: '1'
+        run: python -m unittest ToolkitTests.DeveloperContracts.test_p2_submap_refresh -v
+
       - name: Check CUDA kernels with Numba simulator against CPU reference
         env:
           NUMBA_ENABLE_CUDASIM: '1'
