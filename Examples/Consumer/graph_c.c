@@ -89,6 +89,38 @@ static int test_host_parent_order(void) {
     return 0;
 }
 
+static int test_imu_bracket(void) {
+    const uint64_t epoch = UINT64_C(9007199254740992); /* Above exact Double integer precision. */
+    ASIMUBracketEndpointV1 lo = {{2,2,7,100,epoch+1,epoch+12,1},{1,6,2,17,1},9,{2,4,6,8,10,12}};
+    ASIMUBracketEndpointV1 hi = {{2,2,8,112,epoch+13,epoch+14,1},{1,6,2,17,1},9,{14,16,18,20,22,24}};
+    ASIMUBracketTargetV1 target = {epoch+5,1,epoch+25,20,9};
+    double v[7]={-99,-99,-99,-99,-99,-99,-99};
+    CHECK(as_imu_bracket_v1(&lo,&hi,&target,v,7)==AS_GRAPH_OK_V1);
+    CHECK(fabs(v[0]-6.)<1e-12 && fabs(v[5]-16.)<1e-12 && v[6]==-99.);
+    const ASIMUBracketEndpointV1 original=hi;
+    hi.stamp.sequence++;
+    CHECK(as_imu_bracket_v1(&lo,&hi,&target,v,7)==AS_GRAPH_CLOCK_V1);
+    hi=original;
+    hi.reference_clock_id++;
+    CHECK(as_imu_bracket_v1(&lo,&hi,&target,v,7)==AS_GRAPH_CLOCK_V1);
+    hi=original;
+    hi.port.frame_id++;
+    CHECK(as_imu_bracket_v1(&lo,&hi,&target,v,7)==AS_GRAPH_INVALID_V1);
+    hi=original;
+    hi.values[0]=NAN;
+    CHECK(as_imu_bracket_v1(&lo,&hi,&target,v,7)==AS_GRAPH_INVALID_V1);
+    hi=original;
+    target.uncertainty_ns=4;
+    CHECK(as_imu_bracket_v1(&lo,&hi,&target,v,7)==AS_GRAPH_CLOCK_V1);
+    target.uncertainty_ns=1;
+    target.watermark_ns--;
+    CHECK(as_imu_bracket_v1(&lo,&hi,&target,v,7)==AS_GRAPH_CLOCK_V1);
+    target.watermark_ns++;
+    CHECK(as_imu_bracket_v1(&lo,&hi,&target,v,5)==AS_GRAPH_INVALID_V1);
+    CHECK(fabs(v[0]-6.)<1e-12 && fabs(v[5]-16.)<1e-12 && v[6]==-99.);
+    return 0;
+}
+
 int main(void) {
     const char manifest[] = "AeroSpatialGraph 1\nsource 1 2 6 3 6 17 1\n"
                             "node a input 1 0 0\nnode b relay 1 0 1 a\n";
@@ -132,5 +164,6 @@ int main(void) {
     as_graph_close_v1(b);
     as_graph_close_v1(NULL);
     const int host=test_host_registry();
-    return host ? host : test_host_parent_order();
+    const int parents=host ? host : test_host_parent_order();
+    return parents ? parents : test_imu_bracket();
 }

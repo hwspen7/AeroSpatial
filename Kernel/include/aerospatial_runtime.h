@@ -30,7 +30,8 @@ enum {
     AS_NATIVE_FEATURE_COVARIANCE_DIAGNOSTICS = 1u << 3,
     AS_NATIVE_FEATURE_CUE_ENGINE = 1u << 4,
     AS_NATIVE_FEATURE_TYPED_GRAPH = 1u << 5,
-    AS_NATIVE_FEATURE_HOST_GRAPH_MODULES = 1u << 6
+    AS_NATIVE_FEATURE_HOST_GRAPH_MODULES = 1u << 6,
+    AS_NATIVE_FEATURE_IMU_BRACKET = 1u << 7
 };
 typedef struct {
     uint32_t struct_size;
@@ -194,6 +195,25 @@ int as_graph_push_v1(ASGraphV1 *graph, const ASGraphStampV1 *stamp,
 int as_graph_read_v1(ASGraphV1 *graph, const char *node, size_t node_size, int historical,
                      ASGraphStampV1 *stamp, ASGraphPortV1 *port, double *values,
                      size_t capacity, uint64_t *state_ns);
+
+/* ABI 1.5: derive six IMU channels from two adjacent measurements already
+   mapped into one calibrated clock. Output is NOT an observed sample and
+   has no synthetic source sequence. Strictly interior bracket only.
+   No output is written on failure. A closed watermark must include the
+   entire target window. The caller must supply genuine calibrated stamps. */
+typedef struct {
+    ASGraphStampV1 stamp;
+    ASGraphPortV1 port;
+    uint32_t reference_clock_id;
+    double values[6];
+} ASIMUBracketEndpointV1;
+typedef struct {
+    uint64_t mapped_ns, uncertainty_ns, watermark_ns, window_ns;
+    uint32_t reference_clock_id;
+} ASIMUBracketTargetV1;
+int as_imu_bracket_v1(const ASIMUBracketEndpointV1 *lower,
+                      const ASIMUBracketEndpointV1 *upper,
+                      const ASIMUBracketTargetV1 *target, double *out, size_t capacity);
 
 #ifdef __cplusplus
 }

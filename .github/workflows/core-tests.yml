@@ -74,6 +74,8 @@ jobs:
           ctest --test-dir build-consumer --output-on-failure
           AEROSPATIAL_SDK="$RUNNER_TEMP/relocated/lib/libaerospatial_sdk.so" PYTHONPATH=. \
             python -m unittest discover -s ToolkitTests/DeveloperContracts -p test_p2_graph_sdk.py -v
+      - name: Qualify the exact installed native SDK artifact
+        run: PYTHONPATH=. python Scripts/qualify-sdk-abi.py --artifact 5 "$RUNNER_TEMP/relocated/lib/libaerospatial_sdk.so"
       - name: Fuzz smoke and bounded native resource soak
         run: |
           cmake -S Kernel -B build-native -DAEROSPATIAL_BUILD_FUZZ_SMOKE=ON -DAEROSPATIAL_BUILD_SOAK=ON
