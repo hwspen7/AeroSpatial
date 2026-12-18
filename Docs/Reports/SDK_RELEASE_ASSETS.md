@@ -70,3 +70,48 @@ and the public-download gate checks those notices and the actual ELF.
 Track GNU runtime fixes when refreshing the compiler image: because the
 runtime is embedded, adjusting the host's dynamic libstdc++ does not update
 an already built SDK package.
+
+## Canonical prerelease and verification-only resume
+
+Use an exact, completed publication-request manifest with
+`"prerelease": true` and `"publication_path": "draft-prerelease"` to select
+the separate normal GitHub Releases API flow. It uses the same workflow job's
+built-in GitHub token with `contents: write`. It does not modify rules,
+switch actors, change the pinned tags or target commits, or issue an
+alternate write after a denial. The server enforces repository rules and
+permissions for both draft creation and publication. The job checks both
+sets of uploaded assets before publishing either release. If interrupted,
+it can reuse only a draft whose exact request binding, target, visibility
+and existing asset byte digests match. It does not delete or replace
+partially published or unrelated objects.
+
+The permission evidence artifact records the authenticated read-side repo
+settings and any visible branch/tag rule names, the path and outcome of
+a refused write, applicable permissions reported by GitHub, and its bounded,
+redacted JSON explanation. A failed metadata request does not mean that
+protection is absent. When a target changes workflow files relative to the
+default branch, [GitHub documents](https://docs.github.com/en/rest/releases/releases#create-a-release)
+that an Actions token cannot be granted the required Workflows write scope.
+Setting Contents write or choosing prerelease visibility does not grant that
+scope. A visible default-branch workflow comparison is diagnostic; only the
+server's actual operation response identifies its refusal.
+
+If the controlled job is denied, the repository owner can use the
+[repository Releases page](https://github.com/hwspen7/AeroSpatial/releases)
+to publish the two pinned prereleases with their verified per-platform
+archive and manifest pairs, targeting the exact requested commits. Do not
+publish unverified or rebuilt assets. Resume the read-only three-platform
+public-download matrix with this command, replacing the placeholder with the
+immutable publication-request commit:
+
+```sh
+gh workflow run sdk-publication.yml --repo hwspen7/AeroSpatial --ref refactor/organized-source-layout -f request_sha=REQUEST_COMMIT
+```
+
+Before any result is accepted, every matrix leg requires both public
+prereleases, correct published visibility, exact tag revision, downloaded
+manifest/archive/native-library digests and the same real old-header client.
+An absent release returns an error before binary loading. The resume workflow
+has no release-write job. It runs only the current canonical workflow source
+and resolves the requested commit as JSON data after proving ancestry and
+that the commit changed only the reviewed manifest.

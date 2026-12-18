@@ -1,0 +1,38 @@
+{
+  "video-reconnect": {
+    "inputs": ["review", "trace"],
+    "physical_source": "device-export",
+    "collector": "AeroSpatial iPhone passive video and telemetry diagnostics plus an independently reviewed reconnect trace; stationary and physical outputs disabled.",
+    "thresholds": {"min_trials": 3, "max_trials": 12, "min_observed_frames": 30, "max_clear_seconds": 2, "min_cleared_seconds": 1, "max_fresh_seconds": 10, "stale_outputs": 0}
+  },
+  "field-track": {
+    "inputs": ["candidate", "reference", "registration"],
+    "physical_source": "instrument-export",
+    "collector": "AeroSpatial trajectory export and independent calibrated survey/optical export in one common clock and frame.",
+    "thresholds": {"min_seconds": 20, "min_matches": 100, "min_coverage": 0.95, "max_gap_seconds": 0.5, "min_reference_span_metres": 1, "max_clock_uncertainty_ns": 5000000, "max_rmse_metres": 0.1, "max_p95_metres": 0.15, "max_error_metres": 0.3, "max_holdout_p95_metres": 0.03}
+  },
+  "accelerator": {
+    "inputs": ["profile", "cpu", "accelerated", "trace"],
+    "physical_source": "instrument-export",
+    "collector": "NVIDIA driver observations with independent workload timeline, or Apple Instruments and Foundation observations with independent physical power data.",
+    "thresholds": {"min_seconds": 600, "min_power_samples": 60, "min_samples_per_backend": 100, "max_nvidia_parity_error_metres": 1e-8, "max_apple_tolerance": 0.01, "max_p95_ratio_exclusive": 1, "thermal_throttled": false, "apple_thermal_states": ["nominal", "fair"]}
+  },
+  "airpods": {
+    "inputs": ["observations", "trace"],
+    "physical_source": "device-export",
+    "collector": "Stationary AeroSpatial AirPods diagnostic trace and independent orientation and blinded listener observations.",
+    "thresholds": {"min_hold_seconds": 120, "min_hold_samples": 61, "max_hold_gap_seconds": 2, "max_angle_degrees": 5, "min_reconnect_trials": 3, "max_stale_cues": 0, "min_reports_per_direction": 3, "min_direction_accuracy": 0.8}
+  },
+  "passive-camera": {
+    "inputs": ["observations", "trace"],
+    "physical_source": "device-export",
+    "collector": "Stationary passive camera metadata matched to independent static orientation. Physical output remains disabled.",
+    "thresholds": {"min_seconds": 30, "min_samples": 31, "max_gap_seconds": 1, "max_angle_degrees": 5, "max_output_events": 0, "max_stale_updates": 0}
+  },
+  "iphone-endurance": {
+    "inputs": ["observations", "trace"],
+    "physical_source": "device-export",
+    "collector": "AeroSpatial iPhone resource trace and independently reviewed durable archive interruptions. Use disposable test data and no cable power during measurement.",
+    "thresholds": {"min_seconds": 3600, "min_samples": 61, "min_new_durable_records": 600, "max_gap_seconds": 90, "max_battery_budget_points": 30, "max_rss_budget_mib": 4096, "max_recovery_seconds": 30, "maximum_duplicates": 0, "thermal_states": ["nominal", "fair"]}
+  }
+}

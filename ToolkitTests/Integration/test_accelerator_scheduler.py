@@ -41,6 +41,19 @@ class AcceleratorSchedulerTests(unittest.TestCase):
             runner.infer(self.data)
         self.assertIsNone(runner.last_dispatch)
 
+    def test_unbudgeted_host_still_refuses_npu_and_cpu_fallback_runs_real_model(self):
+        # A large enough declared workspace used to permit loading the QNN
+        # provider when no ResourceBudget was supplied.
+        strict=self.runner(preference=('npu',),device_workspace_bytes=4 << 20)
+        with self.assertRaisesRegex(RuntimeError,'NPU allocation authority unavailable'):
+            strict.infer(self.data)
+        self.assertIsNone(strict.last_dispatch)
+        automatic=self.runner(preference=('npu','cpu'),device_workspace_bytes=4 << 20)
+        values,receipt=automatic.infer(self.data)
+        self.assertEqual(automatic.last_dispatch.unavailable,('npu',))
+        self.assertEqual(receipt.runtime,'opencv-dnn-cpu')
+        np.testing.assert_allclose(values[0,0],self.data/255.,rtol=0,atol=1e-7)
+
     def test_resource_ceiling_wrong_input_and_changed_artifact_fail_closed(self):
         with self.assertRaisesRegex(MemoryError,'workspace'):
             self.runner(preference=('cpu',),host_workspace_bytes=1024).infer(self.data)

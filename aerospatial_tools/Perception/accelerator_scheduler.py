@@ -142,8 +142,17 @@ class ScheduledONNXRunner:
         self._remaining(started)
         return runner.infer(image)
 
+    def _require_npu_authority(self):
+        from aerospatial_tools.npu_memory_authority import require_npu_memory_authority
+        try:
+            require_npu_memory_authority(self._device_workspace)
+        except HardResourceLimitUnavailable as exc:
+            raise _Unavailable(str(exc)) from exc
+
     @contextmanager
     def _device_admission(self,kind):
+        if kind=='npu':
+            self._require_npu_authority()
         if self._resources is None:
             yield None
             return
@@ -186,6 +195,8 @@ class ScheduledONNXRunner:
                 raise AcceleratorBudgetViolation('CUDA memory authority lost after scheduled inference') from exc
 
     def _accelerated(self,kind,image,model,started,device=None):
+        if kind=='npu':
+            self._require_npu_authority()
         import numpy as np
         try:
             import onnxruntime as ort
@@ -263,6 +274,13 @@ class ScheduledONNXRunner:
                 if not self._cleanup_debt.is_set():
                     raise TimeoutError('previous inference worker termination is pending')
                 self._cleanup_debt=None
+            # A strict NPU-only request does not stage a worker, model or
+            # device reservation when there is no enforceable authority.
+            if self._preference==('npu',):
+                try:
+                    self._require_npu_authority()
+                except _Unavailable as exc:
+                    raise RuntimeError(f'no compatible admitted backend: npu; {exc}') from exc
             scope=self._host_workspace if self._resources is not None else None
             gate.enter_context(budget_allocation(self._resources,'scheduled inference',scope))
             return self._run_isolated(image,decoded,started,gate)

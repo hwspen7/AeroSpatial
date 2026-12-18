@@ -8,6 +8,7 @@ import os
 from pathlib import Path, PurePosixPath
 import platform
 import re
+from urllib.error import HTTPError
 import shutil
 import subprocess
 import sys
@@ -251,12 +252,18 @@ def download(url,dest,limit):
                 output.write(block)
 
 
-def fetched_release(repo,expected,folder):
+def fetched_release(repo,expected,folder,*,require_prerelease=False):
     tag,revision,_,_=expected
     api=f'https://api.github.com/repos/{repo}'
-    info=download(f'{api}/releases/tags/{tag}',None,API_LIMIT)
+    try:
+        info=download(f'{api}/releases/tags/{tag}',None,API_LIMIT)
+    except HTTPError as error:
+        if error.code==404:
+            raise ValueError(f'public release is absent for {repo}/{tag} (HTTP 404)') from None
+        raise
     require(info.get('draft') is False and info.get('tag_name')==tag and info.get('published_at'),
             'expected a published GitHub release or prerelease')
+    require(not require_prerelease or info.get('prerelease') is True, 'expected prerelease visibility')
     target=download(f'{api}/git/ref/tags/{tag}',None,API_LIMIT)['object']
     # Annotated and lightweight tags are both supported, with a finite walk.
     for _ in range(4):
@@ -294,6 +301,7 @@ def main():
         command=cmds.add_parser(name)
         if name=='published':
             command.add_argument('repo')
+            command.add_argument('--require-prerelease',action='store_true')
         else:
             command.add_argument('old_assets',type=Path)
             command.add_argument('new_assets',type=Path)
@@ -316,7 +324,7 @@ def main():
                 if args.operation=='published':
                     folders=(space/'old-download',space/'new-download')
                     for expected,folder in zip((old,new),folders):
-                        fetched_release(args.repo,expected,folder)
+                        fetched_release(args.repo,expected,folder,require_prerelease=args.require_prerelease)
                 else:
                     folders=(args.old_assets,args.new_assets)
                 rows=[verify(folder,expected,space/role,args.legacy_probe_dir)

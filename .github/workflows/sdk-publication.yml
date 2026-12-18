@@ -4,6 +4,12 @@ on:
   push:
     branches: [refactor/organized-source-layout]
     paths: ['.github/sdk-publication-request.json']
+  workflow_dispatch:
+    inputs:
+      request_sha:
+        description: 'Read-only public matrix: exact previously reviewed publication request commit'
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -14,7 +20,7 @@ concurrency:
 
 jobs:
   preflight:
-    if: github.repository == 'hwspen7/AeroSpatial' && github.ref == 'refs/heads/refactor/organized-source-layout' && github.event_name == 'push'
+    if: github.repository == 'hwspen7/AeroSpatial' && github.ref == 'refs/heads/refactor/organized-source-layout' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -24,7 +30,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 2
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -32,7 +38,14 @@ jobs:
       - name: Verify exact source, all green gates, and all artifact pins
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python Scripts/Validation/publish-sdk-release.py preflight
+          SDK_TRIGGER: ${{ github.event_name }}
+          SDK_VERIFY_REQUEST: ${{ inputs.request_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mode=preflight
+          if [[ "$SDK_TRIGGER" == workflow_dispatch ]]; then mode=verify-public-preflight; fi
+          python Scripts/Validation/publish-sdk-release.py "$mode"
 
   publish:
     if: github.repository == 'hwspen7/AeroSpatial' && github.ref == 'refs/heads/refactor/organized-source-layout' && github.event_name == 'push'
@@ -54,10 +67,20 @@ jobs:
       - name: Revalidate inputs, create exclusive drafts, upload and publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python Scripts/Validation/publish-sdk-release.py publish
+        shell: bash
+        run: |
+          set -euo pipefail
+          python Scripts/Validation/publish-sdk-release.py publish 2>&1 | tee "$RUNNER_TEMP/sdk-publication-evidence.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sdk-publication-permission-evidence
+          path: ${{ runner.temp }}/sdk-publication-evidence.log
+          if-no-files-found: ignore
 
   published-compatibility:
-    needs: publish
+    needs: [preflight, publish]
+    if: ${{ always() && needs.preflight.result == 'success' && (needs.publish.result == 'success' || github.event_name == 'workflow_dispatch') }}
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -68,11 +91,14 @@ jobs:
       contents: read
     env:
       HOST_RUNNER: ${{ matrix.runner }}
+      SDK_TRIGGER: ${{ github.event_name }}
+      SDK_VERIFY_REQUEST: ${{ inputs.request_sha }}
       LEGACY_REVISION: a0929f934da5e2a516437254f87556d68eeb62e2
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
@@ -96,6 +122,11 @@ jobs:
             "$CC" --version
             getconf GNU_LIBC_VERSION
           fi
+          request=".github/sdk-publication-request.json"
+          if [[ "$SDK_TRIGGER" == workflow_dispatch ]]; then
+            request="$scratch/validated-public-request.json"
+            python Scripts/Validation/publish-sdk-release.py read-approved-request > "$request"
+          fi
           test "$(git -C legacy-source rev-parse HEAD)" = "$LEGACY_REVISION"
           cmake -S legacy-source/Kernel -B "$scratch/legacy-build" -DCMAKE_BUILD_TYPE=Release \
                 -DBUILD_TESTING=OFF -DAEROSPATIAL_SHARED_SDK=ON -DCMAKE_INSTALL_PREFIX="$scratch/legacy-sdk"
@@ -105,16 +136,18 @@ jobs:
                 -DCMAKE_PREFIX_PATH="$scratch/legacy-sdk" -DAEROSPATIAL_LEGACY_INCLUDE="$scratch/legacy-sdk/include"
           cmake --build "$scratch/legacy-client" --config Release --target legacy_sdk_runtime
           mkdir "$scratch/published-evidence"
-          python - "$scratch/legacy-client/legacy-bin" <<'PYTHON' | tee "$scratch/published-evidence/downloaded-binary-review.json"
+          python - "$scratch/legacy-client/legacy-bin" "$request" <<'PYTHON' | tee "$scratch/published-evidence/downloaded-binary-review.json"
           import json, os, subprocess, sys
           from pathlib import Path
 
-          request = json.loads(Path(".github/sdk-publication-request.json").read_bytes())
+          request = json.loads(Path(sys.argv[2]).read_bytes())
           pins = request["platforms"][os.environ["HOST_RUNNER"]]
           command = [sys.executable, "Scripts/Validation/qualify-sdk-release.py", "published",
                      "hwspen7/AeroSpatial", sys.argv[1],
                      "--old", request["tags"]["old"], os.environ["LEGACY_REVISION"], pins["old"]["manifest_sha256"], "4",
                      "--new", request["tags"]["new"], request["candidate"], pins["new"]["manifest_sha256"], "6"]
+          if request["prerelease"]:
+              command.append("--require-prerelease")
           subprocess.run(command, check=True)
           PYTHON
       - uses: actions/upload-artifact@v4

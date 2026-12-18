@@ -42,10 +42,19 @@ def trigger(env,event,parent=None):
         require(event['before']==parent,'release request must be one commit on the exact predecessor')
 
 
+def publication_path(doc):
+    mode=doc.get('publication_path','references')
+    require(mode in ('references','draft-prerelease'),'unrecognized SDK publication path')
+    require(mode!='draft-prerelease' or doc.get('prerelease') is True,
+            'draft publication path requires prerelease visibility')
+    return mode
+
+
 def load_request(doc,previous):
     require(isinstance(doc,dict) and doc.get('schema')=='aerospatial.sdk-publication-request/1'
             and doc.get('candidate')==previous and SHA.fullmatch(previous)
             and type(doc.get('prerelease')) is bool,'invalid publication request or predecessor')
+    publication_path(doc)
     require(isinstance(doc.get('runs'),dict) and set(doc['runs'])==set(GATES)
             and all(type(x) is int and 0<x<2**63 for x in doc['runs'].values())
             and len(set(doc['runs'].values()))==4,'invalid required workflow runs')
@@ -110,6 +119,36 @@ class Redirect(HTTPRedirectHandler):
         return redirected
 
 
+class GitHubDenied(ValueError):
+    def __init__(self,diagnostic):
+        self.diagnostic=diagnostic
+        super().__init__(json.dumps(diagnostic,sort_keys=True,ensure_ascii=True))
+
+
+def http_diagnostic(error,method,path,token):
+    def clean(value):
+        if isinstance(value,str):
+            if token:
+                value=value.replace(token,'[redacted]')
+            return re.sub(r'(?i)(?:github_pat_|gh[pousr]_)[A-Za-z0-9_]+','[redacted]',value)[:1000]
+        if isinstance(value,list):
+            return [clean(x) for x in value[:10]]
+        if isinstance(value,dict):
+            return {k:clean(value[k]) for k in ('message','resource','field','code','errors','documentation_url','status') if k in value}
+        return value if type(value) in (int,bool) else None
+
+    data=error.read(16*1024+1)
+    try:
+        body=json.loads(data) if len(data)<=16*1024 else {'message':'API error body exceeded diagnostic limit'}
+    except (ValueError,RecursionError):
+        # Do not print HTML, arbitrary proxy content or unreviewed headers.
+        body={'message':'API error body was not valid bounded JSON'}
+    return dict(method=method,path=path.split('?',1)[0],http_status=error.code,body=clean(body),
+                accepted_permissions=clean(error.headers.get('X-Accepted-GitHub-Permissions','')),
+                request_id=clean(error.headers.get('X-GitHub-Request-Id','')),
+                retry_after=clean(error.headers.get('Retry-After','')))
+
+
 class GitHub:
     def __init__(self,token):
         require(bool(token),'GitHub Actions token is unavailable')
@@ -145,7 +184,7 @@ class GitHub:
         except HTTPError as error:
             if missing and error.code==404:
                 return None
-            raise ValueError(f'GitHub API {method} failed with HTTP {error.code}') from None
+            raise GitHubDenied(http_diagnostic(error,method,path,self.token)) from None
 
 
 def digest(path):
@@ -237,6 +276,52 @@ def verified_payloads(api,request,work):
     return files
 
 
+def diagnose_repository(api,request,*,requested_contents):
+    """Record authenticated read-side permissions and rule evidence; no write probes."""
+    from urllib.parse import quote
+
+    def evidence(path,clean):
+        try:
+            return dict(http_status=200,result=clean(api.call(path)))
+        except GitHubDenied as exc:
+            return exc.diagnostic
+
+    meta=evidence('',lambda x:{'default_branch':x['default_branch']})
+    default=meta.get('result',{}).get('default_branch')
+    settings=evidence('/actions/permissions/workflow',lambda x:{
+        'default_workflow_permissions':x['default_workflow_permissions']})
+    rules=evidence('/rulesets?targets=branch%2Ctag%2Cpush&includes_parents=true&per_page=100',
+        lambda x:[{k:r.get(k) for k in ('id','name','target','enforcement','source_type')} for r in x])
+    details=[]
+    for row in rules.get('result',[]):
+        if row['target']=='tag' and type(row['id']) is int:
+            detail=evidence(f"/rulesets/{row['id']}",lambda x:{
+                'name':x.get('name'),'conditions':x.get('conditions',{}).get('ref_name'),
+                'rule_types':[r.get('type') for r in x.get('rules',[])]})
+            details.append(detail)
+    branches={}
+    for branch in sorted({BRANCH.removeprefix('refs/heads/'), default}-{None}):
+        branches[branch]=evidence('/branches/'+quote(branch,safe='')+'/protection',
+            lambda x:{key:bool(value) for key,value in x.items() if key!='url'})
+    workflow_changes={}
+    if default:
+        for role,revision in (('old',OLD_REVISION),('new',request['candidate'])):
+            # Exact Git trees, not the first page of compare commit changes.
+            def only_workflows(items):
+                require(isinstance(items,list) and len(items)<1000,'unbounded GitHub workflow listing')
+                return {x['name']:x['sha'] for x in items if x.get('type')=='file'}
+            left=evidence('/contents/.github/workflows?ref='+quote(default,safe=''),only_workflows)
+            right=evidence('/contents/.github/workflows?ref='+revision,only_workflows)
+            if left['http_status']==right['http_status']==200:
+                workflow_changes[role]=sorted(k for k in set(left['result'])|set(right['result'])
+                                             if left['result'].get(k)!=right['result'].get(k))
+            else:
+                workflow_changes[role]={'default':left,'target':right}
+    return dict(repository=meta,workflow_permission_defaults=settings,
+                requested_job_contents=requested_contents,rulesets=rules,tag_ruleset_details=details,
+                branch_protection=branches,workflow_tree_differences=workflow_changes)
+
+
 def require_unclaimed(api,tags):
     # A draft can be invisible to a by-tag lookup. Check release listings as
     # well, in a bounded walk. The publishing job repeats this with its token
@@ -291,32 +376,181 @@ def publish(api,request,payloads):
                 'GitHub did not confirm requested publication state')
 
 
+def _request_revision(request,role):
+    return OLD_REVISION if role=='old' else request['candidate']
+
+
+def _draft_binding(request,role):
+    pin=hashlib.sha256(json.dumps(request,sort_keys=True,separators=(',',':')).encode()).hexdigest()
+    return f'Native SDK prerelease with verified binary inputs.\n\nRequest SHA-256: {pin}; role: {role}.'
+
+
+def _exact_commit_ref(ref,tag,revision):
+    return (ref is not None and ref.get('ref')==f'refs/tags/{tag}'
+            and ref.get('object',{}).get('type')=='commit' and ref.get('object',{}).get('sha')==revision)
+
+
+def _bound_prerelease(release,request,role):
+    return (isinstance(release,dict) and type(release.get('id')) is int and release['id']>0
+            and release.get('tag_name')==request['tags'][role] and release.get('prerelease') is True
+            and type(release.get('draft')) is bool and release.get('body')==_draft_binding(request,role)
+            and release.get('target_commitish')==_request_revision(request,role))
+
+
+def prerelease_state(api,request):
+    wanted=request['tags']
+    releases={}
+    for number in range(1,11):
+        page=api.call(f'/releases?per_page=100&page={number}')
+        require(isinstance(page,list) and len(page)<=100,'invalid GitHub release listing')
+        for item in page:
+            key=item.get('tag_name')
+            if key in wanted.values():
+                require(key not in releases,'existing SDK release or draft is duplicated')
+                releases[key]=item
+        if len(page)<100:
+            break
+    else:
+        raise ValueError('GitHub release listing exceeds reviewed search limit')
+    result={}
+    for role,tag in wanted.items():
+        ref=api.call(f'/git/ref/tags/{tag}',missing=True)
+        release=releases.get(tag)
+        if ref is not None:
+            require(_exact_commit_ref(ref,tag,_request_revision(request,role)),
+                    'existing prerelease tag does not point to exact requested revision')
+        if release is not None:
+            require(_bound_prerelease(release,request,role),'refusing to replace an unrelated tag release or draft')
+            require(release['draft'] or ref is not None,'public prerelease lost its exact Git tag')
+        else:
+            require(ref is None,'refusing to claim an unrelated existing Git ref')
+        result[role]=release
+    return result
+
+
+def _check_asset(asset,path):
+    return (asset.get('name')==path.name and asset.get('state')=='uploaded'
+            and asset.get('size')==path.stat().st_size and asset.get('digest')=='sha256:'+digest(path))
+
+
+def publish_draft_prereleases(api,request,payloads):
+    """Use normal Releases API and its permission/rule gates, without alternate credentials."""
+    from urllib.parse import urlencode
+
+    require(publication_path(request)=='draft-prerelease','request is not an authorized draft prerelease')
+    prior=prerelease_state(api,request)
+    api.mutating=True
+    for role,tag in request['tags'].items():
+        release=prior[role]
+        if release is None:
+            release=api.call('/releases','POST',dict(tag_name=tag,target_commitish=_request_revision(request,role),
+                name=tag,body=_draft_binding(request,role),draft=True,prerelease=True,make_latest='false'))
+            require(_bound_prerelease(release,request,role) and release['draft'],
+                    'GitHub did not create the exact bound prerelease draft')
+        rid=release['id']
+        received={}
+        assets=api.call(f'/releases/{rid}/assets?per_page=100')
+        expected={p.name:p for p in payloads[role]}
+        require(isinstance(assets,list) and len(assets)<=len(expected),'unexpected prerelease assets')
+        for asset in assets:
+            name=asset.get('name')
+            require(name in expected and name not in received and _check_asset(asset,expected[name]),
+                    'existing prerelease asset differs from exact packaged input')
+            received[name]=asset
+        if not release['draft']:
+            require(set(received)==set(expected),'published prerelease does not contain all verified assets')
+            continue
+        for name in sorted(set(expected)-set(received)):
+            path=expected[name]
+            asset=api.call(f'/repos/{REPO}/releases/{rid}/assets?'+urlencode({'name':name}), 'POST',raw=path)
+            require(_check_asset(asset,path),'uploaded prerelease asset differs from checked payload')
+        prior[role]=release
+    # Both generations must have a complete upload before any draft publication.
+    for role,release in prior.items():
+        if release['draft']:
+            current=api.call(f"/releases/{release['id']}",'PATCH',dict(draft=False,prerelease=True,make_latest='false'))
+            require(_bound_prerelease(current,request,role) and current['draft'] is False and current.get('published_at'),
+                    'GitHub did not confirm the exact public prerelease')
+        tag=request['tags'][role]
+        ref=api.call(f'/git/ref/tags/{tag}')
+        require(_exact_commit_ref(ref,tag,_request_revision(request,role)),
+                'public prerelease tag disagrees with pinned commit')
+
+
 def command(*args):
     return subprocess.check_output(args,text=True,timeout=30).strip()
 
 
+def public_request(env,head,git=None):
+    """Resolve a request as data in trusted canonical history; never check it out."""
+    if git is None:
+        git=lambda *args:command('git',*args)
+    require(env.get('GITHUB_REPOSITORY')==REPO and env.get('GITHUB_REF')==BRANCH
+            and env.get('GITHUB_EVENT_NAME')=='workflow_dispatch' and head==env.get('GITHUB_SHA')
+            and SHA.fullmatch(head),'public verification must run the exact canonical workflow commit')
+    request_sha=env.get('SDK_VERIFY_REQUEST','')
+    require(isinstance(request_sha,str) and SHA.fullmatch(request_sha),'invalid exact publication request SHA')
+    try:
+        ancestor=git('merge-base',head,request_sha)
+    except subprocess.SubprocessError:
+        raise ValueError('publication request is not in canonical history') from None
+    require(ancestor==request_sha,'publication request is outside canonical history')
+    parents=git('rev-list','--parents','-n','1',request_sha).split()
+    require(len(parents)==2 and parents[0]==request_sha and SHA.fullmatch(parents[1]),
+            'publication request must have exactly one parent')
+    require(git('diff-tree','--no-commit-id','--name-only','-r',request_sha)==REQUEST_FILE,
+            'publication request must change only the reviewed manifest')
+    rows=git('ls-tree',request_sha,'--',REQUEST_FILE).split()
+    require(len(rows)==4 and rows[:2]==['100644','blob'] and SHA.fullmatch(rows[2]) and rows[3]==REQUEST_FILE,
+            'reviewed request is not a regular tracked JSON file')
+    size=int(git('cat-file','-s',rows[2]))
+    require(0<size<=64*1024,'publication request exceeds byte limit')
+    text=git('show',f'{request_sha}:{REQUEST_FILE}')
+    parent=parents[1]
+    return request_sha,parent,load_request(json.loads(text),parent)
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('operation',choices=('preflight','publish'))
+    parser.add_argument('operation',choices=('preflight','publish','verify-public-preflight','read-approved-request'))
     args=parser.parse_args()
     try:
-        event=json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_bytes())
-        trigger(os.environ,event)
+        env=os.environ
         head=command('git','rev-parse','HEAD')
-        parent=command('git','rev-parse','HEAD^')
-        require(head==os.environ['GITHUB_SHA'] and
-                command('git','diff-tree','--no-commit-id','--name-only','-r',head)==REQUEST_FILE,
-                'release request push must change only the reviewed manifest')
-        trigger(os.environ,event,parent)
-        req=load_request(json.loads(Path(REQUEST_FILE).read_bytes()),parent)
-        api=GitHub(os.environ.get('GH_TOKEN'))
+        public=args.operation in ('verify-public-preflight','read-approved-request')
+        if public:
+            request_sha,parent,req=public_request(env,head)
+        else:
+            parent=command('git','rev-parse','HEAD^')
+            changed=command('git','diff-tree','--no-commit-id','--name-only','-r',head)
+            require(changed==REQUEST_FILE,'release request push must change only the reviewed manifest')
+            event=json.loads(Path(env['GITHUB_EVENT_PATH']).read_bytes())
+            trigger(env,event,parent)
+            require(head==env['GITHUB_SHA'],'release checkout differs from trusted push revision')
+            request_sha=head
+            req=load_request(json.loads(Path(REQUEST_FILE).read_bytes()),parent)
+        if args.operation=='read-approved-request':
+            print(json.dumps(req,sort_keys=True))
+            return
+        api=GitHub(env.get('GH_TOKEN'))
+        if args.operation!='preflight':
+            diagnostic=diagnose_repository(api,req,requested_contents='write' if args.operation=='publish' else 'read')
+            print(json.dumps({'sdk_publication_diagnostic':diagnostic},sort_keys=True),flush=True)
         verify_workflows(api,req)
-        require_unclaimed(api,req['tags'])
-        with tempfile.TemporaryDirectory(prefix='approved-sdk-release-') as folder:
-            payloads=verified_payloads(api,req,Path(folder))
-            if args.operation=='publish':
-                publish(api,req,payloads)
-        print(json.dumps(dict(status=args.operation+'-passed',request=head,candidate=parent,tags=req['tags'])))
+        if args.operation!='verify-public-preflight':
+            if publication_path(req)=='draft-prerelease':
+                prerelease_state(api,req)
+            else:
+                require_unclaimed(api,req['tags'])
+            with tempfile.TemporaryDirectory(prefix='approved-sdk-release-') as folder:
+                payloads=verified_payloads(api,req,Path(folder))
+                if args.operation=='publish':
+                    if publication_path(req)=='draft-prerelease':
+                        publish_draft_prereleases(api,req,payloads)
+                    else:
+                        publish(api,req,payloads)
+        print(json.dumps(dict(status=args.operation+'-passed',request=request_sha,candidate=parent,
+                              tags=req['tags'],publication_path=publication_path(req))))
     except (OSError,ValueError,TypeError,KeyError,AttributeError,zipfile.BadZipFile,subprocess.SubprocessError) as error:
         parser.exit(1,f'SDK publication gate: {error}\n')
 
