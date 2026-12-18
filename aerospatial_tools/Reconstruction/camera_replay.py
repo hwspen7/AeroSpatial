@@ -1,7 +1,9 @@
 """Replay a protected ASLUMA01 clip with an independent calibrated sensor sidecar."""
 import argparse
+from hashlib import sha256
 import json
 from pathlib import Path
+import re
 import struct
 import numpy as np
 from scipy.spatial.transform import Rotation
@@ -13,7 +15,7 @@ from aerospatial_tools.visual_inertial import _vector
 from aerospatial_tools.dense_mesh import reconstruct
 
 
-def read_clip(path):
+def read_clip(path, *, digest=None):
     """Parse without guessing alignment, dropping frames or accepting partial tails."""
     previous = total = 0
     shape = None
@@ -30,6 +32,9 @@ def read_clip(path):
             payload = stream.read(w*h)
             if len(payload) != w*h:
                 raise ValueError('truncated luma plane')
+            if digest is not None:
+                digest.update(header)
+                digest.update(payload)
             shape,previous = (h,w),stamp
             frames.append((stamp,np.frombuffer(payload,np.uint8).reshape(shape)))
     if len(frames) < 2:
@@ -83,8 +88,132 @@ def relative(uv,k):
     return dict(rotation=r.tolist(),direction=t.ravel().tolist(),low_parallax=False)
 
 
-def replay(clip, sidecar):
-    frames = read_clip(clip)
+_CLOCK_ID=re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,95}\Z')
+_CAPTURE_PROOF_MAX=1024*1024
+_CLOCK_LIMIT=2**63
+_PPM=1_000_000
+_CLOCK_MAX_ERROR=2_000_000
+
+
+def _decimal_stamp(value):
+    if not isinstance(value,str) or re.fullmatch(r'[1-9][0-9]{0,18}',value) is None:
+        raise ValueError('capture clock requires a positive canonical decimal timestamp')
+    result=int(value)
+    if result>=_CLOCK_LIMIT:
+        raise ValueError('capture clock timestamp exceeds signed nanosecond range')
+    return result
+
+
+def _clock_point(value):
+    if not isinstance(value,dict):
+        raise ValueError('capture clock point must be an object')
+    sigma=value.get('uncertainty_ns')
+    if type(sigma) is not int or not 0<sigma<=_CLOCK_MAX_ERROR:
+        raise ValueError('invalid independent clock-point uncertainty')
+    return _decimal_stamp(value.get('source_ns')),_decimal_stamp(value.get('host_ns')),sigma
+
+
+def _ceil_div(n,d):
+    return (n+d-1)//d
+
+
+def _validate_capture_clock(proof,*,clip_digest,receipts,exposures,errors,calibration):
+    if (not isinstance(proof,dict) or proof.get('schema')!='aerospatial.camera-capture-clock/1'
+            or proof.get('clock_domain')!='host-monotonic' or proof.get('source_kind')!='measured-exposure'):
+        raise ValueError('expected independently supplied measured exposure clock evidence, not receipt time')
+    if proof.get('clip_sha256')!=clip_digest:
+        raise ValueError('capture clock clip digest mismatch')
+    source=proof.get('source_clock')
+    capture=proof.get('capture_id')
+    generation=proof.get('generation')
+    drift=proof.get('drift_bound_ppm')
+    if (not all(type(s) is str and _CLOCK_ID.fullmatch(s) for s in (source,capture))
+            or source in ('host','host-monotonic','host-receipt')
+            or type(generation) is not int or not 1<=generation<_CLOCK_LIMIT
+            or proof.get('calibration')!=calibration
+            or type(drift) is not int or not 0<=drift<=500):
+        raise ValueError('invalid capture identity, calibration or declared drift bound')
+    endpoints=proof.get('timing_anchors')
+    if not isinstance(endpoints,list) or len(endpoints)!=2:
+        raise ValueError('capture clock requires exactly two independent bracketing anchors')
+    low,high=map(_clock_point,endpoints)
+    span=high[0]-low[0]
+    host_span=high[1]-low[1]
+    if (not 0<span<=180_000_000_000 or not 0<host_span or
+            abs(host_span-span)*_PPM>500*span):
+        raise ValueError('nonmonotonic clock anchors or excessive rate drift')
+
+    def mapped(raw):
+        if not low[0]<=raw<=high[0]:
+            raise ValueError('capture clock extrapolation is not allowed')
+        offset=raw-low[0]
+        q,r=divmod(offset*host_span,span)
+        center=low[1]+q+int(2*r>=span)
+        # Anchors give endpoint uncertainty; the declared residual drift can
+        # accumulate only up to the nearest anchor. One ns accounts for rounding.
+        uncertainty=max(low[2],high[2])+_ceil_div(min(offset,span-offset)*drift,_PPM)+1
+        return center,uncertainty
+
+    holdout=proof.get('holdout')
+    if not isinstance(holdout,list) or not 1<=len(holdout)<=64:
+        raise ValueError('capture clock requires separate held-out timing observations')
+    previous=low[0]
+    last_host=low[1]
+    for raw,observed,sigma in map(_clock_point,holdout):
+        if not previous<raw<high[0] or not last_host<observed<high[1]:
+            raise ValueError('held-out timing observations are not strictly within the anchors')
+        center,minimum=mapped(raw)
+        if abs(observed-center)>minimum+sigma:
+            raise ValueError('held-out clock observation contradicts the declared accuracy')
+        previous,last_host=raw,observed
+
+    rows=proof.get('frames')
+    if not isinstance(rows,list) or len(rows)!=len(receipts):
+        raise ValueError('predicted exposures must cover every receipt exactly once')
+    previous=sequence=upper_bound=0
+    raw_exposures=[]
+    for row,r,t,error in zip(rows,receipts,exposures,errors):
+        if (not isinstance(row,dict) or row.get('source_clock')!=source or row.get('capture_id')!=capture
+                or type(row.get('generation')) is not int or row['generation']!=generation):
+            raise ValueError('capture clock source or continuity generation changed')
+        raw=_decimal_stamp(row.get('source_ns'))
+        incoming=_decimal_stamp(row.get('receipt_ns'))
+        next_sequence=row.get('sequence')
+        if (not previous<raw or incoming!=int(r) or type(next_sequence) is not int
+                or not 0<next_sequence<_CLOCK_LIMIT or (sequence and next_sequence!=sequence+1)):
+            raise ValueError('capture clock frame, receipt or continuity sequence disagrees')
+        center,minimum=mapped(raw)
+        observed_error=int(error)
+        if int(t)!=center:
+            raise ValueError('sidecar exposure differs from independently mapped exposure')
+        if not minimum<=observed_error<=_CLOCK_MAX_ERROR:
+            raise ValueError('sidecar understates the calibrated clock uncertainty')
+        lower=center-observed_error
+        upper=center+observed_error
+        if not upper_bound<lower or upper>int(r):
+            raise ValueError('exposure interval overlaps a prior capture or extends beyond receipt')
+        previous,sequence,upper_bound=raw,next_sequence,upper
+        raw_exposures.append(raw)
+    return (dict(validation='bound-to-independent-clock-input',hardware_attested=False,
+                 capture_id=capture,generation=generation,source_clock=source,clip_sha256=clip_digest),
+            raw_exposures)
+
+
+def _read_capture_clock(path):
+    with path.open('rb') as file:
+        raw=file.read(_CAPTURE_PROOF_MAX+1)
+    if len(raw)>_CAPTURE_PROOF_MAX:
+        raise ValueError('capture clock evidence exceeds one MiB')
+    value=json.loads(raw)
+    if not isinstance(value,dict):
+        raise ValueError('capture clock evidence must be a JSON object')
+    return value
+
+
+
+def replay(clip, sidecar, *, capture_clock=None):
+    digest=sha256() if capture_clock is not None else None
+    frames = read_clip(clip,digest=digest)
     receipts,images = zip(*frames)
     if not np.array_equal(clock(sidecar['receipt_ns'],4096),receipts):
         raise ValueError('capture and sidecar disagree')
@@ -99,6 +228,8 @@ def replay(clip, sidecar):
     if stereo and (stereo != stereo_fields or 'depth_m' in sidecar):
         raise ValueError('provide exactly one complete depth source')
     if 'depth_m' not in sidecar and not stereo:
+        if capture_clock is not None:
+            raise ValueError('clock-bound metric replay requires aligned depth or calibrated stereo')
         edges = [relative(tracks(images[i:i+2]),k) for i in range(len(images)-1)]
         return dict(product='relative-camera-edges',metric=False,calibration=str(version),
                     receipt_ns=list(map(str,receipts)),edges=edges),None
@@ -111,6 +242,11 @@ def replay(clip, sidecar):
             or np.any(errors > 2_000_000) or np.any(errors[:-1].astype(np.int64) + errors[1:].astype(np.int64) >= np.diff(t))
             or str(sidecar['imu_mount']) != 'aircraft-body'):
         raise ValueError('per-frame calibration and aircraft IMU required')
+    clock_metadata=source_exposures=None
+    if capture_clock is not None:
+        clock_metadata,source_exposures=_validate_capture_clock(
+            capture_clock,clip_digest=digest.hexdigest(),receipts=receipts,exposures=t,errors=errors,
+            calibration=str(version))
     if stereo:
         right_t = clock(sidecar['right_exposure_ns'], 4096)
         right_error = np.asarray(sidecar['right_uncertainty_ns'])
@@ -149,6 +285,10 @@ def replay(clip, sidecar):
                        rotation=m[:3,:3].ravel().tolist()) for stamp,receipt,m in zip(t,receipts,poses)]
     scene = dict(schema=1,frame='first-sensor-meters',metric=True,product='feature-inertial',
                  scale=scale,calibration=str(version),trajectory=trajectory,windows=windows)
+    if clock_metadata is not None:
+        scene['clock_provenance']=clock_metadata
+        for row,raw,error in zip(trajectory,source_exposures,errors):
+            row.update(source_exposure_ns=str(raw),exposure_uncertainty_ns=int(error))
     step = max(2,int(np.ceil(np.sqrt(images[0].size/80000))))
     mesh = reconstruct(scene,zip(map(int,t),depth),k,step=step)
     return scene,mesh
@@ -158,9 +298,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('clip','sidecar','output'):
         parser.add_argument(name,type=Path)
+    parser.add_argument('--capture-clock',type=Path,help='independently measured and clip-bound exposure proof')
     args = parser.parse_args()
     with np.load(args.sidecar,allow_pickle=False) as data:
-        scene,mesh = replay(args.clip,data)
+        evidence=None if args.capture_clock is None else _read_capture_clock(args.capture_clock)
+        scene,mesh = replay(args.clip,data,capture_clock=evidence)
     payload = json.dumps(scene,allow_nan=False,indent=2)
     args.output.mkdir(exist_ok=False)
     if mesh is not None:

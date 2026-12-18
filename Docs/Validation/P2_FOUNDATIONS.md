@@ -457,3 +457,40 @@ filesystem status is informational; it cannot prove separate hardware.
 No documents are removed or rewritten, and a successful check grants no
 retirement authorization. A retained and separately verified offline copy
 and controlled key storage are still needed for device-loss protection.
+
+### Measured exposure sidecar for an actual app clip
+
+The app's current ASLUMA01 exporter retains **receipt time**, not physical
+camera exposure. Keep that distinction for DJI callback data. When a separate
+calibrated capture instrument can provide normalized sensor-clock readings,
+use the production camera replay CLI and an explicit proof:
+
+```sh
+python -m aerospatial_tools.camera_replay clip.asluma calibrated.npz output --capture-clock clock.json
+```
+
+The JSON schema `aerospatial.camera-capture-clock/1` contains:
+
+- `clip_sha256` of the exact clip bytes, `calibration` equal to the sensor
+  archive ID, `clock_domain: "host-monotonic"`, a non-host `source_clock`,
+  `source_kind: "measured-exposure"`, `capture_id`, and a positive
+  integer `generation`.
+- Two ordered `timing_anchors` and one or more independent `holdout`
+  observations: each records decimal-string `source_ns`, decimal-string
+  `host_ns`, and measured positive integer `uncertainty_ns`. Supply an
+  independently determined integer `drift_bound_ppm` (0–500). Never create
+  anchors by substituting the received frame time for an exposure.
+- One row in `frames` for each clip record, with decimal-string `receipt_ns`
+  and `source_ns`, integer `sequence`, and matching `capture_id`,
+  `generation`, and `source_clock`. A discontinuous or replaced stream
+  must not be paired with the old proof.
+
+Replay checks the exact bytes it parses, monotonic continuous pairing,
+integer timestamp mapping, held-out timing observations, uncertainty, and
+that every uncertainty interval precedes receipt and does not overlap the
+prior exposure. It keeps original source, mapped exposure and receipt time
+separate in the output. The proof validates consistency, not who measured
+the clocks or whether a real camera offered the required source timestamp.
+The legacy no-proof path remains compatible and does not receive the new
+provenance label. With no measured exposure data or raw synchronized IMU,
+physical metric capture remains unqualified.
