@@ -9,7 +9,8 @@
 #include <vector>
 
 namespace aerospatial {
-enum class Kind : uint32_t { imu = 1, position, pose, head, cue, features };
+// Numeric tags are part of the native graph manifest v1.
+enum class Kind : uint32_t { imu=1, position=2, pose=3, head=4, cue=5, features=6 };
 enum class Backend { cpu, gpu, npu };
 // Body-to-local ENU rotation (unit wxyz) and local translation in meters.
 enum class PoseFrame { localENU, unspecified };
@@ -23,8 +24,8 @@ struct Sample {
 };
 // Semantic schema for typed edges. Frame IDs come from the host's frame
 // registry. An exact match is required; the graph never converts implicitly.
-enum class SignalUnit : uint32_t { meters, pose_m_wxyz, specific_force_and_rate,
-                                   degrees, radians, cue_deg_m, descriptor };
+enum class SignalUnit : uint32_t { meters=0, pose_m_wxyz=1, specific_force_and_rate=2,
+                                   degrees=3, radians=4, cue_deg_m=5, descriptor=6 };
 struct PortSchema {
     Kind kind{};
     uint32_t components{};
@@ -77,6 +78,7 @@ struct Module {
     std::function<bool(Backend)> available{};
     // Empty inherits the intersection of parent routes, or all streams at a root.
     std::vector<uint32_t> streams{};
+    // Bind allocates per-engine state and replaces execution hooks only.
     std::function<void(Module&)> bind{};
     std::shared_ptr<Transaction> transaction{};
     std::optional<PortSchema> source_port{};

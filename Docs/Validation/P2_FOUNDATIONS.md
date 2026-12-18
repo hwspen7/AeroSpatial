@@ -6,12 +6,12 @@ hardware acceptance or show that every P2 requirement is complete.
 | Audit item | Delivered and checked in this pass | Still open |
 |---|---|---|
 | P2-01 | Native TemporalJoin: default one-to-one, optional bracketed linear IMU alignment for unequal rates, explicit watermark, bounded queues, and original source stamps. Native test and installed SDK consumer exercise both policies. | Connecting real production sensor adapters and using further sensor-specific policies. |
-| P2-02 | Opt-in typed source and parent/output edges: kind, component count, units, frame ID, and version. Startup rejects mismatches; runtime rejects a broken producer. No implicit unit conversion. | Serializable graph format, named schema registry and bindings beyond native C++. |
+| P2-02 | Opt-in typed source and parent/output edges: kind, component count, units, frame ID, and version. Startup rejects mismatches; runtime rejects a broken producer. A versioned graph manifest canonicalizes source/route order and resolves typed modules by host registry name and version. Test covers real push/poll, startup rollback, maximum-size DAG and invalid configuration. | Typed authoring bindings and editor beyond native C++; no implicit unit conversion. |
 | P2-03 | Join buffers can reserve their fixed numeric observation payload from the same resource governor used by the core. Full queues apply explicit backpressure; tests cover release. | One budget for process RSS, GPU, device driver pools, third-party decoders and mapping. |
 | P2-04 | Host startup backend selection can explicitly fall back to an interface-compatible CPU implementation when a GPU/NPU probe is unavailable. Tests cover failure, thrown probes, incompatible contracts and unavailable CPU. The engine does not switch an already-running task silently. | Real backend scheduling, device-specific profiling and mobile power/thermal qualification. |
 | P2-05 | A reopened metric map can estimate a read-only recovery pose from independently associated known landmarks using a robust consensus gate. An explicit calibrated camera restart starts a distinct segment and cannot rewind time. | Automatic landmark search and relocalization, submap management, long-horizon drift and field recovery. |
 | P2-06 | Camera worker supports explicit segment reset and opt-in single-session durable restoration, including an acknowledgement committed before transmission. Separate tests cover process kill, uncommitted journal, failed writes, and equivalence of recovered depth/stereo poses. | Session discovery, encrypted retention controls and recovery from a damaged volume or physically lost device. |
-| P2-07 | Relocatable CMake consumer uses the installed typed graph and join API. Existing C ABI remains unchanged; rebuild C++ clients against updated headers. | Stable C and cross-language authoring bindings for these APIs, plus a release compatibility matrix. |
+| P2-07 | Relocatable CMake consumer loads a manifest using the installed typed graph and join API. Existing C ABI remains unchanged; rebuild C++ clients against updated headers. | Stable C and cross-language authoring bindings for these APIs, plus a release compatibility matrix. |
 | P2-08 | The versioned trajectory report supplies coverage, first divergence, error and sample latency; Studio imports the report locally and lets users scrub unmatched/matched rows and jump to first divergence. | Live profiler, map/trajectory synchronization based on independent registration, and graph editor. |
 
 ## Software acceptance vs. hardware qualification
@@ -29,6 +29,34 @@ and the application must not assign the same registry ID to different
 physical coordinate frames. Unannotated legacy graph edges retain their old
 behavior; a typed consumer cannot connect to an untyped producer. No change
 to the public C ABI is needed for existing C-only consumers.
+
+### Native declarative graph
+
+Include `graph_config.hpp` from the installed C++ SDK. Supply an explicit
+host registry of trusted factories indexed by implementation key and version.
+A factory returns a fresh typed module; only Engine lifecycle hooks may open
+resources or launch work. No paths, dynamic loading or code execution are
+resolved from manifest text. The host supplies either push-only observations
+or a complete set of device adapters with matching ports and clock domains.
+
+```text
+AeroSpatialGraph 1
+source 7 2 4 3 3 1 1
+node orient local-cue 1 1 7 0
+```
+
+Each source line contains stream, clock domain, sample kind, component count,
+unit, frame ID and schema version. V1 numbers use the published `Kind`
+and `SignalUnit` enum values. Each node line contains the instance name,
+registry key and version, followed by stream count and IDs and then parent
+count and names. A zero stream count inherits the parent routes, or all
+sources for a root. A parent list is ordered and matches the registry's
+required port order. Records are ASCII, one space between fields, every
+line LF-terminated. The format is bounded (256 KiB, 64 nodes and sources).
+Unrecognized, duplicate or incompatible entries are rejected; no device
+or module starts before route validation. Serialization sorts sources,
+nodes and stream lists while preserving parent order. Use installed
+`Examples/Consumer` as a runnable example.
 
 TemporalJoin is an intake primitive, not automatic graph fusion. Create it with
 one anchor port first and up to 15 other expected ports. Each producer
