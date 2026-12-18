@@ -75,7 +75,7 @@ jobs:
           cmake --build build-consumer
           ctest --test-dir build-consumer --output-on-failure
           AEROSPATIAL_SDK="$RUNNER_TEMP/relocated/lib/libaerospatial_sdk.so" PYTHONPATH=. \
-            python -m unittest ToolkitTests.DeveloperContracts.test_graph_sdk -v
+            python -m aerospatial_tools.Validation.audit_gate strict-tests --expected-count 11 ToolkitTests.DeveloperContracts.test_graph_sdk
       - name: Qualify the exact installed native SDK artifact
         run: PYTHONPATH=. python Scripts/qualify-sdk-abi.py --artifact 6 "$RUNNER_TEMP/relocated/lib/libaerospatial_sdk.so"
       - name: Fuzz smoke and bounded native resource soak
@@ -109,6 +109,8 @@ jobs:
           AEROSPATIAL_QOS_PROBE: ${{ github.workspace }}/build-native/aerospatial-qos-probe
           NUMBA_ENABLE_CUDASIM: '1'
         run: python Scripts/Validation/run-regression-suite.py all
+      - name: Verify required acceptance gates refuse incomplete tests
+        run: python -m aerospatial_tools.Validation.audit_gate focused-test-enforcement
       - name: Python stream benchmark smoke test
         env:
           PYTHONPATH: .
@@ -283,19 +285,19 @@ jobs:
         env:
           PYTHONPATH: .
           OPENBLAS_NUM_THREADS: '1'
-        run: python -m unittest ToolkitTests.DeveloperContracts.test_camera_retention -v
+        run: python -m aerospatial_tools.Validation.audit_gate strict-tests ToolkitTests.DeveloperContracts.test_camera_retention
 
       - name: Test rollback-safe camera checkpoint migration and offline backup recovery
         env:
           PYTHONPATH: .
           OPENBLAS_NUM_THREADS: '1'
-        run: python -m unittest ToolkitTests.Storage.test_camera_transfer -v
+        run: python -m aerospatial_tools.Validation.audit_gate strict-tests ToolkitTests.Storage.test_camera_transfer
 
       - name: Test actual resident-memory admission and reversible pressure handling
         env:
           PYTHONPATH: .
           OPENBLAS_NUM_THREADS: '1'
-        run: python -m unittest ToolkitTests.Storage.test_process_memory_budget -v
+        run: python -m aerospatial_tools.Validation.audit_gate strict-tests ToolkitTests.Storage.test_process_memory_budget
 
       - name: Test read-only RGB-D relocalization and reject false matches
         env:
