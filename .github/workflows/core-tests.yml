@@ -522,6 +522,10 @@ jobs:
         env:
           PYTHONPATH: .
         run: python -m unittest ToolkitTests.Runtime.test_contained_inference_worker ToolkitTests.Integration.test_accelerator_scheduler -v
+      - name: Exercise passive evidence intake, witness review, and the six device kits
+        env:
+          PYTHONPATH: .
+        run: python -m unittest discover -s ToolkitTests/Devices -v
       - name: Verify a disposable workload hits the kernel memory cap
         if: >-
           matrix.runner == 'ubuntu-latest' &&
@@ -534,4 +538,4 @@ jobs:
         run: python -m aerospatial_tools.cgroup_pressure --hosted-ci
       - name: Compile the native Apple thermal evidence sampler
         if: matrix.runner == 'macos-latest'
-        run: swiftc Scripts/Validation/apple-thermal-sampler.swift -o "${RUNNER_TEMP}/aerospatial-apple-thermal-sampler"
+        run: swiftc aerospatial_tools/Devices/apple-thermal-sampler.swift -o "${RUNNER_TEMP}/aerospatial-apple-thermal-sampler"

@@ -62,3 +62,127 @@ class SDKPublicationTests(unittest.TestCase):
         data=dict(schema='aerospatial.sdk-publication-request/1',candidate='a'*40,prerelease=True)
         with self.assertRaisesRegex(ValueError,'predecessor'):
             self.gate.load_request(data,'b'*40)
+
+    def test_draft_prerelease_request_does_not_change_formal_default_or_allow_formal_draft(self):
+        self.assertEqual(self.gate.publication_path({'prerelease':False}),'references')
+        self.assertEqual(self.gate.publication_path({'publication_path':'draft-prerelease','prerelease':True}),
+                         'draft-prerelease')
+        with self.assertRaisesRegex(ValueError,'prerelease'):
+            self.gate.publication_path({'publication_path':'draft-prerelease','prerelease':False})
+
+    def test_error_records_response_without_authentication_secrets(self):
+        import io
+        from urllib.error import HTTPError
+        from email.message import Message
+        secret='unit-gate-secret'
+        headers=Message();headers['X-Accepted-GitHub-Permissions']='contents=write, workflows=write'
+        headers['X-GitHub-Request-Id']='AB12:340E'
+        error=HTTPError('https://api.github.com/redacted',403,'Forbidden',headers,
+                        io.BytesIO(('{"message":"Resource not accessible by integration",'
+                                    '"errors":[{"message":"Ignore '+secret+'"}]}').encode()))
+        info=self.gate.http_diagnostic(error,'POST','/releases',secret)
+        self.assertEqual(info['http_status'],403)
+        self.assertEqual(info['body']['message'],'Resource not accessible by integration')
+        self.assertIn('workflows=write',info['accepted_permissions'])
+        self.assertEqual(info['request_id'],'AB12:340E')
+        self.assertNotIn(secret,str(info))
+
+    def test_draft_path_rejects_existing_unrelated_tag_and_foreign_draft(self):
+        req=dict(prerelease=True,publication_path='draft-prerelease',candidate='b'*40,
+                 tags={'old':'legacy','new':'candidate'})
+        class Collision:
+            def __init__(self,other): self.other=other
+            def call(self,path,method='GET',**kwargs):
+                if method!='GET': raise AssertionError('offline collision discovered after a write')
+                if path.startswith('/git/ref/tags/'):
+                    if self.other=='tag':
+                        return dict(ref='refs/tags/legacy',object=dict(type='commit',sha='a'*40))
+                    return None
+                if path.startswith('/releases?'):
+                    return [] if self.other=='tag' else [dict(id=9,tag_name='legacy',draft=True,prerelease=True,
+                            target_commitish=self.old,body='request not accepted')]
+                raise AssertionError(path)
+        for other in ('tag','draft'):
+            api=Collision(other);api.old=self.gate.OLD_REVISION
+            with self.assertRaisesRegex(ValueError,'exact|unrelated'):
+                self.gate.prerelease_state(api,req)
+
+    def test_alternate_recovers_only_the_remaining_exact_draft(self):
+        from tempfile import TemporaryDirectory
+        request=dict(candidate='b'*40,prerelease=True,publication_path='draft-prerelease',
+                     tags=dict(old='legacy',new='candidate'))
+        gate=self.gate
+        with TemporaryDirectory() as tmp:
+            roles={role:[Path(tmp)/(role+'.asset')] for role in ('old','new')}
+            for files in roles.values():
+                files[0].write_bytes(b'pinned-binary')
+            releases={tag:dict(id=index+1,tag_name=tag,draft=role=='new',prerelease=True,
+                               target_commitish=gate._request_revision(request,role),
+                               body=gate._draft_binding(request,role),published_at='signed-time')
+                      for index,(role,tag) in enumerate(request['tags'].items())}
+            class Transport:
+                mutating=False
+                writes=[]
+                def call(self,path,method='GET',payload=None,**kwargs):
+                    if method!='GET': self.writes.append((method,path))
+                    if path.startswith('/releases?'): return list(releases.values())
+                    if path.startswith('/git/ref/tags/'):
+                        tag=path.split('/')[-1]; rec=releases[tag]
+                        return None if rec['draft'] else dict(ref=f'refs/tags/{tag}',
+                            object=dict(type='commit',sha=rec['target_commitish']))
+                    if '/assets?' in path:
+                        role='old' if '/1/' in path else 'new'; dest=roles[role][0]
+                        return [dict(name=dest.name,state='uploaded',size=dest.stat().st_size,digest='sha256:'+gate.digest(dest))]
+                    if (method,path)==('PATCH','/releases/2'):
+                        item=releases['candidate']; item['draft']=False
+                        return item
+                    raise AssertionError((method,path))
+            transport=Transport()
+            gate.publish_draft_prereleases(transport,request,roles)
+            self.assertEqual(transport.writes,[('PATCH','/releases/2')])
+
+    def test_resume_reads_request_blob_from_ancestry_without_running_its_tree(self):
+        import json
+        import os
+        import subprocess
+        from tempfile import TemporaryDirectory
+
+        with TemporaryDirectory() as work:
+            root=Path(work)
+            env=dict(os.environ,GIT_AUTHOR_NAME='Test',GIT_AUTHOR_EMAIL='test@example.com',
+                     GIT_COMMITTER_NAME='Test',GIT_COMMITTER_EMAIL='test@example.com')
+            def git(*args):
+                return subprocess.check_output(('git',*args),text=True,cwd=root,env=env,stderr=subprocess.PIPE).strip()
+            git('init')
+            (root/'script.py').write_text('trusted source baseline')
+            git('add','script.py');git('commit','-m','initial')
+            source=git('rev-parse','HEAD')
+            request=dict(schema='aerospatial.sdk-publication-request/1',candidate=source,prerelease=True,
+                runs=dict(foundation=1,simulator=2,dji=3,packaging=4),tags=dict(old='legacy',new='current'),
+                platforms={runner:dict(artifact_id=i+1,zip_sha256='a'*64,architecture='x86_64',
+                    **{role:{key:'b'*64 for key in ('manifest_sha256','archive_sha256','library_sha256')}
+                       for role in ('old','new')}) for i,runner in enumerate(self.gate.RUNNERS)})
+            manifest=root/self.gate.REQUEST_FILE
+            manifest.parent.mkdir()
+            manifest.write_text(json.dumps(request))
+            git('add',self.gate.REQUEST_FILE);git('commit','-m','exact request')
+            request_sha=git('rev-parse','HEAD')
+            (root/'script.py').write_text('new trusted canonical source')
+            git('add','script.py');git('commit','-m','canonical implementation')
+            head=git('rev-parse','HEAD')
+            metadata=dict(GITHUB_REPOSITORY=self.gate.REPO,GITHUB_REF=self.gate.BRANCH,
+                          GITHUB_EVENT_NAME='workflow_dispatch',GITHUB_SHA=head,SDK_VERIFY_REQUEST=request_sha)
+            self.assertEqual(self.gate.public_request(metadata,head,git),(request_sha,source,request))
+            self.assertEqual((root/'script.py').read_text(),'new trusted canonical source')
+            self.assertEqual(git('rev-parse','HEAD'),head)
+            with self.assertRaisesRegex(ValueError,'reviewed manifest'):
+                self.gate.public_request(dict(metadata,SDK_VERIFY_REQUEST=head),head,git)
+            with self.assertRaisesRegex(ValueError,'SHA'):
+                self.gate.public_request(dict(metadata,SDK_VERIFY_REQUEST='--help'),head,git)
+            git('checkout','--detach',source)
+            (root/'outside.txt').write_text('parallel branch')
+            git('add','outside.txt');git('commit','-m','untrusted sibling')
+            outside=git('rev-parse','HEAD')
+            git('checkout','--detach',head)
+            with self.assertRaisesRegex(ValueError,'outside canonical'):
+                self.gate.public_request(dict(metadata,SDK_VERIFY_REQUEST=outside),head,git)

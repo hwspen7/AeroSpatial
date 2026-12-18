@@ -27,9 +27,11 @@ back all writes from a recording on any error. A configured runner using
 a different budget is rejected before decoding. For shared CUDA inference
 the scheduler requires verified NVIDIA kernel authority, pins the exact
 CUDA device ordinal, and rechecks accounting before publication. The
-provider arena setting is not treated as a hard limit. Shared QNN inference
-is not admitted without a supported hard device-memory authority; CPU
-fallback still requires explicit policy and shared host admission.
+provider arena setting is not treated as a hard limit. The scheduler rejects
+QNN/HTP before provider initialization without a verified device allocation
+authority, even if the caller did not supply a shared budget. A CPU fallback
+still requires explicit scheduler policy and shared host admission when a
+budget was supplied.
 
 Scheduled inference starts a contained native worker per submission. Its
 absolute deadline includes startup, model loading, native calls and result
@@ -182,3 +184,35 @@ That mode verifies authoritative reads and exercises a real below-limit
 CUDA transform. Separately retain real CUDA allocation refusal under
 controlled physical pressure before claiming hardware qualification. An
 ordinary checkout validates refusal on an unprovisioned job.
+
+### Qualcomm HTP allocation authority
+
+The supported QNN Execution Provider does not expose an independently
+verifiable, enforceable total-device allocation limit through the documented
+interfaces used by this application. Qualcomm's SDK differentiates reserved
+VTCM, file-read buffers, and profiling of the DSP heap; none establishes a
+kernel-verified bound covering the provider's VTCM, DSP heap and shared DMA
+allocations together. See the
+[Qualcomm HTP SDK documentation](https://docs.qualcomm.com/bundle/publicresource/topics/80-63442-10/htp_backend.html)
+and
+[ONNX Runtime QNN provider options](https://onnxruntime.ai/docs/execution-providers/QNN-ExecutionProvider.html#ep-provider-options).
+Do not promote a budget hint, provider profiling, a host cgroup limit, an
+unrelated device controller, or a user-supplied environment value to NPU
+allocator authority.
+
+Inspect the actual host without importing ORT or starting an inference session:
+
+```sh
+python -m aerospatial_tools.npu_memory_authority --maximum-bytes 67108864
+```
+
+The command always reports the requested limit and whether an actual hard
+allocator bound was found. It emits one JSON object and exits with code 2
+when a requested bound is unverified. On Linux it corroborates a visible
+FastRPC compute transport against the real kernel sysfs mount and reports
+whether the kernel device-memory controller is visible. Visibility alone
+can never grant authority. Other platforms report that those Linux
+interfaces are not inspectable. A strict NPU request with no authority
+does not start a model worker; in mixed preferences the worker enforces the
+same rule before loading the provider and may select a separately admitted
+CPU path only when the caller permitted it.
