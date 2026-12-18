@@ -156,6 +156,17 @@ class CameraRetirementTests(unittest.TestCase):
         with CameraCheckpoint(self.archive,read_only=True,encryption_key=self.key) as saved:
             self.assertEqual(saved.load_versioned()[:3],self.record[:3])
         reader.rollback()
+        if os.name=='nt':
+            # Rolling back removes the SQL transaction, not its Windows file
+            # handle. The deny-sharing deletion open must still refuse safely.
+            held_backup=self.archive.with_name('still-open.sqlite3')
+            held=self.run_cli(*self.options(path=held_backup),'--confirm-delete')
+            self.assertEqual(held.returncode,2,held.stderr)
+            self.assertIn('busy',held.stderr)
+            self.assertEqual(self.source.read_bytes(),before)
+            with CameraCheckpoint(held_backup,read_only=True,encryption_key=self.key) as saved:
+                self.assertEqual(saved.load_versioned()[:3],self.record[:3])
+        reader.close()
         fresh=self.archive.with_name('retry.sqlite3')
         retried=self.run_cli(*self.options(path=fresh),'--confirm-delete')
         self.assertEqual(retried.returncode,0,retried.stderr)
