@@ -21,10 +21,9 @@ targets:
     deploymentTarget: "17.0"
     sources:
       - path: App
-    info:
-      path: App/Info.plist
     settings:
       base:
+        INFOPLIST_FILE: App/Info.plist
         PRODUCT_BUNDLE_IDENTIFIER: com.example.aerospatial
         CODE_SIGN_STYLE: Automatic
     dependencies:

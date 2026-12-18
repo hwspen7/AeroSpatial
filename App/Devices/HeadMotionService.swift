@@ -7,7 +7,7 @@ final class HeadMotionService {
     var onSample: ((HeadSample) -> Void)?
     var onStatus: ((String) -> Void)?
     var onActiveChange: ((Bool) -> Void)?
-    private let manager = CMHeadphoneMotionManager()
+    private var manager: CMHeadphoneMotionManager?
     private let queue: OperationQueue = {
         let queue = OperationQueue()
         queue.name = "AeroSpatial.HeadMotion"
@@ -20,10 +20,13 @@ final class HeadMotionService {
     var overwritten: UInt64 { delivery.overwritten }
 
     func start() {
-        manager.stopDeviceMotionUpdates()
+        manager?.stopDeviceMotionUpdates()
+        manager = nil
         generation = delivery.reset()
         let token = generation
         let mailbox = delivery
+        let manager = CMHeadphoneMotionManager()
+        self.manager = manager
         guard manager.isDeviceMotionAvailable else {
             onActiveChange?(false)
             onStatus?("No compatible headphone motion source. Pair supported AirPods and try again.")
@@ -57,7 +60,8 @@ final class HeadMotionService {
 
     func stop() {
         generation = delivery.reset()
-        manager.stopDeviceMotionUpdates()
+        manager?.stopDeviceMotionUpdates()
+        manager = nil
         onActiveChange?(false)
         onStatus?("Headphone motion stopped.")
     }

@@ -1,0 +1,59 @@
+import importlib.util
+import tempfile
+import unittest
+from pathlib import Path
+
+if importlib.util.find_spec('numpy') is None:
+    raise unittest.SkipTest('mapping requires numpy')
+import numpy as np
+from aerospatial_tools.metric_slam import MetricMap
+
+
+class MetricMapTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name)/'session.sqlite3'
+        self.p = {str(i): v for i, v in enumerate(np.random.default_rng(3).normal(size=(16, 3)))}
+
+    def test_pose_outlier_rejection_new_landmark_and_revisit(self):
+        r = np.array([[0., -1, 0], [1, 0, 0], [0, 0, 1]])
+        t = np.array([2., 1, .5])
+        with MetricMap(self.path, 'lens1') as m:
+            m.observe(1, self.p)
+            frame = {k: (v-t)@r for k, v in self.p.items()}
+            frame['0'] += 20
+            frame['added'] = [0., 0., 0.]
+            fit = m.observe(2, frame)
+            np.testing.assert_allclose(fit.position, t, atol=1e-10)
+            np.testing.assert_allclose(fit.rotation, r, atol=1e-10)
+            self.assertEqual((fit.inliers, fit.rejected, fit.added), (15, 1, 1))
+        with MetricMap(self.path, 'lens1') as m:
+            self.assertEqual(len(m.scene()['points']), 17)
+            np.testing.assert_allclose(m.observe(3, self.p).position, 0, atol=1e-10)
+            self.assertEqual(m.scene()['points'][0]['hits'], 2)
+        with self.assertRaises(ValueError):
+            MetricMap(self.path, 'other')
+
+    def test_degenerate_and_failed_update_are_atomic(self):
+        with MetricMap(self.path, 'a', max_points=16) as m:
+            line = {k: [int(k), 0, 0] for k in self.p}
+            with self.assertRaises(ValueError):
+                m.observe(1, line)
+            m.observe(1, self.p)
+            before = m.scene()
+            for t, points in [(1, self.p), (2, line), (2, {**self.p, 'x': [1,2,3]}),
+                              (2, {**self.p, '0': [0, np.nan, 0]})]:
+                with self.assertRaises(ValueError):
+                    m.observe(t, points)
+                self.assertEqual(m.scene(), before)
+
+    @unittest.skipUnless(importlib.util.find_spec('cv2'), 'RGB-D needs OpenCV')
+    def test_rgbd(self):
+        with MetricMap(self.path, 'lens') as m:
+            image = np.random.default_rng(8).integers(0, 256, (240, 320), dtype=np.uint8)
+            args = image, np.full(image.shape, 2., dtype=np.float32), (200, 200, 160, 120)
+            m.rgbd(1, *args)
+            pose = m.rgbd(2, *args)
+            self.assertGreater(pose.inliers, 50)
+            np.testing.assert_allclose(pose.position, 0, atol=1e-8)
