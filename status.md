@@ -131,3 +131,16 @@ The script reset the caller's Python dependency path and did not connect
 the fresh shared SDK or quality probe. The corrected command preserves the
 isolated dependency path, binds all probes, and fails if any required test
 skips. CUDA simulation here exercises software parity only.
+
+Corrected standard command `bash Scripts/run-checks.sh` exited 0:
+
+```text
+Stage naming matches: 0
+100% tests passed out of 41
+Executed 154 tests, with 0 failures (0 unexpected)
+Ran 398 tests in 112.314s
+OK
+```
+
+The generated session audit reported zero errors. Hosted exact-commit
+acceptance remains a distinct gate.
