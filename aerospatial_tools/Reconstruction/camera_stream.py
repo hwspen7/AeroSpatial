@@ -257,6 +257,7 @@ def main():
                         help='accept a reset:filename.npz request containing a new calibrated anchor')
     parser.add_argument('--checkpoint', type=Path,
                         help='opt in to local durable recovery; stores the last frame and pose')
+    parser.add_argument('--checkpoint-key-file', type=Path, help='encrypt a new checkpoint with a private raw key')
     parser.add_argument('--expected-checkpoint', help='resume only the exact inspected generation and digest')
     parser.add_argument('--opencv-threads', type=int, default=1)
     args = parser.parse_args()
@@ -267,8 +268,8 @@ def main():
     if args.max_precommit_ms is not None:
         if args.checkpoint is None or not 1 <= args.max_precommit_ms <= 60000:
             parser.error('--max-precommit-ms requires --checkpoint and must be between 1 and 60000')
-    if args.expected_checkpoint is not None and args.checkpoint is None:
-        parser.error('--expected-checkpoint requires --checkpoint')
+    if args.checkpoint is None and (args.expected_checkpoint is not None or args.checkpoint_key_file is not None):
+        parser.error('checkpoint snapshot and key options require --checkpoint')
     if not 1 <= args.opencv_threads <= 16:
         parser.error('OpenCV thread count must be between 1 and 16')
     if not args.inbox.is_dir():
@@ -286,7 +287,10 @@ def main():
             parser.error('--checkpoint cannot guarantee a bounded service deadline')
         from aerospatial_tools.camera_checkpoint import CameraCheckpoint
         try:
-            with CameraCheckpoint(args.checkpoint, require_existing=args.expected_checkpoint is not None) as state:
+            from aerospatial_tools.checkpoint_crypto import read_key_file
+            key = None if args.checkpoint_key_file is None else read_key_file(args.checkpoint_key_file)
+            with CameraCheckpoint(args.checkpoint, require_existing=args.expected_checkpoint is not None,
+                                  encryption_key=key) as state:
                 serve(args.initial, args.inbox, sys.stdin, sys.stdout, checkpoint=state,
                       expected_checkpoint=args.expected_checkpoint, **options)
         except (OSError, ValueError, EOFError, BadZipFile, CompressionError) as exc:
