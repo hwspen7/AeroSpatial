@@ -21,6 +21,9 @@ targets:
     deploymentTarget: "17.0"
     sources:
       - path: App
+        excludes: [PrivacyInfo.xcprivacy]
+      - path: App/PrivacyInfo.xcprivacy
+        buildPhase: resources
     settings:
       base:
         INFOPLIST_FILE: App/Info.plist

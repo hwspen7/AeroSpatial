@@ -255,6 +255,37 @@ data, deliberately fill a device, or force operation through a thermal
 warning. A terminated or externally powered run cannot be reused as the
 requested battery endurance evidence.
 
+- On the test phone, start **Session recorder** and then **Local iPhone
+  endurance evidence**. Resource trace samples have one-second initial
+  settling and a 30-second foreground cadence. The app uses the continuous
+  monotonic clock, UIKit's battery state/level, the current process resident
+  bytes, the filesystem's free bytes, and the number of app session records
+  whose CRC-framed writes successfully synchronized. Diagnostic samples do
+  not increment the session recorder count. Free storage appears in the app;
+  the diagnostic stops on low storage, serious/critical thermal state,
+  charging, unknown resource data or a real write failure. No additional
+  storage is consumed to force a failure.
+- The card identifies the protected file in
+  `Library/Application Support/AeroSpatialEndurance/` under the app container.
+  It is excluded from backups; the app does not share, upload, add location,
+  or add media to the trace. Review it through an approved local developer
+  setup, offline, with physical consent. Copy only rows whose `event` is
+  `sample` into the manually reviewed `observations` array, keeping only the sample
+  timestamp, resource fields and durable count. Set `raw_log_format` to
+  `aerospatial.iphone-resource-trace/1` and retain the exact raw file for
+  its SHA-256; the gate compares every declared sample to these app rows. A source of `simulator` is software
+  evidence only. Record the app revision, operating system, connection
+  conditions and independent review separately.
+- The trace marks observed scene entries to background/foreground. These
+  markers do not measure archive recovery, supply checkpoint hashes, or
+  classify a storage or process event. Existing app policy stops a session
+  recording when the view deactivates; restart it explicitly when testing
+  a return. App process relaunch starts a separate private trace; preserve
+  the original file and independently correlate both traces, existing
+  durable archives and monotonic times. The collector does not synthesize
+  missing observations, join disjoint trace clocks, or claim a successful
+  interruption trial.
+
 - Run passive local capture for at least 60 minutes. Record at least 61
   same-clock observations at intervals of at most 90 seconds. Each has
   decimal-string monotonic `time_ns`, `thermal_state`, `battery_percent`,

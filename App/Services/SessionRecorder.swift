@@ -7,6 +7,26 @@ import Foundation
 final class SessionRecorder {
     enum Failure: Error { case queueFull, inactiveSession, invalidEvent }
 
+    private final class DurableCounter: @unchecked Sendable {
+        private let lock = NSLock()
+        private var count: UInt64 = 0
+
+        func increment() {
+            lock.lock()
+            defer { lock.unlock() }
+            if count < UInt64.max { count += 1 }
+        }
+
+        var value: UInt64 {
+            lock.lock()
+            defer { lock.unlock() }
+            return count
+        }
+    }
+
+    private let counter = DurableCounter()
+    var durableRecords: UInt64 { counter.value }
+
     private let admission = DispatchSemaphore(value: 512)
     private var continuation: AsyncStream<SessionRecord>.Continuation?
     private var worker: Task<Result<URL, Error>, Never>?
@@ -53,12 +73,16 @@ final class SessionRecorder {
                 self.onWriteFailure?(error)
             }
         }
+        let committedRecords = counter
         worker = Task.detached(priority: .utility) {
             var firstError: Error?
             for await record in stream {
                 defer { capacity.signal() }
                 guard firstError == nil else { continue }
-                do { try await archive.append(record) }
+                do {
+                    try await archive.append(record)
+                    committedRecords.increment()
+                }
                 catch {
                     let issue = ArchiveFailure.append(record.kind, error)
                     firstError = issue
