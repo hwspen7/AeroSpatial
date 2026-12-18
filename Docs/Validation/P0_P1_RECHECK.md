@@ -62,6 +62,49 @@ Provide an NPZ file of numerical or Unicode arrays. Object arrays are disabled. 
 
 The metric path produces trajectory.json and surface.ply in first-camera coordinates. Windows of up to six views share a boundary state. Anchor depth fixes landmarks. The solver uses forward/backward optical flow, robust pixel residuals and bias-linearized IMU preintegration. It checks residuals, feature spread and inertial coverage. Without depth only the first two table rows are used. The relative output contains adjacent camera rotations and unit translation directions when observable. There is no metric mesh in that mode. The app cannot derive aircraft IMU, exposure timestamps, calibration or depth from the compressed feed.
 
+### Incremental ingestion and independent stereo scale
+
+`aerospatial_tools.incremental_vio.IncrementalVIO` is a host-side worker API.
+A calibrated producer supplies an initial frame, pose, velocity and bias,
+then passes one to five new frames and the associated IMU coverage to
+`advance`. Each successful batch returns only the new poses in the original
+first-camera frame; a rejected batch does not move the committed anchor.
+The replay CLI uses this same path. This is not an iOS live wire-up or a
+guarantee that the nonlinear solver will meet a device-specific frame budget.
+
+For process integration, run `python -m aerospatial_tools.camera_stream initial.npz inbox/`.
+A trusted local producer atomically publishes each batch NPZ in that directory,
+then writes its basename plus a newline to the worker's stdin. The worker
+returns one flushed JSON-line response per request, without waiting for EOF.
+The initialization NPZ contains one calibrated frame plus `intrinsics`,
+`enu_from_body0`, `velocity0`, `bias0`, `clock_domain` (host-monotonic),
+`imu_mount` (rig-body or aircraft-body), and `calibration` (version string).
+Every frame batch contains `receipt_ns`, `exposure_ns`, `uncertainty_ns`,
+`luma`, `body_from_camera`, and `depth_m`. Subsequent NPZ batches contain
+the same calibration ID and bracketing `imu_ns` and `imu` arrays. The worker
+uses caller-provided aligned depth, not monocular scale guesses. The interface
+is local and intended for trusted calibrated producers, not arbitrary uploads.
+A rejection leaves the previous anchor available for retry.
+
+For a rectified stereo recording, omit `depth_m` and provide all of:
+`right_luma` (N by H by W, uint8), `right_exposure_ns` and
+`right_uncertainty_ns` (integer vectors on the same clock), and
+`stereo_baseline_m` (floating scalar). The physical rig must have the
+right camera translated along the left camera's +X axis in rectified
+coordinates, with matched intrinsics and principal points; the supplied
+per-frame body transform is for the rectified left camera. The sum of
+reported timing uncertainties and the observed stereo skew cannot exceed
+2 ms. Depth uses the calibrated baseline and left/right-consistent disparity;
+invalid disparity is missing depth, not zero range. Output records
+`calibrated-stereo-baseline-m` as the scale source. Do not supply both depth
+sources.
+
+The synthetic regressions exercise ingestion across multiple batches, retry
+after inertial rejection, provenance tagging, stereo skew rejection, and
+changing a known baseline. Real iOS streaming, device calibration and
+latency, and absolute scale from a single uncalibrated image stream are not
+established. A bare monocular stream still emits relative camera edges only.
+
 ## Device review
 
 Profile checks require matching window identifiers, at least 30 accepted frames, advancing video in every sampled interval, consistent nondecreasing stage counts, at least 95% fresh pairs and gimbal samples, and nonzero peak RSS. Frame counters are ordered accepted, decoded, submitted, complete access units. A successful structural check reports a separate performance screen requiring zero critical thermal samples and at least 95% acceptance per submission. The digest check only binds file contents. Neither screen authenticates the recording or authorizes a command.
