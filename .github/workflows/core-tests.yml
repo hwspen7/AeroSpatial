@@ -518,3 +518,13 @@ jobs:
         run: |
           python -m pip install ".[mapping,privacy]"
           python -m unittest ToolkitTests.Storage.test_camera_retirement -v
+      - name: Verify a disposable workload hits the kernel memory cap
+        if: >-
+          matrix.runner == 'ubuntu-latest' &&
+          github.repository == 'hwspen7/AeroSpatial' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          github.event.pull_request.head.ref == 'refactor/organized-source-layout'
+        timeout-minutes: 3
+        env:
+          PYTHONPATH: .
+        run: python -m aerospatial_tools.cgroup_pressure --hosted-ci
