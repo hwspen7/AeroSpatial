@@ -142,3 +142,126 @@ def resident_memory_guard(limit_bytes,scope):
             raise ValueError(f'{scope} resident memory scope requires an explicit limit')
         return None
     return ResidentMemoryGuard(limit_bytes,scope=scope)
+
+
+class ResourceBudgetExceeded(ResidentMemoryLimit):
+    """A shared budget rejected an operation before it could publish results."""
+
+
+class HardResourceLimitUnavailable(OSError):
+    """The requested operating-system limit could not be established."""
+
+
+def _check_address_space_limit(limit):
+    if not sys.platform.startswith('linux'):
+        raise HardResourceLimitUnavailable('kernel address-space limit not qualified on this host')
+    try:
+        import resource
+        soft, hard = resource.getrlimit(resource.RLIMIT_AS)
+    except (ImportError, AttributeError, OSError, ValueError) as exc:
+        raise HardResourceLimitUnavailable('kernel address-space limit unavailable') from exc
+    if not 0 < soft <= hard <= limit:
+        raise HardResourceLimitUnavailable('finite kernel address-space limits at or below policy required')
+
+
+class ResourceBudget:
+    """Shared in-process admission plus opt-in, verified OS address-space limit.
+
+    Reservation bytes are an application's workspace allowance, not memory
+    counters. RSS measures the selected host scope. CUDA observed residency
+    must be checked separately at the execution boundary; there is no GPU
+    hard-cap claim or CPU/accelerator memory substitution here.
+    """
+    def __init__(self, maximum_workspace_bytes, *, maximum_rss_bytes=None, rss_scope='process',
+                 maximum_device_workspace_bytes=0, maximum_device_observed_bytes=None,
+                 hard_address_space_bytes=None):
+        from threading import Lock
+        for name, value, minimum in (
+            ('workspace', maximum_workspace_bytes, 1),
+            ('device workspace', maximum_device_workspace_bytes, 0),
+        ):
+            if type(value) is not int or not minimum <= value < 2**63:
+                raise ValueError(f'invalid {name} ceiling')
+        if maximum_device_workspace_bytes > maximum_workspace_bytes:
+            raise ValueError('device workspace exceeds the shared ceiling')
+        if (maximum_device_workspace_bytes and (type(maximum_device_observed_bytes) is not int
+                or not maximum_device_workspace_bytes<=maximum_device_observed_bytes<=2**40)
+                or not maximum_device_workspace_bytes and maximum_device_observed_bytes is not None):
+            raise ValueError('device reservations require a distinct observed occupancy ceiling')
+        if hard_address_space_bytes is not None:
+            if (type(hard_address_space_bytes) is not int or not 0 < hard_address_space_bytes < 2**63
+                    or rss_scope == 'tree'):
+                raise ValueError('hard address-space mode only bounds this process')
+            if maximum_device_workspace_bytes:
+                raise HardResourceLimitUnavailable('no hard device-memory limit verified')
+            _check_address_space_limit(hard_address_space_bytes)
+        self._workspace = maximum_workspace_bytes
+        self._device = maximum_device_workspace_bytes
+        self._device_observed=maximum_device_observed_bytes
+        self._hard = hard_address_space_bytes
+        self._rss = resident_memory_guard(maximum_rss_bytes,rss_scope)
+        self._lock = Lock()
+        self._host_reserved = self._device_reserved = 0
+
+    @property
+    def maximum_device_observed_bytes(self):
+        return self._device_observed
+
+    @property
+    def hard_process_bound(self):
+        return self._hard is not None
+
+    @property
+    def reserved_bytes(self):
+        with self._lock:
+            return self._host_reserved,self._device_reserved
+
+    def check_host(self):
+        if self._hard is not None:
+            _check_address_space_limit(self._hard)
+        return 0 if self._rss is None else self._rss.check()
+
+    def reserve(self, role, *, host_bytes, device_bytes=0):
+        from contextlib import contextmanager
+        if (not isinstance(role,str) or not role or len(role)>80 or type(host_bytes) is not int
+                or type(device_bytes) is not int or min(host_bytes,device_bytes)<0
+                or not 0<host_bytes+device_bytes<2**63):
+            raise ValueError('invalid resource reservation')
+        @contextmanager
+        def lease():
+            with self._lock:
+                used=self.check_host()
+                host=self._host_reserved+host_bytes
+                device=self._device_reserved+device_bytes
+                if host+device>self._workspace or device>self._device:
+                    raise ResourceBudgetExceeded(f'{role}: shared workspace ceiling exceeded')
+                # Deliberately conservative: resident pages may include some of
+                # the outstanding workspace. Sampling gaps remain possible.
+                if self._rss is not None and used+host>self._rss.limit_bytes:
+                    raise ResourceBudgetExceeded(f'{role}: observed host residency plus workspace exceeds limit')
+                self._host_reserved,self._device_reserved=host,device
+            try:
+                yield
+            finally:
+                with self._lock:
+                    self._host_reserved-=host_bytes
+                    self._device_reserved-=device_bytes
+        return lease()
+
+
+def budget_allocation(budget, role, workspace_bytes, *, device_bytes=0):
+    from contextlib import nullcontext
+    if budget is None:
+        if workspace_bytes is not None:
+            raise ValueError('workspace requires a shared resource budget')
+        return nullcontext()
+    if not isinstance(budget,ResourceBudget) or type(workspace_bytes) is not int or workspace_bytes<1:
+        raise ValueError('shared resource budget requires explicit workspace bytes')
+    return budget.reserve(role,host_bytes=workspace_bytes,device_bytes=device_bytes)
+
+
+def check_host_budgets(resident,shared):
+    if resident is not None:
+        resident.check()
+    if shared is not None:
+        shared.check_host()

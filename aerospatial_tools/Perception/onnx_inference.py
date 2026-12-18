@@ -11,7 +11,7 @@ from math import isfinite
 from time import perf_counter_ns
 
 from .model_catalog import ModelArtifact, ModelCatalog
-from aerospatial_tools.process_memory import resident_memory_guard
+from aerospatial_tools.process_memory import budget_allocation, check_host_budgets, resident_memory_guard
 
 
 @dataclass(frozen=True)
@@ -31,7 +31,7 @@ class VerifiedONNXRunner:
                  channels: int, height: int, width: int,
                  max_output_elements: int = 1_000_000,
                  maximum_inference_ms: float = 1000.0, max_rss_bytes: int | None = None,
-                 rss_scope: str = 'process'):
+                 rss_scope: str = 'process', resource_budget=None, resource_workspace_bytes=None):
         if (artifact.backend != 'onnx' or
             type(channels) is not int or channels not in (1, 3) or
             type(height) is not int or type(width) is not int or
@@ -41,23 +41,25 @@ class VerifiedONNXRunner:
             not isfinite(maximum_inference_ms) or not 1 <= maximum_inference_ms <= 60000):
             raise ValueError('invalid trusted ONNX deployment limits')
         self._rss = resident_memory_guard(max_rss_bytes,rss_scope)
-        self._check_rss()
-        if not catalog.verify(artifact):
-            raise ValueError('model digest mismatch')
-        if artifact.memory_bytes < channels * height * width * 4:
-            raise ValueError('input exceeds declared model memory budget')
-        try:
-            import cv2
-        except ImportError as error:
-            raise RuntimeError('OpenCV DNN is required for ONNX CPU inference') from error
-        self._cv2 = cv2
-        try:
-            self._net = cv2.dnn.readNetFromONNX(str(catalog._file(artifact)))
-        except cv2.error as error:
-            raise ValueError('ONNX model cannot be loaded') from error
-        self._net.setPreferableBackend(cv2.dnn.DNN_BACKEND_OPENCV)
-        self._net.setPreferableTarget(cv2.dnn.DNN_TARGET_CPU)
-        self._check_rss()
+        self._resources,self._workspace=resource_budget,resource_workspace_bytes
+        with budget_allocation(self._resources,'ONNX load',self._workspace):
+            self._check_rss()
+            if not catalog.verify(artifact):
+                raise ValueError('model digest mismatch')
+            if artifact.memory_bytes < channels * height * width * 4:
+                raise ValueError('input exceeds declared model memory budget')
+            try:
+                import cv2
+            except ImportError as error:
+                raise RuntimeError('OpenCV DNN is required for ONNX CPU inference') from error
+            self._cv2 = cv2
+            try:
+                self._net = cv2.dnn.readNetFromONNX(str(catalog._file(artifact)))
+            except cv2.error as error:
+                raise ValueError('ONNX model cannot be loaded') from error
+            self._net.setPreferableBackend(cv2.dnn.DNN_BACKEND_OPENCV)
+            self._net.setPreferableTarget(cv2.dnn.DNN_TARGET_CPU)
+            self._check_rss()
         self._catalog = catalog
         self._artifact = artifact
         self._shape = (channels, height, width)
@@ -65,11 +67,14 @@ class VerifiedONNXRunner:
         self._deadline_ns = int(maximum_inference_ms * 1_000_000)
 
     def _check_rss(self):
-        if self._rss is not None:
-            self._rss.check()
+        check_host_budgets(self._rss,self._resources)
 
     def infer_video_frame(self, decoded_bgr_image) -> tuple[object, InferenceSummary]:
         """Convert an actual OpenCV-decoded BGR frame to the model input contract."""
+        with budget_allocation(self._resources,'ONNX inference',self._workspace):
+            return self._prepare_video_frame(decoded_bgr_image)
+
+    def _prepare_video_frame(self, decoded_bgr_image):
         self._check_rss()
         import numpy as np
         channels, height, width = self._shape
@@ -82,10 +87,14 @@ class VerifiedONNXRunner:
         resized = self._cv2.resize(decoded_bgr_image, (width, height))
         image = (self._cv2.cvtColor(resized, self._cv2.COLOR_BGR2GRAY) if channels == 1
                  else self._cv2.cvtColor(resized, self._cv2.COLOR_BGR2RGB))
-        return self.infer(image)
+        return self._infer(image)
 
     def infer(self, image) -> tuple[object, InferenceSummary]:
         """Return the actual float32 ONNX output, plus provenance metrics."""
+        with budget_allocation(self._resources,'ONNX inference',self._workspace):
+            return self._infer(image)
+
+    def _infer(self, image):
         self._check_rss()
         import numpy as np
         channels, height, width = self._shape

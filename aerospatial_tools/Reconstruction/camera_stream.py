@@ -18,7 +18,8 @@ from zlib import error as CompressionError
 import numpy as np
 
 from aerospatial_tools.camera_replay import tracks
-from aerospatial_tools.process_memory import RSS_SCOPES, ResidentMemoryGuard, resident_memory_guard
+from aerospatial_tools.process_memory import (RSS_SCOPES, ResidentMemoryGuard, budget_allocation,
+                                              check_host_budgets, resident_memory_guard)
 from aerospatial_tools.incremental_vio import CalibratedFrame, IncrementalVIO, StereoObservation
 
 
@@ -248,10 +249,16 @@ def _map_anchor(estimator, catalog_path, calibration, segment, maximum_age, work
     return result
 
 
-def serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_ns=None,
+def serve(initial, inbox, source, output, *, resource_budget=None, resource_workspace_bytes=None, **options):
+    """Consume local requests while accounting for the retained estimator and its workspace."""
+    with budget_allocation(resource_budget,'camera stream',resource_workspace_bytes):
+        return _serve(initial,inbox,source,output,resource_budget=resource_budget,**options)
+
+
+def _serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_ns=None,
           max_precommit_ns=None, ready_event=False, allow_reset=False, checkpoint=None,
           expected_checkpoint=None, max_rss_bytes=None, rss_scope='process', relocalization_catalog=None,
-          relocalization_max_age_ns=2_000_000_000):
+          relocalization_max_age_ns=2_000_000_000,resource_budget=None):
     """Consume one local filename per line; emit one result before reading the next."""
     if max_service_ns is not None and (type(max_service_ns) is not int or not 0 < max_service_ns <= 60_000_000_000):
         raise ValueError('invalid service budget')
@@ -267,7 +274,8 @@ def serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_ns
         raise ValueError('invalid relocalization age budget')
     budget = max_precommit_ns if checkpoint is not None else max_service_ns
     guard = resident_memory_guard(max_rss_bytes,rss_scope)
-    check_rss = None if guard is None else guard.check
+    check_rss = (None if guard is None and resource_budget is None else
+                 lambda: check_host_budgets(guard,resource_budget))
     storage_checks = {} if check_rss is None else {'precommit_check':check_rss}
     if check_rss is not None:
         check_rss()
@@ -384,7 +392,7 @@ def serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_ns
                     run_calibration = np.asarray(data['calibration'])
                     if run_calibration.shape or run_calibration.dtype.kind != 'U' or str(run_calibration) != calibration:
                         raise ValueError('camera stream calibration changed')
-                    trial = estimator if checkpoint is None and guard is None else copy(estimator)
+                    trial = estimator if checkpoint is None and check_rss is None else copy(estimator)
                     poses, evidence = trial.advance(frames, data['imu_ns'], data['imu'],
                                                         max_compute_ns=max_compute_ns, deadline_ns=deadline)
                 result = dict(batch=name, status='accepted', scale=scale, calibration=calibration, segment=segment,
