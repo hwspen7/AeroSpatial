@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AeroSpatial Studio · Local map</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0d141c;color:#e9f0f6;font:14px system-ui,sans-serif;--line:#283743;--mint:#75efd0;--dim:#99aeba}
+header,footer,.bar{display:flex;gap:12px;align-items:center;flex-wrap:wrap}header{padding:18px 26px;border-bottom:1px solid var(--line)}
+header b{font-size:19px;letter-spacing:-.6px}header b span,output{color:var(--mint)}header small{color:var(--dim);margin-right:auto}
+button,input[type=text]{font:inherit;border-radius:7px;border:1px solid #394956;background:#192633;color:inherit;padding:9px 14px}
+button{cursor:pointer}button:hover{border-color:var(--mint)}button.primary{color:#09251f;background:var(--mint);font-weight:650}input{accent-color:var(--mint);max-width:100%}
+main{display:grid;grid-template-columns:1fr 310px;min-height:calc(100dvh - 81px)}
+article{display:grid;grid-template-rows:1fr auto;min-width:0}section{position:relative;min-height:440px;overflow:hidden;background:radial-gradient(ellipse at center,#1b3040,#0c151f 85%)}
+canvas{position:absolute;width:100%;height:100%;touch-action:none;cursor:grab}canvas:active{cursor:grabbing}
+.legend,.hint{position:absolute;pointer-events:none;left:22px;color:var(--dim);font-size:12px}.legend{top:20px}.hint{bottom:20px}
+i{display:inline-block;border-radius:50%;width:8px;height:8px;background:#60b5ff;margin:0 5px 0 14px}i:first-child{background:var(--mint);margin-left:0}
+i:last-child{background:#ffc16d}footer{border-top:1px solid var(--line);padding:20px 24px}footer input{flex:1;min-width:110px}aside{padding:22px;border-left:1px solid var(--line)}
+h2{margin:0 0 12px;color:var(--dim);font-size:11px;letter-spacing:1.6px;text-transform:uppercase}
+strong{display:block;color:#fff;font:500 29px ui-monospace,monospace;margin:12px 0 20px}hr{border:0;border-bottom:1px solid var(--line);margin:22px 0}
+dl{display:grid;grid-template-columns:1fr auto;gap:12px;margin:0}dt,p{color:var(--dim)}dd{margin:0;font-family:ui-monospace,monospace}
+p{font-size:12px;line-height:1.6}label{display:flex;align-items:center;gap:8px;margin:9px 0}#details{word-break:break-word}#edit input{width:100%;margin-bottom:8px}#error{color:#ffb79c}
+@media(max-width:760px){main{display:block}section{height:55dvh;min-height:310px}aside{border-top:1px solid var(--line)}header{padding:14px}header small{width:100%}}
+</style>
+<header><b>AeroSpatial <span>Studio</span></b><small id="source">Synthetic scene · local only</small>
+<input id="file" type="file" accept=".json" hidden><button id="open">Open map</button><button id="save" class="primary">Save copy ↓</button></header>
+<main><article><section>
+<canvas id="view" aria-label="Orbit view of metric landmarks and sensor path"></canvas>
+<div class="legend"><i></i>Trajectory <i></i>Landmarks <i></i>Selected</div>
+<div class="hint">Drag to orbit · Scroll to zoom · Select a point to annotate</div>
+</section>
+<footer><button id="play">Play</button><input id="step" aria-label="Pose index" type="range" min="0" value="0"><output id="count"></output><button id="reset">Fit view</button></footer>
+</article>
+<aside><h2>Registration</h2><strong id="rms"></strong>
+<dl><dt>Landmarks</dt><dd id="points"></dd><dt>Inliers</dt><dd id="good"></dd><dt>Rejected</dt><dd id="bad"></dd><dt>New points</dt><dd id="added"></dd></dl><p id="xyz"></p><hr>
+<h2>Layers</h2><label><input type="checkbox" id="path" checked> Sensor trajectory</label>
+<label><input type="checkbox" id="grid" checked> Reference plane</label>
+<label><input type="checkbox" id="confirmed"> Seen at least twice</label><hr>
+<h2>Annotation editor</h2><p id="details">Select a landmark to edit its label.</p>
+<form id="edit" hidden><input id="label" type="text" maxlength="80" aria-label="Landmark label"><button>Apply label</button></form>
+<p id="error" role="alert"></p><p>Coordinates use the first sensor frame in meters. Replay shows the final landmark estimates from their first observation onward. Edits affect the exported copy only.</p></aside></main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id), canvas=$('view'), ctx=canvas.getContext('2d');
+let scene, center, extent, selected, projected=[], yaw, pitch, zoom, timer, drag;
+const vec=v=>Array.isArray(v)&&v.length===3&&v.every(x=>Number.isFinite(x)&&Math.abs(x)<=1e7);
+const stamp=v=>typeof v==='string'&&/^[1-9][0-9]{0,18}$/.test(v);
+function load(data,name){
+  if(data?.schema!==1||data.frame!=='first-sensor-meters'||!Array.isArray(data.points)||!Array.isArray(data.trajectory)||
+     !data.points.length||data.points.length>100000||!data.trajectory.length||data.trajectory.length>10000)throw Error('Unsupported map or capacity exceeded.');
+  const ids=new Set();
+  for(const p of data.points){
+    if(!vec(p.xyz)||!stamp(p.first)||!stamp(p.last)||BigInt(p.last)<BigInt(p.first)||!Number.isInteger(p.hits)||p.hits<1||
+        typeof p.id!=='string'||!p.id.length||p.id.length>128||ids.has(p.id)||
+        (p.label!==undefined&&(typeof p.label!=='string'||p.label.length>80)))throw Error('Invalid landmark.');
+    ids.add(p.id);
+  }
+  let last=0n;
+  for(const pose of data.trajectory){
+    if(!vec(pose.xyz)||!stamp(pose.time)||BigInt(pose.time)<=last||!Number.isFinite(pose.rms)||pose.rms<0||
+       ![pose.inliers,pose.rejected,pose.added].every(n=>Number.isInteger(n)&&n>=0))throw Error('Invalid trajectory.');
+    last=BigInt(pose.time);
+  }
+  const lo=[Infinity,Infinity,Infinity],hi=lo.map(x=>-x);
+  for(const item of [...data.points,...data.trajectory])item.xyz.forEach((v,i)=>{lo[i]=Math.min(lo[i],v);hi[i]=Math.max(hi[i],v)});
+  center=lo.map((v,i)=>(hi[i]+v)/2); extent=Math.max(.01,...hi.map((v,i)=>v-lo[i]));
+  pause(); scene=data; $('source').textContent=name; $('step').max=data.trajectory.length-1; $('step').value=$('step').max;
+  $('error').textContent=''; choose(null); fit();
+}
+function fit(){yaw=.48;pitch=.52;zoom=1;draw()}
+function choose(p){
+  selected=p;$('edit').hidden=!p;
+  $('details').textContent=p?p.id+' · '+p.hits+' observations · '+p.xyz.map(x=>x.toFixed(2)).join(', ')+' m':'Select a landmark to edit its label.';
+  $('label').value=p?.label||'';
+}
+function draw(){
+  const w=canvas.clientWidth,h=canvas.clientHeight,d=Math.min(devicePixelRatio,2);
+  canvas.width=w*d;canvas.height=h*d;ctx.scale(d,d);
+  const k=.72*Math.min(w,h)*zoom/extent, c=Math.cos(yaw),s=Math.sin(yaw),u=Math.cos(pitch),v=Math.sin(pitch);
+  function xy([a,b,z]){
+    a-=center[0];b-=center[1];z-=center[2];
+    return [w/2+k*(c*a-s*b),h/2-k*(v*(s*a+c*b)+u*z)];
+  }
+  function line(ps,color,width){
+    ctx.beginPath();ps.forEach((p,i)=>i?ctx.lineTo(...p):ctx.moveTo(...p));
+    ctx.strokeStyle=color;ctx.lineWidth=width;ctx.stroke();
+  }
+  function dot(p,r,color){ctx.fillStyle=color;ctx.beginPath();ctx.arc(...p,r,0,2*Math.PI);ctx.fill()}
+  if($('grid').checked){
+    const g=(i,j)=>xy([center[0]+extent*i/10,center[1]+extent*j/10,0]);
+    for(let i=-10;i<=10;i++){line([g(-10,i),g(10,i)],'#293e4c',1);line([g(i,-10),g(i,10)],'#293e4c',1)}
+  }
+  const index=+$('step').value, pose=scene.trajectory[index], t=BigInt(pose.time);
+  projected=[];
+  for(const p of scene.points){
+    if(BigInt(p.first)>t||($('confirmed').checked&&p.hits<2))continue;
+    let pos=xy(p.xyz);projected.push([pos,p]);dot(pos,p===selected?6:2.4,p===selected?'#ffc16d':'#60b5ffa8');
+    if(p.label){ctx.fillStyle='#ffe1ab';ctx.fillText(p.label,pos[0]+9,pos[1]-6)}
+  }
+  if($('path').checked){line(scene.trajectory.slice(0,index+1).map(p=>xy(p.xyz)),'#75efd0',2.5);dot(xy(pose.xyz),6,'#75efd0')}
+  $('count').value=(index+1)+' / '+scene.trajectory.length;
+  $('rms').textContent=pose.inliers?(pose.rms*1000).toFixed(2)+' mm RMS':'Local origin';
+  $('points').textContent=projected.length;$('good').textContent=pose.inliers;$('bad').textContent=pose.rejected;$('added').textContent=pose.added;
+  $('xyz').textContent='Sensor XYZ · '+pose.xyz.map(a=>a.toFixed(2)).join(', ')+' m';
+}
+function pause(){clearInterval(timer);timer=null;$('play').textContent='Play'}
+$('play').onclick=()=>{
+  if(timer)return pause();
+  if($('step').value===$('step').max)$('step').value=0;
+  draw();$('play').textContent='Pause';
+  timer=setInterval(()=>{if($('step').value===$('step').max)return pause();$('step').stepUp();draw()},100);
+};
+$('reset').onclick=fit;for(const id of ['step','grid','path','confirmed'])$(id).oninput=draw;
+canvas.onpointerdown=e=>{drag=[e.clientX,e.clientY,yaw,pitch];canvas.setPointerCapture(e.pointerId)};
+canvas.onpointermove=e=>{if(!drag)return;yaw=drag[2]+(e.clientX-drag[0])*.008;pitch=Math.max(-1.56,Math.min(1.56,drag[3]+(e.clientY-drag[1])*.008));draw()};
+canvas.onpointercancel=()=>drag=null;
+canvas.onpointerup=e=>{
+  if(drag&&Math.hypot(e.clientX-drag[0],e.clientY-drag[1])<5){
+    let best=13,point=null;
+    for(const [[x,y],p] of projected){const d=Math.hypot(e.offsetX-x,e.offsetY-y);if(d<best){point=p;best=d}}
+    choose(point);draw();
+  }drag=null;
+};
+canvas.onwheel=e=>{e.preventDefault();zoom=Math.max(.1,Math.min(20,zoom*Math.exp(-.001*e.deltaY)));draw()};
+$('edit').onsubmit=e=>{e.preventDefault();if(selected){selected.label=$('label').value.trim();draw()}};
+$('open').onclick=()=>$('file').click();
+$('file').onchange=async e=>{
+  const f=e.target.files[0];if(!f)return;
+  try{if(f.size>64000000)throw Error('File exceeds 64 MB.');load(JSON.parse(await f.text()),f.name+' · local only')}
+  catch(err){$('error').textContent=err.message}
+  e.target.value='';
+};
+$('save').onclick=()=>{
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(scene)],{type:'application/json'}));
+  a.download='scene.annotated.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+};
+window.addEventListener('resize',draw);
+const points=Array.from({length:420},(_,i)=>{
+  let x=i%21-10,y=Math.floor(i/21)-10;
+  return {id:'demo-'+i,xyz:[x,y,Math.sin(x*.5)*Math.cos(y*.35)*1.7],hits:1+i%8,first:String(i%42+1),last:'80'};
+});
+const trajectory=Array.from({length:80},(_,i)=>({time:String(i+1),xyz:[i*.22-9,4*Math.sin(i*.09),3+Math.cos(i*.15)],
+  inliers:i?48:0,rejected:i%3,added: i<42?10:0,rms:i ? .005+.002*Math.sin(i) : 0}));
+load({schema:1,frame:'first-sensor-meters',points,trajectory,synthetic:true},'Synthetic scene · local only');
+</script></html>

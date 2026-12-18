@@ -185,12 +185,17 @@ class MetricMap:
 
     def scene(self):
         """Read a bounded snapshot. Timestamps are decimal strings for JavaScript."""
-        points = [dict(id=k, xyz=[x, y, z], hits=n, first=str(first), last=str(last))
-                  for k, x, y, z, n, first, last in self.db.execute(
-                      'SELECT id,x,y,z,hits,first_ns,last_ns FROM metric_points ORDER BY id LIMIT ?',
-                      (self.max_points,))]
-        trajectory = [dict(time=str(t), xyz=[x, y, z], rotation=np.frombuffer(r, '<f8').tolist(),
-                           inliers=n, rejected=bad, added=added, rms=rms)
-                      for t, x, y, z, r, n, bad, added, rms in self.db.execute(
-                          'SELECT * FROM metric_poses ORDER BY time_ns LIMIT ?', (self.max_frames,))]
-        return dict(schema=1, frame='first-sensor-meters', points=points, trajectory=trajectory)
+        return read_scene(self.db, self.max_points, self.max_frames)
+
+
+def read_scene(db, max_points=100000, max_frames=10000):
+    """Read from an open connection, including read-only SQLite snapshots."""
+    points = [dict(id=k, xyz=[x, y, z], hits=n, first=str(first), last=str(last))
+              for k, x, y, z, n, first, last in db.execute(
+                  'SELECT id,x,y,z,hits,first_ns,last_ns FROM metric_points ORDER BY id LIMIT ?',
+                  (max_points,))]
+    trajectory = [dict(time=str(t), xyz=[x, y, z], rotation=np.frombuffer(r, '<f8').tolist(),
+                       inliers=n, rejected=bad, added=added, rms=rms)
+                  for t, x, y, z, r, n, bad, added, rms in db.execute(
+                      'SELECT * FROM metric_poses ORDER BY time_ns LIMIT ?', (max_frames,))]
+    return dict(schema=1, frame='first-sensor-meters', points=points, trajectory=trajectory)
