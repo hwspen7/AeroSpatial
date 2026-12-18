@@ -1,0 +1,185 @@
+"""Loosely coupled metric visual positions and native body-frame IMU propagation."""
+from __future__ import annotations
+
+import ctypes as c
+from dataclasses import dataclass
+from pathlib import Path
+from threading import Lock
+
+import numpy as np
+from scipy.spatial.transform import Rotation
+from aerospatial_tools.dense_mesh import rigid
+
+D, U, P = c.c_double, c.c_uint64, c.c_void_p
+
+
+class _Vec(c.Structure):
+    _fields_ = [(k, D) for k in 'xyz']
+
+
+class _Quat(c.Structure):
+    _fields_ = [(k, D) for k in 'wxyz']
+
+
+class _Pose(c.Structure):
+    _fields_ = [('t', _Vec), ('r', _Quat)]
+
+
+class _Noise(c.Structure):
+    _fields_ = [(k, D) for k in ('accel', 'gyro', 'accel_walk', 'gyro_walk', 'max_step')]
+
+
+class _State(c.Structure):
+    _fields_ = [('p', _Vec), ('v', _Vec), ('q', _Quat), ('ba', _Vec), ('bg', _Vec),
+                ('cov', D*225), ('time', D), ('initialized', c.c_int)]
+
+
+class _Report(c.Structure):
+    _fields_ = [(k, U) for k in ('predicted', 'corrected', 'time', 'outlier', 'invalid', 'resets')] + [
+        ('nis', D), ('imu', U), ('camera', U), ('healthy', c.c_uint32)]
+
+
+def _bind(library):
+    sdk = c.CDLL(str(Path(library).resolve(strict=True)))
+    signatures = {
+        'create': (P, [D, _Pose, c.POINTER(D), _Noise]),
+        'destroy': (None, [P]),
+        'imu': (c.c_int, [P, U, D, _Vec, _Vec]),
+        'position_replay': (c.c_int, [P, U, D, _Vec, D, D]),
+        'snapshot': (c.c_int, [P, c.POINTER(_State), c.POINTER(_Report)])
+    }
+    for suffix, (result, arguments) in signatures.items():
+        f = getattr(sdk, 'as_fusion_' + suffix)
+        f.restype, f.argtypes = result, arguments
+    return sdk
+
+
+def _vector(value, size):
+    a = np.asarray(value, dtype=float)
+    if a.shape != (size,) or not np.isfinite(a).all():
+        raise ValueError('invalid sensor vector')
+    return a
+
+
+def _transform(matrix):
+    m = np.array(matrix, dtype=float, copy=True)
+    if m.shape != (4, 4) or not np.array_equal(m[3], [0, 0, 0, 1]):
+        raise ValueError('expected a 4x4 homogeneous transform')
+    rigid(m[:3, :3], m[:3, 3])
+    return m
+
+
+@dataclass(frozen=True)
+class Estimate:
+    time_ns: int
+    position_enu: tuple
+    velocity_enu: tuple
+    quaternion_wxyz: tuple
+    covariance: np.ndarray
+    predicted: int
+    corrected: int
+    outliers: int
+    healthy: bool
+
+
+class VisualInertial:
+    """One metric map per filter. First camera and initial body pose are simultaneous.
+
+    IMU times are mapped monotonic ns. The map's camera times plus camera_offset_ns
+    must coincide with retained IMU checkpoints. Start at rest. Only the position
+    enters the native correction, including the rotated camera lever arm.
+    """
+    def __init__(self, library, mapping, *, calibration, enu_from_body, body_from_camera,
+                 initial_std, noise, camera_offset_ns, position_std_m, maximum_nis):
+        first = mapping.db.execute('SELECT min(time_ns) FROM metric_poses').fetchone()[0]
+        if (first is None or mapping.db.execute('SELECT calibration FROM metric_info WHERE id=1'
+                ).fetchone() != (calibration,) or type(camera_offset_ns) is not int or
+                not 0 < first + camera_offset_ns < 2**63 or not 0 < position_std_m <= 1000
+                or not 0 < maximum_nis <= 1000):
+            raise ValueError('missing anchor or invalid calibration')
+        self._lock = Lock()
+        self._map = mapping
+        self._offset = camera_offset_ns
+        self._origin = first + camera_offset_ns
+        self._last_visual = first
+        self._last_imu = self._origin
+        self._imu = self._visual = 0
+        self._std, self._gate = position_std_m, maximum_nis
+        body = _transform(enu_from_body)
+        camera = _transform(body_from_camera)
+        self._enu_from_map = body @ camera
+        self._camera_from_body = np.linalg.inv(camera)
+        x, y, z, w = Rotation.from_matrix(body[:3, :3]).as_quat()
+        pose = _Pose(_Vec(*body[:3, 3]), _Quat(w, x, y, z))
+        self._sdk = _bind(library)
+        self._handle = self._sdk.as_fusion_create(
+            0., pose, (D*5)(*_vector(initial_std, 5)), _Noise(*_vector(noise, 5)))
+        if not self._handle:
+            raise ValueError('invalid filter initialization')
+
+    def _check(self):
+        if not self._handle:
+            raise RuntimeError('filter closed')
+
+    def imu(self, time_ns, specific_force, gyro):
+        with self._lock:
+            self._check()
+            if type(time_ns) is not int or not self._last_imu < time_ns < 2**63:
+                raise ValueError('invalid IMU time')
+            status = self._sdk.as_fusion_imu(self._handle, self._imu+1, (time_ns-self._origin)*1e-9,
+                                            _Vec(*_vector(specific_force, 3)), _Vec(*_vector(gyro, 3)))
+            if status:
+                raise ValueError('IMU gap requires reinitialization' if status == 4 else 'invalid IMU')
+            self._imu += 1
+            self._last_imu = time_ns
+
+    def correct(self, camera_ns):
+        """Use the registered camera pose at its measurement time. Reject double counting."""
+        with self._lock:
+            self._check()
+            if (type(camera_ns) is not int or not self._last_visual < camera_ns < 2**63
+                    or camera_ns + self._offset > self._last_imu):
+                raise ValueError('invalid or duplicate camera time')
+            row = self._map.db.execute('SELECT x,y,z,rotation,inliers,rms FROM metric_poses WHERE time_ns=?',
+                                       (camera_ns,)).fetchone()
+            if row is None or row[4] < 4 or not 0 <= row[5] <= self._map.tolerance:
+                raise ValueError('unregistered or unreliable camera pose')
+            pose = np.eye(4)
+            pose[:3, :3] = np.frombuffer(row[3], '<f8').reshape(3, 3)
+            pose[:3, 3] = row[:3]
+            body = self._enu_from_map @ _transform(pose) @ self._camera_from_body
+            status = self._sdk.as_fusion_position_replay(
+                self._handle, self._visual+1, (camera_ns+self._offset-self._origin)*1e-9,
+                _Vec(*body[:3, 3]), max(self._std, row[5]), self._gate)
+            if status:
+                raise ValueError('visual outlier' if status == 3 else 'unavailable or inconsistent checkpoint')
+            self._last_visual = camera_ns
+            self._visual += 1
+
+    def snapshot(self):
+        with self._lock:
+            self._check()
+            state, report = _State(), _Report()
+            if not self._sdk.as_fusion_snapshot(self._handle, c.byref(state), c.byref(report)):
+                raise RuntimeError('snapshot unavailable')
+            return Estimate(self._last_imu, (state.p.x, state.p.y, state.p.z),
+                            (state.v.x, state.v.y, state.v.z),
+                            (state.q.w, state.q.x, state.q.y, state.q.z),
+                            np.array(state.cov).reshape(15, 15), report.predicted,
+                            report.corrected, report.outlier, bool(report.healthy))
+
+    def close(self):
+        with self._lock:
+            if self._handle:
+                self._sdk.as_fusion_destroy(self._handle)
+                self._handle = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.close()
+
+    def __del__(self):
+        if getattr(self, '_handle', None):
+            self.close()

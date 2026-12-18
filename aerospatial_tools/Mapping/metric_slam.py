@@ -65,12 +65,17 @@ def _register(local, world, tolerance):
 
 
 class MetricMap:
-    def __init__(self, path, calibration, *, tolerance_m=.08, max_points=20000, max_frames=2000):
+    def __init__(self, path, calibration, *, tolerance_m=.08, max_points=20000, max_frames=2000,
+                 loop_interval=0):
         if (not isinstance(calibration, str) or not 1 <= len(calibration) <= 128 or
                 type(max_points) is not int or not 4 <= max_points <= 100000 or
                 type(max_frames) is not int or not 1 <= max_frames <= 10000 or
+                type(loop_interval) is not int or not 0 <= loop_interval <= 1000 or
+                (loop_interval and max_frames > 1000) or
                 not .0001 <= tolerance_m <= 2):
             raise ValueError('invalid calibration or bounds')
+        self.loop_interval = loop_interval
+        self.last_refinement = None
         self.tolerance = tolerance_m
         self.max_points, self.max_frames = max_points, max_frames
         self.db = sqlite3.connect(path)
@@ -86,6 +91,9 @@ class MetricMap:
                 self.db.execute('''CREATE TABLE IF NOT EXISTS metric_poses(
                     time_ns INTEGER PRIMARY KEY, x REAL, y REAL, z REAL, rotation BLOB,
                     inliers INTEGER, rejected INTEGER, added INTEGER, rms REAL)''')
+                self.db.execute('''CREATE TABLE IF NOT EXISTS metric_tracks(
+                    time_ns INTEGER, id TEXT, x REAL, y REAL, z REAL,
+                    PRIMARY KEY(time_ns,id)) WITHOUT ROWID''')
         except Exception:
             self.db.close()
             raise
@@ -111,6 +119,7 @@ class MetricMap:
                 any(k not in points or type(v) is not bytes or len(v) != 32
                     for k, v in descriptors.items())):
             raise ValueError('invalid descriptors')
+        refinement = None
         with self.db:
             self.db.execute('BEGIN IMMEDIATE')
             count, last = self.db.execute('SELECT count(*),max(time_ns) FROM metric_poses').fetchone()
@@ -149,7 +158,28 @@ class MetricMap:
             self.db.execute('INSERT INTO metric_poses VALUES(?,?,?,?,?,?,?,?,?)',
                             (time_ns, *map(float, t), r.astype('<f8').tobytes(),
                              len(accepted), rejected, new, rms))
+            self.db.executemany('INSERT INTO metric_tracks VALUES(?,?,?,?,?)',
+                ((time_ns, k, *map(float, v)) for k, v in zip(ids, xyz)
+                 if k not in known or k in accepted))
+            if self.loop_interval and (count+1) % self.loop_interval == 0:
+                from aerospatial_tools.map_refinement import refine
+                refinement = refine(self.db, self.tolerance)
+                if refinement:
+                    x, y, z, blob = self.db.execute(
+                        'SELECT x,y,z,rotation FROM metric_poses WHERE time_ns=?', (time_ns,)).fetchone()
+                    r, t = np.frombuffer(blob, '<f8').reshape(3, 3).copy(), np.array([x, y, z])
+        if refinement:
+            self.last_refinement = refinement
         return Registration(time_ns, r, t, len(accepted), rejected, new, rms)
+
+    def optimize(self):
+        """Refine historical poses and landmarks together, or leave the map intact."""
+        from aerospatial_tools.map_refinement import refine
+        with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            result = refine(self.db, self.tolerance)
+        self.last_refinement = result
+        return result
 
     def rgbd(self, time_ns, gray, depth_m, intrinsics):
         """Associate ORB descriptors with stored points using mutual Hamming matches."""

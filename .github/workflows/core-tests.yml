@@ -217,13 +217,25 @@ jobs:
           python-version: '3.11'
       - name: Install optional mathematical estimation dependencies
         run: python -m pip install -e '.[mapping]'
+      - name: Build native filter for visual-inertial tests
+        run: |
+          cmake -S Kernel -B build-spatial -DCMAKE_BUILD_TYPE=Release -DAEROSPATIAL_SHARED_SDK=ON
+          cmake --build build-spatial --target aerospatial_sdk --parallel 4
       - name: Run all spatial P1 numerical truth and regression tests
         env:
+          AEROSPATIAL_SDK: ${{ github.workspace }}/build-spatial/libaerospatial_sdk.so
           PYTHONPATH: .
         run: |
           python -m unittest discover -s ToolkitTests -p '*_p1.py' -v
           python -m aerospatial_tools spatial-demo --seed 42
           python -m aerospatial_tools spatial-demo --seed 77
+
+      - name: Check CUDA kernels with Numba simulator against CPU reference
+        env:
+          NUMBA_ENABLE_CUDASIM: '1'
+        run: |
+          python -m pip install -e '.[cuda]'
+          python -m unittest ToolkitTests.Spatial.test_surface_p1.CudaParity -v
 
   p2-developer-contracts:
     name: P2 developer contracts and replay safety
