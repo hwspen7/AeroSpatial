@@ -23,6 +23,7 @@ ARCHIVE_LIMIT=256*1024**2
 API_LIMIT=2*1024**2
 MANIFEST_LIMIT=16*1024
 LINUX_RUNTIME={'glibc':'2.35','glibcxx':'3.4.29','cxxabi':'1.3.13'}
+RUNTIME_NOTICES=('GCC_RUNTIME_EXCEPTION.txt','GCC_RUNTIME_GPL.txt','TOOLCHAIN_COPYRIGHT.txt')
 ALLOWED_REDIRECT_HOSTS={'api.github.com','github.com','release-assets.githubusercontent.com',
                         'objects.githubusercontent.com'}
 
@@ -81,7 +82,7 @@ def check_linux_runtime(library):
         return None
     analyzer=shutil.which('readelf')
     require(analyzer is not None,'Linux SDK qualification requires binutils readelf')
-    output=subprocess.run([analyzer,'--version-info','--wide',str(library)],check=True,
+    output=subprocess.run([analyzer,'--dynamic','--version-info','--wide',str(library)],check=True,
                           capture_output=True,text=True,timeout=15,env=dict(os.environ,LC_ALL='C'))
     heading=re.search(r'^Version needs section ',output.stdout,re.M)
     require(heading is not None,'Linux SDK has no inspectable ELF version needs')
@@ -101,6 +102,16 @@ def check_linux_runtime(library):
                 or numbers(version)>numbers(ceiling[family])):
             excess.append(name)
     require(not excess,'Linux SDK requires symbols above the supported runtime baseline: '+', '.join(sorted(set(excess))))
+    needed=re.findall(r'\(NEEDED\)[^\n]*\[(.*?)\]',output.stdout)
+    require(needed and not any(lib.startswith('libstdc++.so') for lib in needed),
+            'Linux SDK must not require an external libstdc++ shared library')
+    symbol_tool=shutil.which('nm')
+    require(symbol_tool is not None,'Linux SDK qualification requires binutils nm')
+    exported=subprocess.run([symbol_tool,'-D','--defined-only','--format=posix',str(library)],check=True,
+                            capture_output=True,text=True,timeout=15,env=dict(os.environ,LC_ALL='C'))
+    symbols=[line.split()[0] for line in exported.stdout.splitlines() if line.strip()]
+    require(symbols and all(re.fullmatch(r'as_[A-Za-z0-9_]+',name) for name in symbols),
+            'Linux SDK exports a non-C ABI symbol')
     return dict(LINUX_RUNTIME)
 
 
@@ -127,6 +138,7 @@ def bundle(prefix,output,tag,revision,minor):
                       platform=host()[0],architecture=host()[1],archive=archive_name,
                       archive_sha256=signed_digest,library_sha256=digest)
         if runtime_floor is not None:
+            check_runtime_notices(check_root)
             manifest['linux_runtime_baseline']=runtime_floor
         output.mkdir(exist_ok=False)
         with archive.open('rb') as src,(output/archive_name).open('xb') as dest:
@@ -138,6 +150,13 @@ def bundle(prefix,output,tag,revision,minor):
         return dict(status='release-input-staged',archive=archive_name,manifest=manifest_name,
                     manifest_sha256=file_sha(manifest_path,MANIFEST_LIMIT),
                     archive_sha256=signed_digest,revision=revision,published=False)
+
+
+def check_runtime_notices(prefix):
+    directory=prefix/'share'/'licenses'/'aerospatial'
+    for name in RUNTIME_NOTICES:
+        require((directory/name).is_file() and not (directory/name).is_symlink()
+                and (directory/name).stat().st_size>0,'Linux SDK is missing its GCC runtime license notices')
 
 
 def extract(archive,output):
@@ -193,6 +212,7 @@ def verify(origin,expected,output,probe_dir):
         require(abi.fingerprint(library)[1]==document['library_sha256'],'extracted library digest mismatch')
         runtime_floor=check_linux_runtime(library)
         require(document.get('linux_runtime_baseline')==runtime_floor,'Linux SDK runtime baseline metadata mismatch')
+        check_runtime_notices(output)
     invoke=[sys.executable,ROOT/'Scripts'/'qualify-sdk-abi.py','--pinned-install-tree',
             str(minor),document['library_sha256'],output,'--legacy-probe-dir',probe_dir]
     env=dict(os.environ)
