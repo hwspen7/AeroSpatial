@@ -1,3 +1,4 @@
+import AeroSpatialCore
 import AVFoundation
 import Foundation
 
@@ -46,5 +47,38 @@ final class SpatialBeacon {
         guard tone != nil else { return }
         player.stop()
         engine.stop()
+    }
+}
+
+/// A stationary listener's independently measured height relative to the
+/// aircraft takeoff plane. Never substitute phone GPS altitude.
+struct ListenerHeight {
+    let meters: Double
+    let time: Double
+    let origin: GeoPoint
+
+    init?(meters: Double, time: Double, origin: GeoPoint) {
+        guard meters.isFinite, abs(meters) <= 500, time.isFinite, time >= 0,
+              origin.isValid else { return nil }
+        self.meters = meters
+        self.time = time
+        self.origin = origin
+    }
+
+    func valid(now: Double, location: GeoPoint, aircraft: AircraftSnapshot) -> Bool {
+        guard ObservationPolicy.fresh(time, at: now, limit: 120),
+              aircraft.connected, ObservationPolicy.fresh(aircraft.uptime, at: now),
+              aircraft.altitudeMeters?.isFinite == true,
+              let moved = Geodesy.relativePosition(from: origin, to: location, observerHeadingDegrees: 0)
+              else { return false }
+        return moved.distanceMeters <= 5
+    }
+
+    func elevation(now: Double, location: GeoPoint, aircraft: AircraftSnapshot,
+                   distance: Double) -> Double? {
+        guard valid(now: now, location: location, aircraft: aircraft),
+              let height = aircraft.altitudeMeters,
+              distance.isFinite, distance > 0 else { return nil }
+        return atan2(height - meters, distance) * 180 / .pi
     }
 }

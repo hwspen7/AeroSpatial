@@ -15,6 +15,7 @@ extension AppModel {
         tracking.reset()
         calibrated = false
         head = nil
+        measuredHeight = ""
         spatialAwareness.reset()
         spatialCalibrated = false
         headRelativeCue = nil
@@ -132,6 +133,12 @@ extension AppModel {
             if mode == .dji { audio.announce(advisory.message, key: advisory.code) }
         }
         synchronized = (demoInputEnabled || headMotionActive) && aircraft.connected && aligned.head != nil && aligned.aircraft?.connected == true
+        profile.sample(now: now,
+            pairedFresh: mode == .dji && headMotionActive && !demoInputEnabled && synchronized &&
+                ObservationPolicy.fresh(head?.uptime, at: now, limit: 0.4) &&
+                ObservationPolicy.fresh(aircraft.uptime, at: now),
+            gimbalFresh: mode == .dji && aircraft.connected && aircraft.gimbalPitchDegrees != nil &&
+                ObservationPolicy.fresh(aircraft.gimbalUptime, at: now, limit: 0.5))
         // Output restrictions never suppress passive monitoring.
         if mode == .dji && (aircraft.flying || !BenchSafety.allowsExperimentalGimbal ||
             aircraft.gimbalPitchDegrees == nil || !adapter.pitchAuthorized) {
