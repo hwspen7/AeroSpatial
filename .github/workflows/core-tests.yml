@@ -498,3 +498,10 @@ jobs:
         run: |
           python -m pip install "psutil>=5.9"
           python -m unittest ToolkitTests.Storage.test_process_memory_budget.ResidentMemoryTests.test_peak_policy_records_released_pages_on_host -v
+
+      - name: Exercise confirmed checkpoint retirement and encrypted recovery
+        env:
+          PYTHONPATH: .
+        run: |
+          python -m pip install ".[mapping,privacy]"
+          python -m unittest ToolkitTests.DeveloperContracts.test_camera_retirement -v

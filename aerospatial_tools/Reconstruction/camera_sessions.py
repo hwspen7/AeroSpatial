@@ -47,7 +47,9 @@ def checkpoint_inventory(directory, *, encryption_key=None):
             if name is None or not entry.is_file(follow_symlinks=False):
                 continue
             try:
-                info = entry.stat(follow_symlinks=False)
+                # On Windows DirEntry.stat omits device, inode and link count.
+                # The full lstat is required to reject aliases consistently.
+                info = Path(entry.path).lstat()
             except FileNotFoundError:
                 continue
             if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:

@@ -1,18 +1,20 @@
-"""Preview camera checkpoint retention. This module never removes or writes a file."""
+"""Preview retention or retire one explicitly confirmed camera checkpoint after durable backup."""
 import argparse
 from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
 import re
+import sqlite3
 import stat
 from time import time_ns
 from zipfile import BadZipFile
 from zlib import error as CompressionError
 
-from aerospatial_tools.camera_checkpoint import CameraCheckpoint, validated_snapshot_token
+from aerospatial_tools.camera_checkpoint import CameraCheckpoint, checkpoint_directory_lease, validated_snapshot_token
 from aerospatial_tools.camera_sessions import _SCAN_BYTES, _identity, _sidecars, checkpoint_inventory
 from aerospatial_tools.camera_stream import restore_record
+from aerospatial_tools.camera_transfer import _sync_parent, transfer_checkpoint
 from aerospatial_tools.checkpoint_crypto import CheckpointLocked, read_key_file
 
 
@@ -147,6 +149,122 @@ def verify_backup(directory,session_id,backup,*,expected_token,backup_key,max_ag
                 independent_media_attested=False,retirement_authorized=False)
 
 
+
+
+def _unlink_windows_verified(path,expected):
+    """Refuse sharing and mark the exact open file for deletion on close."""
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+    kernel=ctypes.WinDLL('kernel32',use_last_error=True)
+    create=kernel.CreateFileW
+    create.argtypes=(wintypes.LPCWSTR,wintypes.DWORD,wintypes.DWORD,wintypes.LPVOID,
+                     wintypes.DWORD,wintypes.DWORD,wintypes.HANDLE)
+    create.restype=wintypes.HANDLE
+    close=kernel.CloseHandle
+    close.argtypes=(wintypes.HANDLE,)
+    close.restype=wintypes.BOOL
+    disposition=kernel.SetFileInformationByHandle
+    disposition.argtypes=(wintypes.HANDLE,ctypes.c_int,wintypes.LPVOID,wintypes.DWORD)
+    disposition.restype=wintypes.BOOL
+    # DELETE | FILE_READ_ATTRIBUTES, no sharing, OPEN_EXISTING, no reparse traversal.
+    handle=create(str(path.absolute()),0x10080,0,None,3,0x00200000,None)
+    if handle==wintypes.HANDLE(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        fd=msvcrt.open_osfhandle(handle,os.O_RDONLY|os.O_BINARY)
+    except BaseException:
+        close(handle)
+        raise
+    try:
+        actual=os.fstat(fd)
+        if _identity(actual)!=_identity(expected):
+            raise ValueError('source checkpoint changed before retirement')
+        # FILE_DISPOSITION_INFO.DeleteFile is a single BOOLEAN.
+        delete=ctypes.c_ubyte(1)
+        if not disposition(handle,4,ctypes.byref(delete),ctypes.sizeof(delete)):
+            raise ctypes.WinError(ctypes.get_last_error())
+    finally:
+        os.close(fd)
+
+def retire_checkpoint(directory,session_id,backup,*,expected_token,backup_key,confirmed,
+                      max_age_days,keep_latest,protected=(),as_of_ns=None,encryption_key=None):
+    """Remove one inactive checkpoint only after a durable, exact encrypted backup."""
+    if confirmed is not True:
+        raise ValueError('retirement requires explicit --confirm-delete')
+    validated_snapshot_token(expected_token)
+    if type(session_id) is not str or _ID.fullmatch(session_id) is None:
+        raise ValueError('invalid session identifier')
+    if type(backup_key) is not bytes or len(backup_key)!=32:
+        raise ValueError('retirement requires a 32-byte encrypted-backup key')
+    root=Path(directory)
+    backup=Path(backup)
+    mode=root.lstat().st_mode
+    if not stat.S_ISDIR(mode) or (os.name=='posix' and mode&0o077):
+        raise ValueError('retirement requires a private checkpoint directory')
+    root=root.resolve(strict=True)
+    mode=backup.parent.lstat().st_mode
+    if (not stat.S_ISDIR(mode) or (os.name=='posix' and mode&0o077)
+            or backup.parent.resolve(strict=True)==root):
+        raise ValueError('backup requires a separate private directory')
+    policy=dict(max_age_days=max_age_days,keep_latest=keep_latest,protected=protected,
+                as_of_ns=time_ns() if as_of_ns is None else as_of_ns,encryption_key=encryption_key)
+    with checkpoint_directory_lease(root,retirement=True):
+        decision=next((row for row in preview(root,**policy)['sessions'] if row['session_id']==session_id),None)
+        if decision is None or decision['decision']!='review':
+            raise ValueError('session is not an eligible verified retention review candidate')
+        source=root/decision['checkpoint']
+        source_file=_checked_file(source)
+        record=_snapshot(source,source_file,encryption_key)
+        if record[3]!=expected_token:
+            raise ValueError('source snapshot changed')
+        # Plaintext can coexist with encrypted sessions in one directory.
+        source_key=encryption_key
+        if source_key is not None:
+            try:
+                _snapshot(source,source_file,None)
+            except CheckpointLocked:
+                pass
+            else:
+                source_key=None
+        published=transfer_checkpoint(source,backup,expected_token=expected_token,target_key=backup_key,
+                                      source_key=source_key,publish=True,durable=True)
+        archived_file=_checked_file(backup)
+        verified=verify_backup(root,session_id,backup,expected_token=expected_token,backup_key=backup_key,
+                               **policy)
+        # Catch old/noncooperating SQLite writers too. No database pages are written.
+        fence=None
+        try:
+            fence=sqlite3.connect(source.as_uri()+'?mode=rw',uri=True,timeout=.25)
+            fence.execute('BEGIN EXCLUSIVE')
+            # All checkpoint writers from this version take the directory lease.
+            # Windows requires a deny-sharing deletion handle, which cannot
+            # open until this SQLite handle closes. Keep the directory lease.
+            if os.name=='nt':
+                fence.close()
+                fence=None
+            if _identity(_checked_file(source))!=_identity(source_file):
+                raise ValueError('source checkpoint changed before retirement')
+            if _identity(_checked_file(backup))!=_identity(archived_file):
+                raise ValueError('verified backup changed before retirement')
+            if os.name=='posix' and _sync_parent(root)!='synced':
+                raise OSError('source directory synchronization is unavailable')
+            if os.name=='nt':
+                _unlink_windows_verified(source,source_file)
+                source_sync='handle-close'
+            else:
+                source.unlink()
+                source_sync=_sync_parent(root)
+        except sqlite3.Error as exc:
+            raise OSError('checkpoint is busy or unavailable; encrypted backup was retained') from exc
+        finally:
+            if fence is not None:
+                fence.close()
+        return dict(mode='retention-execution',status='retired',session_id=session_id,
+                    generation=verified['generation'],backup_snapshot=published['target_snapshot'],
+                    backup_directory_sync=published['directory_sync'],source_directory_sync=source_sync)
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('directory',type=Path)
@@ -155,7 +273,10 @@ def main():
     parser.add_argument('--protect',action='append',default=[])
     parser.add_argument('--as-of',help='UTC YYYY-MM-DDTHH:MM:SSZ (default: current wall clock)')
     parser.add_argument('--key-file',type=Path)
-    parser.add_argument('--verify-session')
+    operation=parser.add_mutually_exclusive_group()
+    operation.add_argument('--verify-session')
+    operation.add_argument('--delete-session')
+    parser.add_argument('--confirm-delete',action='store_true')
     parser.add_argument('--backup',type=Path)
     parser.add_argument('--backup-key-file',type=Path)
     parser.add_argument('--expected-checkpoint')
@@ -166,7 +287,17 @@ def main():
         options=dict(max_age_days=args.max_age_days,keep_latest=args.keep_latest,protected=args.protect,
                      as_of_ns=as_of,encryption_key=source_key)
         verification=(args.verify_session,args.backup,args.backup_key_file,args.expected_checkpoint)
-        if any(value is not None for value in verification):
+        if args.delete_session is not None:
+            if not args.confirm_delete:
+                raise ValueError('retirement requires explicit --confirm-delete')
+            if any(value is None for value in (args.backup,args.backup_key_file,args.expected_checkpoint)):
+                raise ValueError('retirement requires --backup, --backup-key-file and --expected-checkpoint')
+            result=retire_checkpoint(args.directory,args.delete_session,args.backup,
+                                     expected_token=args.expected_checkpoint,
+                                     backup_key=read_key_file(args.backup_key_file),confirmed=True,**options)
+        elif args.confirm_delete:
+            raise ValueError('--confirm-delete requires --delete-session')
+        elif any(value is not None for value in verification):
             if any(value is None for value in verification):
                 raise ValueError('verification requires --verify-session, --backup, --backup-key-file and --expected-checkpoint')
             result=verify_backup(args.directory,args.verify_session,args.backup,
@@ -175,7 +306,7 @@ def main():
         else:
             result=preview(args.directory,**options)
         print(json.dumps(result,allow_nan=False))
-    except (OSError,ValueError) as exc:
+    except (OSError,ValueError,EOFError,BadZipFile,CompressionError) as exc:
         parser.error(str(exc))
 
 

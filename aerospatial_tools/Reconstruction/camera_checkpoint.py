@@ -1,4 +1,5 @@
 """Opt-in durable state for a local camera worker, never a motion command."""
+from contextlib import contextmanager
 import hashlib
 import hmac
 import json
@@ -6,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+import stat
 from time import perf_counter_ns
 
 from aerospatial_tools.checkpoint_crypto import CheckpointLocked, Cipher, cipher_types
@@ -20,15 +22,78 @@ _ENCRYPTED_FORMAT = 2
 _SEALED_ACK = "sealed"
 
 
+
+@contextmanager
+def checkpoint_directory_lease(directory, *, retirement=False):
+    """Writers share a persistent directory lease; retirement takes it exclusively."""
+    path=Path(directory)/'.camera-writer-lease'
+    flags=os.O_CREAT|os.O_RDWR|getattr(os,'O_NOFOLLOW',0)|getattr(os,'O_NONBLOCK',0)
+    if path.is_symlink():
+        raise ValueError('checkpoint lease must not be a symlink')
+    fd=os.open(path,flags,0o600)
+    try:
+        info=os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink!=1 or (os.name=='posix' and info.st_mode&0o077):
+            raise ValueError('checkpoint lease must be a private regular file')
+        try:
+            if os.name=='posix':
+                import fcntl
+                fcntl.flock(fd,(fcntl.LOCK_EX if retirement else fcntl.LOCK_SH)|fcntl.LOCK_NB)
+            elif os.name=='nt':
+                _lock_checkpoint_windows(fd,retirement)
+            else:
+                raise OSError('checkpoint directory locking is unavailable')
+        except BlockingIOError as exc:
+            raise OSError('checkpoint directory is busy with a writer or retirement') from exc
+        named=path.lstat()
+        if (named.st_dev,named.st_ino)!=(info.st_dev,info.st_ino) or named.st_nlink!=1:
+            raise ValueError('checkpoint lease changed while opening')
+        yield
+    finally:
+        os.close(fd)
+
+
+def _lock_checkpoint_windows(fd, retirement):
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+    class Overlapped(ctypes.Structure):
+        _fields_=[('internal',ctypes.c_size_t),('internal_high',ctypes.c_size_t),
+                  ('offset',wintypes.DWORD),('offset_high',wintypes.DWORD),('event',wintypes.HANDLE)]
+    lock=ctypes.WinDLL('kernel32',use_last_error=True).LockFileEx
+    lock.argtypes=(wintypes.HANDLE,wintypes.DWORD,wintypes.DWORD,wintypes.DWORD,wintypes.DWORD,
+                   ctypes.POINTER(Overlapped))
+    lock.restype=wintypes.BOOL
+    if not lock(msvcrt.get_osfhandle(fd),3 if retirement else 1,0,1,0,ctypes.byref(Overlapped())):
+        error=ctypes.get_last_error()
+        if error in (33,997):
+            raise BlockingIOError('Windows checkpoint lease is held')
+        raise ctypes.WinError(error)
+
+
 class CameraCheckpoint:
     """One atomic SQLite row; a stale owner cannot replace a newer commit."""
 
     def __init__(self, path, *, read_only=False, require_existing=False, encryption_key=None):
-        self.read_only = read_only
-        self._cipher = None
         if encryption_key is not None and (type(encryption_key) is not bytes or len(encryption_key)!=32):
             raise ValueError('checkpoint encryption requires a 32-byte key')
         types = cipher_types() if encryption_key is not None else None
+        self._lease=None
+        path=Path(path)
+        if not read_only:
+            lease=checkpoint_directory_lease(path.parent)
+            lease.__enter__()
+            self._lease=lease
+        try:
+            self._open(path,read_only,require_existing,encryption_key,types)
+        except BaseException:
+            if self._lease is not None:
+                self._lease.__exit__(None,None,None)
+            raise
+
+    def _open(self,path,read_only,require_existing,encryption_key,types):
+        self.read_only = read_only
+        self._cipher = None
         self._application_id = _APPLICATION_ID if types is None else _ENCRYPTED_ID
         self._format = _FORMAT if types is None else _ENCRYPTED_FORMAT
         fresh = False
@@ -110,7 +175,12 @@ class CameraCheckpoint:
         return self
 
     def __exit__(self, *_):
-        self._db.close()
+        try:
+            self._db.close()
+        finally:
+            if self._lease is not None:
+                self._lease.__exit__(None,None,None)
+                self._lease=None
 
     @staticmethod
     def _digest(generation, payload, ack, version=_FORMAT):
