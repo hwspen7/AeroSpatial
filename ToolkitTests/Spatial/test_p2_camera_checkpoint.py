@@ -355,3 +355,131 @@ with CameraCheckpoint(Path(sys.argv[3])) as db:
             run()
             self.assertEqual(json.loads(out.getvalue())['status'], 'accepted')
             self.assertEqual(state.load()[0], 2)
+
+    def test_discovery_is_read_only_skips_links_and_does_not_choose_a_session(self):
+        from aerospatial_tools.camera_sessions import discover
+        self.run_worker('one.npz\nreset:new.npz\n')
+        ready=self.run_worker('')[0]
+        (self.root/'a.sqlite3').write_bytes(self.state.read_bytes())
+        (self.root/'a.sqlite3').chmod(0o600)
+        with CameraCheckpoint(self.root/'empty.sqlite3'):
+            pass
+        (self.root/'bad.sqlite3').write_bytes(b'not a session')
+        (self.root/'bad.sqlite3').chmod(0o600)
+        (self.root/'never-follow').mkdir()
+        (self.root/'never-follow'/'hidden.sqlite3').write_bytes(self.state.read_bytes())
+        if os.name=='posix':
+            (self.root/'alias.sqlite3').symlink_to(self.state)
+            outsider=self.root/'never-follow'/'outside.sqlite3'
+            outsider.write_bytes(self.state.read_bytes())
+            os.link(outsider,self.root/'hardlink.sqlite3')
+        before={p.name: p.read_bytes() for p in self.root.glob('*.sqlite3')}
+        results=discover(self.root)
+        self.assertEqual([r['session_id'] for r in results], ['a','bad','empty','state'])
+        by_name={r['session_id']:r for r in results}
+        self.assertEqual(by_name['bad']['status'],'unavailable')
+        self.assertEqual(by_name['empty']['status'],'empty')
+        for name in ('a','state'):
+            r=by_name[name]
+            self.assertEqual((r['status'],r['generation'],r['segment'],r['calibration']),
+                             ('resumable',2,2,'v2'))
+            self.assertEqual(r['last_exposure_ns'],ready['last_committed']['anchor_exposure_ns'])
+            self.assertRegex(r['snapshot'],r'^2:[0-9a-f]{64}$')
+            self.assertNotIn('last_committed',r)
+        self.assertEqual(before,{p.name: p.read_bytes() for p in self.root.glob('*.sqlite3')})
+        with CameraCheckpoint(self.state,read_only=True) as checkpoint:
+            gen,payload,ack=checkpoint.load()
+            with self.assertRaisesRegex(ValueError,'read-only'):
+                checkpoint.commit(gen,payload,ack)
+
+    def test_discovery_and_cli_resume_only_exact_checkpoint(self):
+        self.run_worker('one.npz\n')
+        check=[sys.executable,'-m','aerospatial_tools.camera_sessions',str(self.root)]
+        picked=json.loads(subprocess.check_output(check,text=True,timeout=15))['sessions'][0]
+        token=picked['snapshot']
+        other=self.root/'other.sqlite3'
+        raw=self.run_worker('')[0]['last_committed']
+        # Same generation, different content, valid checksum and matching camera anchor.
+        with CameraCheckpoint(self.state,read_only=True) as source, CameraCheckpoint(other) as target:
+            _,payload,ack=source.load()
+            target.commit(0,payload,dict(ack,batch='other.npz'))
+        for path in (other,self.root/'missing.sqlite3'):
+            child=subprocess.run(self.cli('--checkpoint',path,'--expected-checkpoint',token),
+                                 input='',text=True,capture_output=True,timeout=20)
+            self.assertNotEqual(child.returncode,0)
+            self.assertEqual(child.stdout,'')
+        self.assertFalse((self.root/'missing.sqlite3').exists())
+        self.initial.unlink()
+        child=subprocess.run(self.cli('--checkpoint',self.state,'--expected-checkpoint',token),
+                             input='two.npz\n',text=True,capture_output=True,timeout=20,check=True)
+        ready, next_batch=map(json.loads,child.stdout.splitlines())
+        self.assertEqual(ready['last_committed'],raw)
+        self.assertEqual(next_batch['status'],'accepted')
+        stale=subprocess.run(self.cli('--checkpoint',self.state,'--expected-checkpoint',token),
+                             input='',text=True,capture_output=True,timeout=20)
+        self.assertNotEqual(stale.returncode,0)
+        self.assertIn('snapshot changed',stale.stderr)
+        self.assertEqual(stale.stdout,'')
+
+    def test_discovery_never_lists_checksum_or_anchor_contradictions_as_resumable(self):
+        from aerospatial_tools.camera_sessions import discover
+        self.run_worker('one.npz\n')
+        other=self.root/'wrong.sqlite3'
+        with CameraCheckpoint(self.state) as source, CameraCheckpoint(other) as target:
+            _,payload,ack=source.load()
+            target.commit(0,payload,dict(ack,exposure_ns=['5']))
+            with source._db:
+                source._db.execute('UPDATE camera_state SET digest=zeroblob(32)')
+        self.assertEqual([r['status'] for r in discover(self.root)],['unavailable','unavailable'])
+
+    def test_discovery_caps_directory_file_and_total_work(self):
+        from aerospatial_tools.camera_sessions import discover
+        for constant, value, pattern in (('_ENTRY_LIMIT',1,'entry limit'),
+                                         ('_SESSION_LIMIT',1,'session limit'),
+                                         ('_SCAN_BYTES',1,'read budget')):
+            for name in ('one','two'):
+                path=self.root/(name+'.sqlite3')
+                if not path.is_file():
+                    with CameraCheckpoint(path):
+                        pass
+            with patch('aerospatial_tools.camera_sessions.'+constant,value):
+                with self.assertRaisesRegex(ValueError,pattern):
+                    discover(self.root)
+        if os.name=='posix':
+            self.root.chmod(0o755)
+            try:
+                with self.assertRaisesRegex(ValueError,'private'):
+                    discover(self.root)
+            finally:
+                self.root.chmod(0o700)
+
+    def test_discovery_does_not_repair_or_publish_a_locked_session(self):
+        from aerospatial_tools.camera_sessions import discover
+        self.run_worker('one.npz\n')
+        before=self.state.read_bytes()
+        with sqlite3.connect(self.state) as writer:
+            writer.execute('BEGIN EXCLUSIVE')
+            writer.execute("UPDATE camera_state SET payload=zeroblob(length(payload))")
+            journal=self.state.with_name(self.state.name+'-journal')
+            self.assertTrue(journal.exists())
+            result=discover(self.root)
+            self.assertEqual(result,[dict(session_id='state',checkpoint='state.sqlite3',status='unavailable')])
+            self.assertTrue(journal.exists())
+            writer.rollback()
+        self.assertEqual(self.state.read_bytes(),before)
+        self.assertEqual(discover(self.root)[0]['status'],'resumable')
+
+    def test_discovery_rejects_invalid_ack_json_without_aborting_other_sessions(self):
+        from aerospatial_tools.camera_sessions import discover
+        self.run_worker('one.npz\n')
+        for name, text in [('deep','['*1500+'0'+']'*1500),
+                           ('nonfinite','{"status":"accepted","segment":1,"pixel_rms":NaN}')]:
+            path=self.root/(name+'.sqlite3')
+            path.write_bytes(self.state.read_bytes())
+            path.chmod(0o600)
+            with CameraCheckpoint(path) as checkpoint, checkpoint._db:
+                generation,payload,_=checkpoint.load()
+                digest=checkpoint._digest(generation,payload,text)
+                checkpoint._db.execute('UPDATE camera_state SET acknowledgement=?,digest=?',(text,digest))
+        states={r['session_id']:r['status'] for r in discover(self.root)}
+        self.assertEqual(states,dict(deep='unavailable',nonfinite='unavailable',state='resumable'))

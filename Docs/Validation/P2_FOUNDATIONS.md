@@ -10,7 +10,7 @@ hardware acceptance or show that every P2 requirement is complete.
 | P2-03 | Join buffers can reserve their fixed numeric observation payload from the same resource governor used by the core. App bus payloads and opt-in luma recording share one logical native budget. The recorder charges retained padded NV12 planes and its packed scratch before admitting work and releases on success or rejection. | Process RSS, GPU, device drivers, third-party decoders, live inference and mapping are not completely accounted for. |
 | P2-04 | Host startup backend selection can explicitly fall back to an interface-compatible CPU implementation when a GPU/NPU probe is unavailable. Tests cover failure, thrown probes, incompatible contracts and unavailable CPU. The engine does not switch an already-running task silently. | Real backend scheduling, device-specific profiling and mobile power/thermal qualification. |
 | P2-05 | A reopened map supports known-landmark recovery and automatic read-only RGB-D search. A durable catalog partitions verified maps into overlapping cells, preserves independent session frames, and refuses ambiguous cross-session results. Held-out verification for named-session alignment and same-frame snapshot refresh/landmark change preview are supported. | Automatic live provisioning, graph-wide alignment, online map merging, and field accuracy. |
-| P2-06 | Camera worker supports explicit segment reset and opt-in single-session durable restoration, including an acknowledgement committed before transmission. A precommit admission budget rolls back expired staged writes and resets without losing an acknowledgement after a durable commit. Tests cover process kill, write contention and failures, lost replies, and depth/stereo recovery parity. | Session discovery, encrypted retention controls and recovery from a damaged volume or physically lost device. |
+| P2-06 | Camera worker supports explicit segment reset and opt-in single-session durable restoration, including an acknowledgement committed before transmission. A precommit admission budget rolls back expired staged writes and resets without losing an acknowledgement after a durable commit. Read-only session discovery and exact-token resume are verified; tests cover process kill, write contention and failures, lost replies, and depth/stereo recovery parity. | Session retention and encryption controls, damaged-volume recovery, and field-device recovery. |
 | P2-07 | Relocatable CMake consumer loads a manifest using the installed typed graph and join API. Additive C ABI 1.3 graph feature, an installed pure-C consumer, Python ctypes wrapper and a Swift facade; older C entry points are unchanged. | Exposing interpolation and custom registry factories across languages, plus distribution and a released-binary compatibility matrix. |
 | P2-08 | The versioned trajectory report supplies coverage, first divergence, error and sample latency; Studio imports the report locally and lets users scrub unmatched/matched rows and jump to first divergence. | Live profiler, map/trajectory synchronization based on independent registration, and graph editor. |
 
@@ -211,6 +211,22 @@ requests to recover their replies; the last committed reply is the recovery
 record, and old exposures still reject. A failed write does not replace the
 in-memory state. A stale concurrent writer must restart. The worker rejects a
 corrupt or foreign SQLite file instead of falling back to a new origin.
+To locate a preserved session without creating or modifying any database:
+
+```sh
+python -m aerospatial_tools.camera_sessions private
+python -m aerospatial_tools.camera_stream initial.npz inbox --ready-event \
+  --checkpoint private/chosen.sqlite3 --expected-checkpoint GENERATION:SHA256
+```
+
+Discovery examines only bounded, direct regular `.sqlite3` files in the
+explicit private directory. It verifies checksums and anchor consistency,
+labels unavailable/empty sessions, and returns metadata, not stored imagery
+or the complete pose reply. It never guesses which session you intended.
+Choose one and use its reported snapshot token. The worker refuses a stale
+token or a missing file without falling back to a fresh session. This is
+discovery and selection, not retention, repair or encryption.
+
 This option stores the last anchor imagery, calibration and pose in a private
 local file, not encrypted by this tool. Keep it in an access-controlled
 directory and apply your usual retention policy. The database is not an
