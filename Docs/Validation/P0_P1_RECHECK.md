@@ -86,6 +86,33 @@ uses caller-provided aligned depth, not monocular scale guesses. The interface
 is local and intended for trusted calibrated producers, not arbitrary uploads.
 A rejection leaves the previous anchor available for retry. The worker validates the NPZ schema, expanded size (256 MiB per archive) and ndarray storage lengths before allocating arrays. A malformed batch or overlong request does not close the worker.
 
+The pose-only worker can alternatively use a rectified stereo pair instead of
+`depth_m`. Both initialization and frame batches then include `right_luma`,
+`right_exposure_ns`, and `right_uncertainty_ns`. Initialization also includes
+the scalar `stereo_baseline_m`. Mixing the two depth sources is rejected.
+Left/right exposure skew plus both uncertainty bounds must be at most 2 ms.
+Sparse left/right matching only measures tracked anchor features; zero or
+repeated-pattern disparity does not provide scale. The default sparse
+solver admits at most 64 spatially distributed metric features. There is no
+dense surface output on this worker path.
+
+Pass `--ready-event` for an initialization acknowledgement and
+`--max-service-ms` to include archive decoding and reject late pose commits without advancing the
+committed anchor. Reproduce the pose-only NPZ/IPC service benchmark with:
+
+```sh
+PYTHONPATH=. OPENBLAS_NUM_THREADS=1 python Scripts/qualification-euroc.py /path/to/V1_01_easy/mav0 471 --frames 61 --stereo sparse --worker --max-rmse-m .08 --max-service-ms 250
+```
+
+On the cloud CPU, that three-second segment returned 60 poses (position
+RMSE about 67 mm), with all 12 five-frame requests below the 250 ms service
+limit. This measures steady-state worker file decoding, pose calculation and
+IPC, not sensor acquisition, window accumulation, packaging, phone power,
+or dense mapping. A good batch throughput result is not a single-frame
+latency or an always-real-time guarantee. The analytic derivatives are
+checked against centered finite differences, and batched IMU integration
+is checked against the scalar midpoint rule.
+
 For a rectified stereo recording, omit `depth_m` and provide all of:
 `right_luma` (N by H by W, uint8), `right_exposure_ns` and
 `right_uncertainty_ns` (integer vectors on the same clock), and

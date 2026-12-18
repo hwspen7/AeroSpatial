@@ -4,6 +4,7 @@ import importlib.util
 import struct
 import tempfile
 import unittest
+from unittest.mock import patch
 
 try:
     import numpy as np
@@ -12,8 +13,8 @@ except ImportError as exc:
     raise unittest.SkipTest('requires mapping extras') from exc
 
 from aerospatial_tools.camera_replay import replay
-from aerospatial_tools.incremental_vio import CalibratedFrame, IncrementalVIO
-from aerospatial_tools.stereo_depth import rectified_depth
+from aerospatial_tools.incremental_vio import CalibratedFrame, IncrementalVIO, StereoObservation
+from aerospatial_tools.stereo_depth import feature_depth, rectified_depth
 
 
 class IncrementalCameraTests(unittest.TestCase):
@@ -70,6 +71,73 @@ class IncrementalCameraTests(unittest.TestCase):
             engine.advance([self.frame(2)]*6, self.samples, self.imu)
         p, _ = engine.advance([self.frame(2)], self.samples, self.imu)
         self.assertAlmostEqual(p[0, 0, 3], .04, places=6)
+
+    def test_expired_batch_is_not_published_and_can_retry_same_observation(self):
+        engine = IncrementalVIO(self.k, self.frame(0), self.eye, [.2, 0, 0], np.zeros(6), self.track)
+        args = ([self.frame(1)], self.samples, self.imu)
+        with patch('aerospatial_tools.incremental_vio.perf_counter_ns', side_effect=[0, 101]):
+            with self.assertRaisesRegex(ValueError, 'compute budget'):
+                engine.advance(*args, max_compute_ns=100)
+        with patch('aerospatial_tools.incremental_vio.perf_counter_ns', side_effect=[101]):
+            with self.assertRaisesRegex(ValueError, 'before estimation'):
+                engine.advance(*args, deadline_ns=100)
+        with patch('aerospatial_tools.incremental_vio.perf_counter_ns', side_effect=[1, 101]):
+            with self.assertRaisesRegex(ValueError, 'service deadline'):
+                engine.advance(*args, deadline_ns=100)
+        with patch('aerospatial_tools.incremental_vio.perf_counter_ns', side_effect=[0, 100]):
+            poses, _ = engine.advance(*args, max_compute_ns=100, deadline_ns=100)
+        self.assertAlmostEqual(poses[0, 0, 3], .02, places=6)
+
+    def test_sparse_stereo_depth_rejects_ambiguous_and_missing_matches(self):
+        rng = np.random.default_rng(18)
+        left = rng.integers(0, 256, (128, 192), np.uint8)
+        points = np.array([(x, y) for y in range(12, 115, 15) for x in range(24, 176, 15)])
+        for disparity in (4, 8, 12, 24, 36, 48):
+            with self.subTest(disparity=disparity):
+                right = np.roll(left, -disparity, axis=1)
+                perturbed = np.clip(right.astype(float)+rng.normal(0,2,right.shape)+6,0,255).astype(np.uint8)
+                depth = feature_depth(left, perturbed, points, fx=160., baseline_m=.15)
+                supported = depth[np.isfinite(depth)]
+                self.assertGreater(len(supported), len(points)*.6)
+                self.assertAlmostEqual(float(np.median(supported)), 24/disparity, delta=.04)
+        for period, offset in [(8,20), (16,28), (32,44)]:
+            tile = rng.integers(0, 256, (128, period), np.uint8)
+            repeated = np.tile(tile, (1, 1+192//period))[:, :192]
+            ambiguous = feature_depth(repeated, np.roll(repeated,-offset,axis=1), points,
+                                      fx=160.,baseline_m=.15)
+            self.assertFalse(np.isfinite(ambiguous).any())
+        self.assertFalse(np.isfinite(feature_depth(left,left,points,fx=160.,baseline_m=.15)).any())
+
+    @unittest.skipUnless(importlib.util.find_spec('cv2'), 'requires OpenCV')
+    def test_sparse_worker_uses_calibrated_pair_and_keeps_anchor_after_skew(self):
+        import io
+        from aerospatial_tools.camera_stream import serve
+
+        t = self.times[:2]
+        left = np.random.default_rng(23).integers(0, 256, (128, 192), np.uint8)
+        right = np.roll(left,-12,axis=1)
+        def pair(index, offset=0):
+            stamp=t[index:index+1]
+            return dict(receipt_ns=stamp+5_000_000, exposure_ns=stamp, uncertainty_ns=np.array([200]),
+                        luma=left[None], body_from_camera=self.eye[None], right_luma=right[None],
+                        right_exposure_ns=stamp+offset, right_uncertainty_ns=np.array([200]))
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            initial=root/'initial.npz'
+            np.savez(initial, **pair(0), clock_domain='host-monotonic', imu_mount='rig-body',
+                     calibration='stereo-v1', intrinsics=self.k, enu_from_body0=self.eye,
+                     velocity0=np.zeros(3), bias0=np.zeros(6), stereo_baseline_m=.16)
+            for name, skew in [('bad',3_000_000),('good',0)]:
+                np.savez(root/(name+'.npz'), **pair(1,skew), calibration='stereo-v1',
+                         imu_ns=self.samples, imu=self.imu)
+            out=io.StringIO()
+            serve(initial,root,io.StringIO('bad.npz\ngood.npz\n'),out)
+            import json
+            bad,good=map(json.loads,out.getvalue().splitlines())
+            self.assertEqual(bad['status'],'rejected')
+            self.assertEqual(good['status'],'accepted')
+            self.assertEqual(good['scale'],'calibrated-sparse-stereo-m')
+            self.assertGreaterEqual(good['inliers'],12)
 
     @unittest.skipUnless(importlib.util.find_spec('cv2'), 'requires OpenCV')
     def test_stereo_scale_and_replay_provenance(self):
