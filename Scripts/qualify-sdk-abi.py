@@ -4,8 +4,11 @@ import argparse
 import ctypes as c
 import hashlib
 import json
+import os
 from pathlib import Path
 import platform
+import re
+import stat
 import subprocess
 
 from aerospatial_tools.graph_sdk import Graph, HostModule, IMUBracket, IMUEndpoint, Port, Stamp
@@ -111,13 +114,26 @@ def qualify(path,expected_minor):
                 else:
                     raise ValueError('graph profiling unexpectedly satisfied on an older ABI')
                 result.append('ABI-1.6-graph-profile-refused')
+    return dict(abi=f'{info.major}.{info.minor}',feature_bits=info.features,
+                platform=platform.system(),machine=platform.machine(),artifact=path.name,checks=result)
+
+
+def fingerprint(path):
+    # These comparisons detect observable changes in a trusted qualification
+    # directory. They do not make loading arbitrary libraries safe.
+    def identity(info):
+        check(stat.S_ISREG(info.st_mode),'SDK artifact is not a regular file')
+        return (info.st_dev,info.st_ino,info.st_size,info.st_mtime_ns,info.st_ctime_ns)
+
+    expected=identity(path.stat())
     digest=hashlib.sha256()
     with path.open('rb') as library:
+        check(identity(os.fstat(library.fileno()))==expected,'SDK artifact changed during qualification')
         for chunk in iter(lambda:library.read(1024*1024),b''):
             digest.update(chunk)
-    return dict(abi=f'{info.major}.{info.minor}',feature_bits=info.features,
-                platform=platform.system(),machine=platform.machine(),artifact=path.name,
-                sha256=digest.hexdigest(),checks=result)
+        check(identity(os.fstat(library.fileno()))==expected,'SDK artifact changed during qualification')
+    check(identity(path.stat())==expected,'SDK artifact changed during qualification')
+    return expected,digest.hexdigest()
 
 
 def main():
@@ -126,19 +142,35 @@ def main():
                         action='append',default=[])
     parser.add_argument('--install-tree',nargs=2,metavar=('EXPECTED_MINOR','INSTALL_PREFIX'),
                         action='append',default=[])
+    parser.add_argument('--pinned-artifact',nargs=3,metavar=('EXPECTED_MINOR','EXPECTED_SHA256','INSTALLED_LIBRARY'),
+                        action='append',default=[])
+    parser.add_argument('--pinned-install-tree',nargs=3,metavar=('EXPECTED_MINOR','EXPECTED_SHA256','INSTALL_PREFIX'),
+                        action='append',default=[])
     parser.add_argument('--legacy-probe-dir',type=Path)
     args=parser.parse_args()
-    locations=[(False,*entry) for entry in args.artifact]+[(True,*entry) for entry in args.install_tree]
+    locations=([(False,minor,None,name) for minor,name in args.artifact]
+              +[(True,minor,None,name) for minor,name in args.install_tree]
+              +[(False,*entry) for entry in args.pinned_artifact]
+              +[(True,*entry) for entry in args.pinned_install_tree])
     if not locations:
-        parser.error('provide --artifact or --install-tree')
+        parser.error('provide at least one installed or digest-pinned artifact')
     results=[]
-    for tree,minor,name in locations:
+    for tree,minor,expected_digest,name in locations:
         try:
             minor_number=int(minor)
+            if expected_digest is not None:
+                check(re.fullmatch(r'[0-9a-f]{64}',expected_digest) is not None,'invalid expected SDK SHA-256')
             path=installed_artifact(name) if tree else Path(name).resolve(strict=True)
+            before=fingerprint(path)
+            if expected_digest is not None:
+                check(before[1]==expected_digest,'SDK artifact digest mismatch before loading')
             result=qualify(path,minor_number)
             if args.legacy_probe_dir is not None:
                 result['legacy_runtime_client']=legacy_client(args.legacy_probe_dir,path,minor_number)
+            check(fingerprint(path)==before,'SDK artifact changed during qualification')
+            result['sha256']=before[1]
+            if expected_digest is not None:
+                result['expected_sha256']=expected_digest
             results.append(dict(status='passed',**result))
         except (ValueError,RuntimeError,OSError,AttributeError,subprocess.SubprocessError) as exc:
             results.append(dict(status='failed',artifact=Path(name).name,expected_minor=minor,error=str(exc)))

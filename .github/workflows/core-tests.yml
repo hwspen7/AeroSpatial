@@ -425,9 +425,11 @@ jobs:
     timeout-minutes: 20
     env:
       BASELINE_REVISION: a0929f934da5e2a516437254f87556d68eeb62e2
+      CANDIDATE_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ env.CANDIDATE_REVISION }}
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
@@ -449,6 +451,7 @@ jobs:
             scratch="$RUNNER_TEMP"
           fi
           test "$(git -C legacy-source rev-parse HEAD)" = "$BASELINE_REVISION"
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_REVISION"
           echo "Installed development builds, not release artifacts"
           echo "ABI 1.4 source: $BASELINE_REVISION"
           echo "ABI 1.6 source: $(git rev-parse HEAD)"
@@ -467,7 +470,28 @@ jobs:
             -DCMAKE_PREFIX_PATH="$scratch/aero-sdk-old" -DAEROSPATIAL_LEGACY_INCLUDE="$scratch/aero-sdk-old/include"
           cmake --build "$client" --config Release --target legacy_sdk_runtime
           python Scripts/qualify-sdk-abi.py --install-tree 4 "$scratch/aero-sdk-old" --legacy-probe-dir "$client/legacy-bin"
-          python Scripts/qualify-sdk-abi.py --install-tree 6 "$scratch/aero-sdk-current" --legacy-probe-dir "$client/legacy-bin"
+          python Scripts/qualify-sdk-abi.py --install-tree 6 "$scratch/aero-sdk-current" --legacy-probe-dir "$client/legacy-bin" | tee "$scratch/current-sdk-check.json"
+          expected="$(python -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))[0]["sha256"])' "$scratch/current-sdk-check.json")"
+          out="$scratch/sdk-validation-artifact"
+          restored="$scratch/sdk-candidate-check"
+          python Scripts/stage-sdk-candidate.py "$scratch/aero-sdk-current" "$out" "$(git rev-parse HEAD)"
+          python - "$out/sdk.tar.gz" "$restored" <<'PYTHON'
+          import sys,tarfile
+          from pathlib import Path
+          root=Path(sys.argv[2])
+          root.mkdir(exist_ok=False)
+          with tarfile.open(sys.argv[1], "r:gz") as archive:
+              archive.extractall(root, filter="data")
+          PYTHON
+          python Scripts/qualify-sdk-abi.py --pinned-install-tree 6 "$expected" "$restored" --legacy-probe-dir "$client/legacy-bin" |
+            tee "$out/abi-verification.json"
+      - name: Upload the re-tested SDK CI candidate, not a release
+        uses: actions/upload-artifact@v4
+        with:
+          name: sdk-ci-${{ matrix.runner }}-${{ env.CANDIDATE_REVISION }}
+          path: ${{ runner.temp }}/sdk-validation-artifact
+          if-no-files-found: error
+          retention-days: 7
       - name: Exercise the host's real peak resident memory counters
         env:
           PYTHONPATH: .
