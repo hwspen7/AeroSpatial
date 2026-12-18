@@ -257,6 +257,12 @@ jobs:
           python -m aerospatial_tools spatial-demo --seed 77
           OPENBLAS_NUM_THREADS=1 python Scripts/qualification-map.py
 
+      - name: Test durable pose recovery across worker process failures
+        env:
+          PYTHONPATH: .
+          OPENBLAS_NUM_THREADS: '1'
+        run: python -m unittest ToolkitTests.Spatial.test_p2_camera_checkpoint -v
+
       - name: Check CUDA kernels with Numba simulator against CPU reference
         env:
           NUMBA_ENABLE_CUDASIM: '1'

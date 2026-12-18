@@ -1,6 +1,8 @@
 """Incremental VIO worker for a trusted local calibrated producer."""
 import argparse
 from contextlib import contextmanager
+from copy import copy
+from io import BytesIO
 import json
 from math import prod
 from pathlib import Path
@@ -29,7 +31,7 @@ MAX_LINE = 1024
 @contextmanager
 def _archive(path, fields):
     # Both passes use one opened file, so atomic replacement cannot mix versions.
-    with path.open('rb') as stream:
+    with (BytesIO(path) if isinstance(path, bytes) else path.open('rb')) as stream:
         with ZipFile(stream) as archive:
             items = archive.infolist()
             names = {i.filename for i in items}
@@ -88,8 +90,9 @@ def _file(folder, name):
     return candidate
 
 
-def _open_segment(path):
-    with _archive(path, (INITIAL_FIELDS, STEREO_INITIAL)) as data:
+def _open_segment(path, *, checkpoint=False):
+    extra = {'first_from_enu','max_features'} if checkpoint else set()
+    with _archive(path, (INITIAL_FIELDS | extra, STEREO_INITIAL | extra)) as data:
         if (str(data['clock_domain']) != 'host-monotonic'
                 or str(data['imu_mount']) not in ('aircraft-body', 'rig-body')):
             raise ValueError('requires mapped exposure times and rigidly mounted IMU')
@@ -104,19 +107,66 @@ def _open_segment(path):
             raise ValueError('stereo baseline must be a scalar in meters')
         estimator = IncrementalVIO(data['intrinsics'], first, data['enu_from_body0'],
                                    data['velocity0'], data['bias0'], tracks,
-                                   stereo_baseline_m=float(baseline) if stereo else None)
+                                   stereo_baseline_m=float(baseline) if stereo else None,
+                                   max_features=int(data['max_features'].item()) if checkpoint else None)
+        if checkpoint:
+            from aerospatial_tools.visual_inertial import _transform
+            estimator._first_from_enu = _transform(data['first_from_enu']).copy()
         schema, scale = ((STEREO_BATCH,), 'calibrated-sparse-stereo-m') if stereo else ((BATCH_FIELDS,), 'aligned-depth-m')
     return estimator, schema, scale, calibration, int(first.exposure_ns)
 
 
-def serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_ns=None, ready_event=False, allow_reset=False):
+def _checkpoint(estimator, calibration):
+    f = estimator._anchor
+    fields = dict(receipt_ns=[f.receipt_ns], exposure_ns=[f.exposure_ns], uncertainty_ns=[f.uncertainty_ns],
+                  luma=f.image[None], body_from_camera=f.body_from_camera[None], calibration=calibration,
+                  clock_domain='host-monotonic', imu_mount='rig-body', intrinsics=estimator._k,
+                  enu_from_body0=estimator._body, velocity0=estimator._velocity, bias0=estimator._bias,
+                  first_from_enu=estimator._first_from_enu, max_features=estimator._max_features)
+    if f.stereo is None:
+        fields['depth_m'] = f.depth_m[None]
+    else:
+        fields.update(right_luma=f.stereo.right_image[None], right_exposure_ns=[f.stereo.exposure_ns],
+                      right_uncertainty_ns=[f.stereo.uncertainty_ns], stereo_baseline_m=estimator._baseline)
+    stream = BytesIO()
+    np.savez(stream, **fields)
+    return stream.getvalue()
+
+
+def _resume(payload):
+    estimator, schema, scale, calibration, exposure = _open_segment(payload, checkpoint=True)
+    return estimator, schema, scale, calibration, exposure
+
+
+def serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_ns=None, ready_event=False, allow_reset=False, checkpoint=None):
     """Consume one local filename per line; emit one result before reading the next."""
     if max_service_ns is not None and (type(max_service_ns) is not int or not 0 < max_service_ns <= 60_000_000_000):
         raise ValueError('invalid service budget')
-    estimator, schema, scale, calibration, last_exposure = _open_segment(initial)
-    segment = 1
+    if checkpoint is not None and max_service_ns is not None:
+        raise ValueError('durable checkpoint cannot be combined with a bounded service deadline')
+    recovered = checkpoint.load() if checkpoint is not None else None
+    if recovered is None:
+        estimator, schema, scale, calibration, last_exposure = _open_segment(initial)
+        segment = 1
+        generation = 0
+        last_response = None
+    else:
+        generation, payload, last_response = recovered
+        estimator, schema, scale, calibration, last_exposure = _resume(payload)
+        segment = last_response['segment']
+        if last_response['status']=='reset':
+            last_stamp = last_response.get('anchor_exposure_ns')
+        else:
+            exposures = last_response.get('exposure_ns')
+            last_stamp = exposures[-1] if isinstance(exposures,list) and exposures else None
+        if (scale!=last_response.get('scale') or calibration!=last_response.get('calibration')
+                or str(last_exposure)!=last_stamp):
+            raise ValueError('checkpoint state contradicts its acknowledgement')
     if ready_event:
-        print(json.dumps(dict(status='ready', scale=scale, calibration=calibration, segment=segment)), file=output, flush=True)
+        event = dict(status='ready', scale=scale, calibration=calibration, segment=segment)
+        if checkpoint is not None:
+            event.update(checkpoint_generation=generation, last_committed=last_response)
+        print(json.dumps(event, allow_nan=False), file=output, flush=True)
 
     for line in iter(lambda: source.readline(MAX_LINE + 1), ''):
         if len(line) > MAX_LINE:
@@ -138,11 +188,13 @@ def serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_ns
                     raise ValueError('replacement anchor must be newer than the last accepted exposure')
                 if deadline is not None and perf_counter_ns() > deadline:
                     raise ValueError('replacement segment exceeded service deadline')
+                result = dict(batch=name, status='reset', segment=segment+1, scale=candidate[2],
+                              calibration=candidate[3], anchor_exposure_ns=str(candidate[4]),
+                              frame='first-sensor-meters')
+                if checkpoint is not None:
+                    generation = checkpoint.commit(generation, _checkpoint(candidate[0],candidate[3]), result)
                 estimator, schema, scale, calibration, last_exposure = candidate
                 segment += 1
-                result = dict(batch=name, status='reset', segment=segment, scale=scale,
-                              calibration=calibration, anchor_exposure_ns=str(last_exposure),
-                              frame='first-sensor-meters')
                 print(json.dumps(result, allow_nan=False), file=output, flush=True)
                 continue
             with _archive(_file(inbox, name), schema) as data:
@@ -150,13 +202,17 @@ def serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_ns
                 run_calibration = np.asarray(data['calibration'])
                 if run_calibration.shape or run_calibration.dtype.kind != 'U' or str(run_calibration) != calibration:
                     raise ValueError('camera stream calibration changed')
-                poses, evidence = estimator.advance(frames, data['imu_ns'], data['imu'],
+                trial = estimator if checkpoint is None else copy(estimator)
+                poses, evidence = trial.advance(frames, data['imu_ns'], data['imu'],
                                                     max_compute_ns=max_compute_ns, deadline_ns=deadline)
-            last_exposure = int(frames[-1].exposure_ns)
             result = dict(batch=name, status='accepted', scale=scale, calibration=calibration, segment=segment,
                           frame='first-sensor-meters', pose_matrices=poses.tolist(),
                           exposure_ns=[str(int(f.exposure_ns)) for f in frames],
                           inliers=evidence.inliers, pixel_rms=evidence.pixel_rms)
+            if checkpoint is not None:
+                generation = checkpoint.commit(generation, _checkpoint(trial,calibration), result)
+                estimator = trial
+            last_exposure = int(frames[-1].exposure_ns)
         except (ValueError, KeyError, OSError, EOFError, BadZipFile, CompressionError) as exc:
             result = dict(batch=name, status='rejected', reason=str(exc))
         print(json.dumps(result, allow_nan=False), file=output, flush=True)
@@ -171,6 +227,8 @@ def main():
     parser.add_argument('--ready-event', action='store_true', help='emit initialization acknowledgement')
     parser.add_argument('--allow-explicit-reset', action='store_true',
                         help='accept a reset:filename.npz request containing a new calibrated anchor')
+    parser.add_argument('--checkpoint', type=Path,
+                        help='opt in to local durable recovery; stores the last frame and pose')
     parser.add_argument('--opencv-threads', type=int, default=1)
     args = parser.parse_args()
     if args.max_compute_ms is not None and not 1 <= args.max_compute_ms <= 60000:
@@ -183,10 +241,20 @@ def main():
         parser.error('inbox must be a directory')
     import cv2
     cv2.setNumThreads(args.opencv_threads)
-    serve(args.initial, args.inbox, sys.stdin, sys.stdout, ready_event=args.ready_event,
-          allow_reset=args.allow_explicit_reset,
-          max_compute_ns=None if args.max_compute_ms is None else args.max_compute_ms*1_000_000,
-          max_service_ns=None if args.max_service_ms is None else args.max_service_ms*1_000_000)
+    options = dict(ready_event=args.ready_event, allow_reset=args.allow_explicit_reset,
+                   max_compute_ns=None if args.max_compute_ms is None else args.max_compute_ms*1_000_000,
+                   max_service_ns=None if args.max_service_ms is None else args.max_service_ms*1_000_000)
+    if args.checkpoint is None:
+        serve(args.initial, args.inbox, sys.stdin, sys.stdout, **options)
+    else:
+        if args.max_service_ms is not None:
+            parser.error('--checkpoint cannot guarantee a bounded service deadline')
+        from aerospatial_tools.camera_checkpoint import CameraCheckpoint
+        try:
+            with CameraCheckpoint(args.checkpoint) as state:
+                serve(args.initial, args.inbox, sys.stdin, sys.stdout, checkpoint=state, **options)
+        except (OSError, ValueError, EOFError, BadZipFile, CompressionError) as exc:
+            parser.exit(1, f'camera checkpoint: {exc}\n')
 
 
 if __name__ == '__main__':

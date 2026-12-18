@@ -88,6 +88,20 @@ class IncrementalCameraTests(unittest.TestCase):
             poses, _ = engine.advance(*args, max_compute_ns=100, deadline_ns=100)
         self.assertAlmostEqual(poses[0, 0, 3], .02, places=6)
 
+    def test_tracker_cannot_mutate_anchor_or_caller_frames_on_rejection(self):
+        def write_then_fail(images):
+            for im in images:
+                im[:] = 250
+            return []
+        engine = IncrementalVIO(self.k, self.frame(0), self.eye, [.2, 0, 0], np.zeros(6), write_then_fail)
+        frame = self.frame(1)
+        with self.assertRaisesRegex(ValueError, 'pixel tracks'):
+            engine.advance([frame], self.samples, self.imu)
+        np.testing.assert_array_equal(frame.image, np.ones_like(frame.image))
+        engine._track = self.track
+        result, _ = engine.advance([frame], self.samples, self.imu)
+        self.assertAlmostEqual(result[0, 0, 3], .02, places=6)
+
     def test_sparse_stereo_depth_rejects_ambiguous_and_missing_matches(self):
         rng = np.random.default_rng(18)
         left = rng.integers(0, 256, (128, 192), np.uint8)

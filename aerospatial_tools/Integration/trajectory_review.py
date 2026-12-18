@@ -1,6 +1,5 @@
 """Compare two independently aligned metric trajectories without fitting them."""
 import argparse
-from bisect import bisect_left
 import json
 import math
 from pathlib import Path
@@ -38,6 +37,24 @@ def _trajectory(document):
     return frame_id, stamps, points, timings
 
 
+def _ordered_matches(times, truth, tolerance):
+    """Linear-time maximum-cardinality monotonic matching under a fixed radius.
+
+    Match the earliest feasible remaining pair. If an optimum uses either
+    endpoint later, exchanging with this pair preserves its remaining order.
+    This prioritizes honest coverage over minimum total timestamp skew.
+    """
+    j=0
+    for time in times:
+        while j<len(truth) and truth[j]<time-tolerance:
+            j+=1
+        if j<len(truth) and truth[j]<=time+tolerance:
+            yield j
+            j+=1
+        else:
+            yield None
+
+
 def review(estimate, reference, *, max_skew_ns=0, divergence_m=.1):
     """Match distinct samples in order; an unmatched row stays explicit."""
     if type(max_skew_ns) is not int or not 0 <= max_skew_ns <= 100_000_000:
@@ -49,18 +66,11 @@ def review(estimate, reference, *, max_skew_ns=0, divergence_m=.1):
     if ef != rf:
         raise ValueError('trajectories must already share a physical frame')
     paired, errors, misses, first = [], [], [], None
-    last = -1
-    for time, point, duration in zip(times, points, latency):
-        i = bisect_left(truth, time, lo=last+1)
-        options = [j for j in (i-1, i) if last < j < len(truth)]
-        if not options:
+    for time, point, duration, chosen in zip(times, points, latency, _ordered_matches(times, truth, max_skew_ns)):
+        if chosen is None:
             misses.append(str(time))
             continue
-        chosen = min(options, key=lambda j: (abs(truth[j]-time), j))
         skew = truth[chosen]-time
-        if abs(skew) > max_skew_ns:
-            misses.append(str(time))
-            continue
         distance = math.dist(point, ground[chosen])
         row = dict(time=str(time), reference_time=str(truth[chosen]), skew_ns=skew,
                    error_m=distance, latency_ms=duration)
@@ -68,10 +78,10 @@ def review(estimate, reference, *, max_skew_ns=0, divergence_m=.1):
             first = row
         paired.append(row)
         errors.append(distance)
-        last = chosen
     ordered = sorted(errors)
     return dict(schema='aerospatial.trajectory-review/1', frame_id=ef, metric=True,
-                max_skew_ns=max_skew_ns, divergence_m=divergence_m, estimate_samples=len(times), reference_samples=len(truth),
+                matching_policy='max-coverage-ordered', max_skew_ns=max_skew_ns,
+                divergence_m=divergence_m, estimate_samples=len(times), reference_samples=len(truth),
                 matched=len(paired), unmatched_times=misses, unmatched_reference=len(truth)-len(paired),
                 coverage=len(paired)/len(times), first_divergence=first,
                 rmse_m=math.sqrt(math.fsum(e*e for e in errors)/len(errors)) if errors else None,
