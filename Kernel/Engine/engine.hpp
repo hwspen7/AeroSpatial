@@ -1,0 +1,82 @@
+#pragma once
+#include "aerospatial_runtime.h"
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace aerospatial {
+enum class Kind : uint32_t { imu = 1, position, pose, head, cue, features };
+enum class Backend { cpu, gpu, npu };
+struct Sample {
+    Kind kind{};
+    uint32_t size{};
+    std::array<double, 16> values{};
+};
+struct Stamp {
+    uint32_t stream{}, domain{};
+    uint64_t sequence{}, source_ns{}, mapped_ns{}, arrival_ns{}, uncertainty_ns{};
+};
+struct Observation {
+    Stamp stamp;
+    Sample sample;
+};
+struct Device {
+    uint32_t stream{}, domain{};
+    Kind kind{};
+    std::function<bool()> open;
+    std::function<bool(Observation&)> read; // nonblocking, false means no sample
+    std::function<void()> close;
+};
+struct Inputs {
+    const Observation& source;
+    const Sample* const* parents;
+    size_t count;
+};
+struct Module {
+    std::string name;
+    std::vector<std::string> parents;
+    std::function<bool(const Inputs&, Sample&)> process;
+    std::function<bool()> start{};
+    std::function<void()> stop{};
+    uint32_t abi = 1;
+    Backend backend = Backend::cpu;
+};
+struct Limits {
+    uint32_t workers = 2;
+    uint64_t payload_bytes = 65536;
+    uint64_t max_age_ns = 200000000, uncertainty_ns = 5000000, jump_ns = 10000000;
+    uint64_t deadline_ns = 20000000;
+};
+struct Report {
+    uint64_t completed{}, rejected{}, failed{}, busy{};
+    ASRuntimeReport latency{};
+    ASResourceReport memory{};
+};
+enum class Result { ok, stopped, invalid, clock, busy, failed, empty };
+
+// One in-flight observation, parallel independent nodes per level. A busy producer
+// gets explicit backpressure. No plugin can mutate the source or another output.
+// Hooks must not reenter the engine. All borrowed inputs expire on callback return.
+class Engine {
+public:
+    explicit Engine(Limits limits = {});
+    ~Engine();
+    Engine(const Engine&) = delete;
+    Engine& operator=(const Engine&) = delete;
+    bool attach(Device);
+    bool add(Module);
+    bool start();
+    void stop();
+    Result push(const Observation&);
+    Result poll(uint32_t stream);
+    bool latest(const std::string& node, Observation&) const;
+    Report report() const;
+    bool profile(const std::string& node, ASRuntimeReport&) const;
+private:
+    struct State;
+    std::unique_ptr<State> state;
+};
+} // namespace aerospatial
