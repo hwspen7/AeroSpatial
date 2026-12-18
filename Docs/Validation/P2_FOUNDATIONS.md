@@ -10,9 +10,16 @@ hardware acceptance or show that every P2 requirement is complete.
 | P2-03 | Join buffers can reserve their fixed numeric observation payload from the same resource governor used by the core. Full queues apply explicit backpressure; tests cover release. | One budget for process RSS, GPU, device driver pools, third-party decoders and mapping. |
 | P2-04 | Host startup backend selection can explicitly fall back to an interface-compatible CPU implementation when a GPU/NPU probe is unavailable. Tests cover failure, thrown probes, incompatible contracts and unavailable CPU. The engine does not switch an already-running task silently. | Real backend scheduling, device-specific profiling and mobile power/thermal qualification. |
 | P2-05 | A reopened metric map can estimate a read-only recovery pose from independently associated known landmarks using a robust consensus gate. An explicit calibrated camera restart starts a distinct segment and cannot rewind time. | Automatic landmark search and relocalization, submap management, long-horizon drift and field recovery. |
-| P2-06 | Camera worker handles an explicit segment reset without restarting the process or invalidating the previous state on a rejected reset. | Persisted restoration after a process crash; session discovery and retention UI. |
+| P2-06 | Camera worker supports explicit segment reset and opt-in single-session durable restoration, including an acknowledgement committed before transmission. Separate tests cover process kill, uncommitted journal, failed writes, and equivalence of recovered depth/stereo poses. | Session discovery, encrypted retention controls and recovery from a damaged volume or physically lost device. |
 | P2-07 | Relocatable CMake consumer uses the installed typed graph and join API. Existing C ABI remains unchanged; rebuild C++ clients against updated headers. | Stable C and cross-language authoring bindings for these APIs, plus a release compatibility matrix. |
 | P2-08 | The versioned trajectory report supplies coverage, first divergence, error and sample latency; Studio imports the report locally and lets users scrub unmatched/matched rows and jump to first divergence. | Live profiler, map/trajectory synchronization based on independent registration, and graph editor. |
+
+## Software acceptance vs. hardware qualification
+
+The software tests cover the listed contracts and fault cases. They can pass
+without a paired phone or aircraft. This does not promote synthetic device
+events to hardware evidence. Open software scope in the table stays open
+even if all existing tests are green.
 
 ## Host integration semantics
 
@@ -50,12 +57,29 @@ state, it may start the camera worker with `--allow-explicit-reset` and send
 reset increments `segment` and starts a distinct first-camera coordinate
 frame. A stale, late, malformed or disabled reset leaves the old segment
 untouched. Do not splice two segments as one metric trajectory without an
-independent coordinate transform. This is not automatic recovery or proof
-of pose on any physical device. `MetricMap.relocalize` can evaluate an independently
+independent coordinate transform. Software reset alone does not prove a physical-device pose. `MetricMap.relocalize` can evaluate an independently
 associated metric landmark set against a reopened map without writing poses
 or landmarks. In a fusion-reviewed map it uses confirmed landmarks only. Test
 results require robust spatial consensus and an unchanged revision; they do
 not establish that descriptor candidates were correctly identified in the field.
+
+### Optional recoverable camera session
+
+Start the same trusted local worker with `--checkpoint private/session.sqlite3
+--ready-event` and use a different checkpoint for each independent capture.
+If a committed checkpoint exists, it replaces `initial.npz` at startup and the
+ready event includes `checkpoint_generation` and `last_committed` so the host
+can reconcile a reply lost after the durable commit. Do not resend old
+requests to recover their replies; the last committed reply is the recovery
+record, and old exposures still reject. A failed write does not replace the
+in-memory state. A stale concurrent writer must restart. The worker rejects a
+corrupt or foreign SQLite file instead of falling back to a new origin.
+This option stores the last anchor imagery, calibration and pose in a private
+local file, not encrypted by this tool. Keep it in an access-controlled
+directory and apply your usual retention policy. The database is not an
+archive of all images. Do not enable it on network filesystems. Filesystem
+flush latency is not bounded, so the CLI rejects combining this option
+with `--max-service-ms`; compute budgeting can still be enabled.
 
 For already-aligned metric poses, put the independently established common
 physical frame ID in each JSON's `shared_frame_id`, then run:
@@ -67,6 +91,9 @@ python -m aerospatial_tools.trajectory_review estimate.json reference.json --max
 Each pose uses integer nanoseconds encoded as a decimal string in `time`,
 an `xyz` triple in metres, and optionally a nonnegative `latency_ms`.
 Unmatched measurements are not hidden by interpolation or reference reuse.
+For nonzero skew tolerance the earliest feasible ordered pair maximizes
+coverage rather than minimizing timestamp skew. A skew value is returned for
+every matched pair.
 No implicit registration, rescaling or time shift is performed. In
 `Studio/index.html`, select **Open review report** to load the JSON. The plot
 uses sample order, not uniform clock intervals; individual rows show the exact

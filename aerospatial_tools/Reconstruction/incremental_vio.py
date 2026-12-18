@@ -128,7 +128,9 @@ class IncrementalVIO:
             if (right.image.shape != left.image.shape or right.receipt_ns <= left.receipt_ns
                     or right.exposure_ns - left.exposure_ns <= left.uncertainty_ns + right.uncertainty_ns):
                 raise ValueError('frame shape, ordering or clock uncertainty changed')
-        uv = np.asarray(self._track([f.image for f in batch]), dtype=float)
+        # The tracking extension is not allowed to rewrite an accepted anchor,
+        # even if it mutates its inputs before returning an invalid result.
+        uv = np.asarray(self._track([f.image.copy() for f in batch]), dtype=float)
         if uv.ndim != 3 or uv.shape[0] != len(batch) or uv.shape[-1] != 2 or not np.isfinite(uv).all():
             raise ValueError('invalid pixel tracks')
         if uv.shape[1] > 256:
@@ -154,12 +156,11 @@ class IncrementalVIO:
                 or not np.isfinite(result.bias).all() or not np.isfinite(result.pixel_rms)):
             raise ValueError('non-finite estimated state')
         anchor = self._retain(batch[-1])
+        body, velocity, bias = (result.bodies[-1].copy(), result.velocities[-1].copy(), result.bias.copy())
         completed = perf_counter_ns()
         if max_compute_ns is not None and completed - started > max_compute_ns:
             raise ValueError('pose batch exceeded compute budget')
         if deadline_ns is not None and completed > deadline_ns:
             raise ValueError('pose batch exceeded service deadline')
-        self._body, self._velocity, self._bias = (result.bodies[-1].copy(),
-                                                 result.velocities[-1].copy(), result.bias.copy())
-        self._anchor = anchor
+        self._body, self._velocity, self._bias, self._anchor = body, velocity, bias, anchor
         return poses, result

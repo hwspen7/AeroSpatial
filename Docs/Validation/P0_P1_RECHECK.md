@@ -1,6 +1,6 @@
 # Engine regression register
 
-This register uses the 24 issue IDs from the review of `1e7b02f`. The checks below cover software behavior. The device rows require independent observations before any physical qualification. Experimental pitch remains disabled in ordinary builds.
+This register uses the 24 issue IDs from the review of `1e7b02f`. The checks below cover software behavior. Software and physical qualification are scored separately: device-related software checks can pass without physical sign-off. Experimental pitch remains disabled in ordinary builds.
 
 | ID | Enforced behavior | Reproduction or regression |
 |---|---|---|
@@ -84,7 +84,7 @@ Every frame batch contains `receipt_ns`, `exposure_ns`, `uncertainty_ns`,
 the same calibration ID and bracketing `imu_ns` and `imu` arrays. The worker
 uses caller-provided aligned depth, not monocular scale guesses. The interface
 is local and intended for trusted calibrated producers, not arbitrary uploads.
-A rejection leaves the previous anchor available for retry. The worker validates the NPZ schema, expanded size (256 MiB per archive) and ndarray storage lengths before allocating arrays. A malformed batch or overlong request does not close the worker.
+A rejection leaves the previous anchor available for retry, even if a tracking callback has overwritten the images it was handed before returning an invalid result. The worker validates the NPZ schema, expanded size (256 MiB per archive) and ndarray storage lengths before allocating arrays. A malformed batch or overlong request does not close the worker.
 
 The pose-only worker can alternatively use a rectified stereo pair instead of
 `depth_m`. Both initialization and frame batches then include `right_luma`,
