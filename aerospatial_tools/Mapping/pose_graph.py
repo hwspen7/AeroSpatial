@@ -85,8 +85,19 @@ class PoseGraph:
                 values.extend((predicted_t - edge.translation_first_m) / edge.translation_std_m)
                 values.extend(error_r / edge.rotation_std_radians)
             return np.asarray(values)
+        sparsity = None
+        if len(names) > 12:
+            from scipy.sparse import lil_matrix
+            offsets = {name: (i-1)*6 for i, name in enumerate(names)}
+            sparsity = lil_matrix((6*len(self.edges), 6*(len(names)-1)), dtype=int)
+            for i, edge in enumerate(self.edges):
+                for name in (edge.first, edge.second):
+                    col = offsets[name]
+                    if col >= 0:
+                        sparsity[6*i:6*i+6, col:col+6] = 1
+            sparsity = sparsity.tocsr()
         opt = least_squares(residual, estimate[1:].ravel(), loss='huber', f_scale=huber_scale,
-                            max_nfev=maximum_iterations)
+                            max_nfev=maximum_iterations, jac_sparsity=sparsity)
         x = np.concatenate([estimate[:1], opt.x.reshape(-1, 6)], axis=0)
         final = {name: (tuple(p[:3]), tuple(p[3:])) for name, p in zip(names, x)}
         return GraphSolution(final, float(np.sqrt(np.mean(residual(opt.x)**2))),
