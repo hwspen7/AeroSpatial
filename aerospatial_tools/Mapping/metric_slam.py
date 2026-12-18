@@ -248,6 +248,24 @@ class MetricMap:
             raise ValueError('insufficient relocalization consensus')
         return Registration(time_ns,rotation,position,inliers,len(order)-inliers,0,rms)
 
+    def relocalize_features(self, time_ns, points, descriptors, *, calibration, bounds=None):
+        """Recover a read-only metric pose from descriptor-bearing local 3D points.
+
+        In reviewed maps only independently confirmed observations are eligible.
+        A host may narrow the search using externally trusted world-frame bounds;
+        omitting bounds considers the whole map or refuses an over-capacity set.
+        This function never writes map data or changes the live tracker.
+        """
+        from aerospatial_tools.landmark_search import recover_features
+        return recover_features(self.db,time_ns,points,descriptors,calibration=calibration,
+                                bounds=bounds,tolerance=self.tolerance)
+
+    def relocalize_rgbd(self, time_ns, gray, depth_m, intrinsics, *, calibration, bounds=None):
+        """Recover a read-only pose from a calibrated aligned grayscale/depth pair."""
+        from aerospatial_tools.landmark_search import rgbd_features
+        points, descriptors=rgbd_features(gray,depth_m,intrinsics)
+        return self.relocalize_features(time_ns,points,descriptors,calibration=calibration,bounds=bounds)
+
     def _version(self):
         return self.db.total_changes, self.db.execute('PRAGMA data_version').fetchone()[0]
 
@@ -336,19 +354,14 @@ class MetricMap:
     def rgbd(self, time_ns, gray, depth_m, intrinsics):
         """Associate ORB descriptors with stored points using mutual Hamming matches."""
         import cv2
-        if (type(gray) is not np.ndarray or gray.ndim != 2 or gray.dtype != np.uint8 or
-                not 1 <= gray.size <= 4096*2160 or type(depth_m) is not np.ndarray or
-                depth_m.shape != gray.shape or depth_m.dtype.kind != 'f'):
-            raise ValueError('aligned grayscale and metric depth required')
-        fx, fy, cx, cy = intrinsics
-        if not all(math.isfinite(x) for x in intrinsics) or min(fx, fy) <= 0:
-            raise ValueError('invalid pinhole calibration')
-        keys, features = cv2.ORB_create(nfeatures=768).detectAndCompute(gray, None)
-        if features is None:
-            raise ValueError('no descriptors')
+        from aerospatial_tools.landmark_search import rgbd_features
+        xyz, features=rgbd_features(gray,depth_m,intrinsics)
         table = 'confirmed_points' if self.reviewing else 'metric_points'
-        reference = self.db.execute(f'SELECT id,descriptor FROM {table} WHERE descriptor IS NOT NULL '
+        reference = self.db.execute("SELECT id,CASE WHEN typeof(descriptor)='blob' AND length(descriptor)=32 "
+                                    f"THEN descriptor END FROM {table} WHERE descriptor IS NOT NULL "
                                     'ORDER BY hits DESC,last_ns DESC,id LIMIT 8192').fetchall()
+        if any(row[1] is None for row in reference):
+            raise ValueError('invalid stored tracking descriptor')
         matches = {}
         if reference:
             train = np.frombuffer(b''.join(row[1] for row in reference), dtype=np.uint8).reshape(-1, 32)
@@ -356,13 +369,9 @@ class MetricMap:
                 if match.distance <= 40:
                     matches[match.queryIdx] = reference[match.trainIdx][0]
         points, descriptors = {}, {}
-        for index, key in enumerate(keys):
-            x, y = key.pt
-            z = float(depth_m[round(y), round(x)])
-            if not .05 <= z <= 100:
-                continue
+        for index, point in enumerate(xyz):
             name = matches.get(index, f'rgbd-{time_ns}-{index}')
-            points[name] = ((x-cx)*z/fx, (y-cy)*z/fy, z)
+            points[name] = point
             descriptors[name] = features[index].tobytes()
         return self.observe(time_ns, points, descriptors=descriptors)
 

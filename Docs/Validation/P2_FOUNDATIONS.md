@@ -9,7 +9,7 @@ hardware acceptance or show that every P2 requirement is complete.
 | P2-02 | Opt-in typed source and parent/output edges: kind, component count, units, frame ID, and version. Startup rejects mismatches; runtime rejects a broken producer. A versioned graph manifest canonicalizes source/route order and resolves typed modules by host registry name and version. Test covers real push/poll, startup rollback, maximum-size DAG and invalid configuration. | The C/Python/Swift relay registry supports portable authoring; arbitrary native factories and graphical authoring remain host-side or open. No implicit unit conversion. |
 | P2-03 | Join buffers can reserve their fixed numeric observation payload from the same resource governor used by the core. Full queues apply explicit backpressure; tests cover release. | One budget for process RSS, GPU, device driver pools, third-party decoders and mapping. |
 | P2-04 | Host startup backend selection can explicitly fall back to an interface-compatible CPU implementation when a GPU/NPU probe is unavailable. Tests cover failure, thrown probes, incompatible contracts and unavailable CPU. The engine does not switch an already-running task silently. | Real backend scheduling, device-specific profiling and mobile power/thermal qualification. |
-| P2-05 | A reopened metric map can estimate a read-only recovery pose from independently associated known landmarks using a robust consensus gate. An explicit calibrated camera restart starts a distinct segment and cannot rewind time. | Automatic landmark search and relocalization, submap management, long-horizon drift and field recovery. |
+| P2-05 | A reopened map supports known-landmark recovery and automatic read-only RGB-D descriptor search, rejecting aliases and unsafe geometric matches; an explicit camera restart starts a distinct segment. | Automatic submap creation and cross-session management, field accuracy, and wiring candidate recovery into live acquisition. |
 | P2-06 | Camera worker supports explicit segment reset and opt-in single-session durable restoration, including an acknowledgement committed before transmission. Separate tests cover process kill, uncommitted journal, failed writes, and equivalence of recovered depth/stereo poses. | Session discovery, encrypted retention controls and recovery from a damaged volume or physically lost device. |
 | P2-07 | Relocatable CMake consumer loads a manifest using the installed typed graph and join API. Additive C ABI 1.3 graph feature, an installed pure-C consumer, Python ctypes wrapper and a Swift facade; older C entry points are unchanged. | Exposing interpolation and custom registry factories across languages, plus distribution and a released-binary compatibility matrix. |
 | P2-08 | The versioned trajectory report supplies coverage, first divergence, error and sample latency; Studio imports the report locally and lets users scrub unmatched/matched rows and jump to first divergence. | Live profiler, map/trajectory synchronization based on independent registration, and graph editor. |
@@ -107,6 +107,33 @@ associated metric landmark set against a reopened map without writing poses
 or landmarks. In a fusion-reviewed map it uses confirmed landmarks only. Test
 results require robust spatial consensus and an unchanged revision; they do
 not establish that descriptor candidates were correctly identified in the field.
+
+### Offline automatic relocalization
+
+```sh
+python -m aerospatial_tools.landmark_search map.sqlite3 observation.npz \
+   --calibration rig-id --time-ns 123456789000
+```
+
+The archive contains numeric `luma` (uint8 grayscale), `depth_m` (aligned
+floating optical-axis depth in metres), and `intrinsics` (fx, fy, cx, cy for
+the same undistorted frame). The command opens the map read-only and returns a
+candidate 6-DoF transform in the map's original first-sensor frame. It does
+not insert a pose, accept pending landmarks, or reset a live tracker. The
+host API also accepts depth-valid 3D points with ORB descriptors.
+Revisited landmarks require at least two observations; if the map has fusion
+review, only confirmed landmarks qualify. Descriptor association requires a
+unique mutual match with a distance margin in both directions. Geometric
+verification requires robust consensus and support on two metric axes. A
+concurrent map revision invalidates the candidate.
+
+Global search refuses more than 8,192 eligible reference descriptors rather
+than silently excluding possible duplicates. A caller with independent world
+bounds may supply `--bounds X0 Y0 Z0 X1 Y1 Z1`; do not use unverified bounds to
+force a match. The software tests cover rotated/translated scenes, similar
+false matches, repeated visual words, partial occlusion with real ORB
+extraction on generated images and capacity, not field drift or a guarantee
+against visually and geometrically indistinguishable locations.
 
 ### Optional recoverable camera session
 
