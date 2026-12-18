@@ -1,0 +1,29 @@
+# Ordered remediation register
+
+Baseline: development commit `cbc4ed1`. ID order is the project owner's
+execution order. A passing test must name its scope; simulator results are
+not evidence that a physical device or damaged volume passed.
+
+| ID | State | Evidence and remaining work |
+|---|---|---|
+| P0-01 to P0-05 | Existing software regressions | [Individual contracts and commands](P0_P1_RECHECK.md); rerun the full suite on every change. |
+| P1-01 to P1-19 | Existing software regressions | [Individual contracts and commands](P0_P1_RECHECK.md); keep replay evidence separate from live hardware. |
+| P2-06 | Preview, migration and intact-backup restoration implemented; CI required | Source: camera_sessions, camera_retention and camera_transfer. Use `python -m unittest ToolkitTests.DeveloperContracts.test_p2_camera_retention ToolkitTests.Storage.test_p2_camera_transfer -v` (11 tests). Results verify non-destructive preview, exact snapshot, wrong-key refusal, no overwrite, resume parity and simulated damaged-primary recovery from an intact encrypted copy. Approved automated deletion is disabled; maintain a separately verified backup/key. A truly unreadable device with no verified copy is not software-recoverable. |
+| P2-01 | Code gap, next | [Timing contracts](P2_FOUNDATIONS.md): native join supports nearest-once and linear IMU bracketing. A low-rate passive position stream lacks a bounded causal policy; production sources also need explicit mapped-clock provenance and a clear mapper-to-join handoff. Do not infer camera exposure from host receipt. |
+| P2-02 | Code gap | Host registry integration and visual graph authoring. |
+| P2-03 | Code gap | Process/accelerator/decoder/inference/map budget coverage beyond currently charged buffers. |
+| P2-04 | Code gap plus device-only validation | Real backend scheduling; hardware performance, power and thermal evidence. |
+| P2-05 | Code gap | Inspect the source and [foundations](P2_FOUNDATIONS.md) before changes; distinguish offline map operations from live tracker integration. |
+| P2-07 | Code gap | Multi-language interpolation and registry, distribution and binary compatibility. |
+| P2-08 | Code gap | Live profiling, map/trajectory linkage and graph authoring. |
+| H-01 | Awaiting physical acceptance | DJI connection, video/telemetry continuity and recovery. |
+| H-02 | Awaiting physical acceptance | Independent trajectory truth from a synchronized rig. |
+| H-03 | Awaiting physical acceptance | Real NVIDIA/Apple accelerators. |
+| H-04 | Awaiting physical acceptance | AirPods drift, reconnect and listening. |
+| H-05 | Awaiting physical acceptance | Independent civilian device validation; no actuating hardware test assumed. |
+| H-06 | Awaiting physical acceptance | iPhone runtime, heat, endurance, storage and interruptions. |
+
+P2-06 acceptance output before publishing: full Python suite `Ran 268 tests ... OK`; Linux CTest `100% tests passed out of 41`; independent software audit `50 passed / 0 failed`. GitHub Foundation and iOS reports are separate acceptance evidence.
+
+Use `git log --grep='P2-06:'` to locate the acceptance commit. The subsequent
+items remain marked open until their own tests and evidence exist.
