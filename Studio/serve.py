@@ -9,6 +9,16 @@ import re
 import stat
 import time
 
+try:
+    from .device_diagnostics import DeviceConsole, MARKER
+except ImportError:
+    if __package__:
+        raise
+    if __name__ == '__main__':
+        from device_diagnostics import DeviceConsole, MARKER
+    else:
+        from Studio.device_diagnostics import DeviceConsole, MARKER
+
 TAIL_LIMIT=256*1024
 WEB_ROOT=Path(__file__).resolve().parent
 
@@ -22,7 +32,7 @@ def _unique_fields(pairs):
     return result
 
 
-def _latest_json_line(path):
+def _latest_json_line(path, *, marker=None):
     if path is None:
         return 'unavailable',None,None
     try:
@@ -44,7 +54,17 @@ def _latest_json_line(path):
         rows=data.splitlines()
         if start and len(rows)<2:
             return 'invalid',None,None
-        event=json.loads(rows[-1],object_pairs_hook=_unique_fields)
+        if marker is None:
+            line=rows[-1]
+        else:
+            if start:
+                rows=rows[1:]  # The bounded tail can start midway through a record.
+            line=next((row.split(marker,1)[1] for row in reversed(rows) if marker in row),None)
+            if line is None:
+                return 'waiting',None,None
+            if len(line)>4096:
+                return 'invalid',None,None
+        event=json.loads(line,object_pairs_hook=_unique_fields)
         if not isinstance(event,dict):
             return 'invalid',None,None
         age=time.time_ns()-observed.st_mtime_ns
@@ -162,11 +182,13 @@ def _committed_camera(path, checkpoint, key):
         return dict(schema=schema,state='unavailable')
 
 
-def listen(path, *, graph_log=None, checkpoint=None, checkpoint_key=None, port=8765, stale_after=3.):
+def listen(path, *, graph_log=None, device_log=None, checkpoint=None, checkpoint_key=None, port=8765, stale_after=3.):
     if not math.isfinite(stale_after) or not .25<=stale_after<=60:
         raise ValueError('stale interval must be between .25 and 60 seconds')
     path=Path(path) if path is not None else None
     graph_log=Path(graph_log) if graph_log is not None else None
+    device_log=Path(device_log) if device_log is not None else None
+    target=DeviceConsole()
     checkpoint=Path(checkpoint) if checkpoint is not None else None
     if (checkpoint is not None and path is None or
             checkpoint_key is not None and checkpoint is None):
@@ -195,6 +217,10 @@ def listen(path, *, graph_log=None, checkpoint=None, checkpoint_key=None, port=8
                 kind='application/json'
             elif self.path=='/api/graph-profile':
                 body=json.dumps(_graph_snapshot(graph_log,stale_after),allow_nan=False).encode()
+                kind='application/json'
+            elif self.path=='/api/device-diagnostics':
+                state,event,_=_latest_json_line(device_log,marker=MARKER)
+                body=json.dumps(target.update(state,event,stale_after),allow_nan=False).encode()
                 kind='application/json'
             elif self.path=='/api/committed-camera':
                 if self.headers.get_all('X-AeroSpatial-Studio')!=['checkpoint-review']:
@@ -230,19 +256,20 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('camera_log',type=Path,nargs='?',help='local NDJSON replies from the camera worker')
     parser.add_argument('--graph-log',type=Path,help='local NDJSON snapshots from the native graph profiler')
+    parser.add_argument('--device-log',type=Path,help='opt-in native target console diagnostics log')
     parser.add_argument('--checkpoint',type=Path,help='verify the latest reply against a private checkpoint (read-only)')
     parser.add_argument('--checkpoint-key-file',type=Path,help='private key for the selected encrypted checkpoint')
     parser.add_argument('--port',type=int,default=8765)
     parser.add_argument('--stale-after',type=float,default=3.)
     args=parser.parse_args()
-    if args.camera_log is None and args.graph_log is None:
-        parser.error('provide a camera log, a graph log, or both')
+    if args.camera_log is None and args.graph_log is None and args.device_log is None:
+        parser.error('provide a camera, graph, or target device diagnostics log')
     try:
         key=None
         if args.checkpoint_key_file is not None:
             from aerospatial_tools.checkpoint_crypto import read_key_file
             key=read_key_file(args.checkpoint_key_file)
-        with listen(args.camera_log,graph_log=args.graph_log,checkpoint=args.checkpoint,
+        with listen(args.camera_log,graph_log=args.graph_log,device_log=args.device_log,checkpoint=args.checkpoint,
                     checkpoint_key=key,port=args.port,stale_after=args.stale_after) as server:
             print(f'http://127.0.0.1:{server.server_port}/',flush=True)
             server.serve_forever()

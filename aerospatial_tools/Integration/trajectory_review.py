@@ -103,6 +103,15 @@ def _read(path):
     return json.loads(_read_bytes(path))
 
 
+def _map_document(scene):
+    if (not isinstance(scene,dict) or type(scene.get('schema')) is not int or scene['schema']!=1
+            or scene.get('frame')!='first-sensor-meters' or scene.get('synthetic') is True
+            or not isinstance(scene.get('points'),list) or not scene['points']
+            or not isinstance(scene.get('trajectory'),list) or not 1<=len(scene['trajectory'])<=10_000):
+        raise ValueError('an exported metric map is required')
+    return scene
+
+
 def review_map(scene_path, reference, *, frame_id, max_skew_ns=0, divergence_m=.1):
     """Bind a review of an exported trajectory to the exact map bytes.
 
@@ -111,12 +120,7 @@ def review_map(scene_path, reference, *, frame_id, max_skew_ns=0, divergence_m=.
     the external registration or any reference geometry.
     """
     content=_read_bytes(Path(scene_path))
-    scene=json.loads(content)
-    if (not isinstance(scene,dict) or type(scene.get('schema')) is not int or scene['schema']!=1
-            or scene.get('frame')!='first-sensor-meters' or scene.get('synthetic') is True
-            or not isinstance(scene.get('points'),list) or not scene['points']
-            or not isinstance(scene.get('trajectory'),list) or not 1<=len(scene['trajectory'])<=10_000):
-        raise ValueError('an exported metric map is required')
+    scene=_map_document(json.loads(content))
     result=review(dict(metric=True,shared_frame_id=frame_id,trajectory=scene['trajectory']),reference,
                   max_skew_ns=max_skew_ns,divergence_m=divergence_m)
     result['map_export_sha256']=sha256(content).hexdigest()
@@ -128,16 +132,25 @@ def main():
     parser.add_argument('estimate',type=Path)
     parser.add_argument('reference',type=Path)
     parser.add_argument('--map-frame-id',help='first input is an exported map; reference is already in this frame')
-    parser.add_argument('--max-skew-ns',type=int,default=0)
+    parser.add_argument('--registration',type=Path,help='verify independent surveyed spatial and clock calibration')
+    parser.add_argument('--max-skew-ns',type=int)
     parser.add_argument('--divergence-m',type=float,default=.1)
     args=parser.parse_args()
     try:
-        reference=_read(args.reference)
-        options=dict(max_skew_ns=args.max_skew_ns,divergence_m=args.divergence_m)
-        if args.map_frame_id is None:
-            result=review(_read(args.estimate),reference,**options)
+        if args.registration is not None:
+            if args.map_frame_id is not None:
+                raise ValueError('registered review takes the frame identity from the calibration manifest')
+            from aerospatial_tools.reference_alignment import review_registered_export
+            result=review_registered_export(args.estimate,args.reference,args.registration,
+                max_skew_ns=args.max_skew_ns,divergence_m=args.divergence_m)
         else:
-            result=review_map(args.estimate,reference,frame_id=args.map_frame_id,**options)
+            reference=_read(args.reference)
+            options=dict(max_skew_ns=0 if args.max_skew_ns is None else args.max_skew_ns,
+                         divergence_m=args.divergence_m)
+            if args.map_frame_id is None:
+                result=review(_read(args.estimate),reference,**options)
+            else:
+                result=review_map(args.estimate,reference,frame_id=args.map_frame_id,**options)
     except (ValueError, OSError) as exc:
         parser.error(str(exc))
     print(json.dumps(result,allow_nan=False,indent=2))

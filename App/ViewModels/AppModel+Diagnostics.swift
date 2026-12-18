@@ -1,7 +1,48 @@
 import Foundation
+import OSLog
+import AeroSpatialCore
 
 @MainActor
 extension AppModel {
+    /// Independently sampled, opt-in local console observations. No worker
+    /// commands, image payload, coordinates, keys, or device identifier.
+    func toggleStudioDiagnostics() {
+        if studioDiagnosticsEnabled {
+            studioDiagnosticsTask?.cancel()
+            studioDiagnosticsTask = nil
+            studioDiagnosticsEnabled = false
+            return
+        }
+        let logger = Logger(subsystem: "AeroSpatial", category: "StudioDiagnostics")
+        studioDiagnosticsEnabled = true
+        studioDiagnosticsTask = Task { [weak self] in
+            var sequence: UInt64 = 0
+            var stream = UUID().uuidString.lowercased()
+            var priorSimulation: Bool?
+            while !Task.isCancelled {
+                guard let self else { return }
+                let snapshot = self.videoDecoder.snapshot()
+                let simulation = self.mode == .simulation
+                if let priorSimulation, priorSimulation != simulation {
+                    stream = UUID().uuidString.lowercased()
+                    sequence = 0
+                }
+                priorSimulation = simulation
+                sequence += 1
+                let observation = StudioDeviceDiagnostic(stream: stream, sequence: sequence,
+                    wallMilliseconds: UInt64(max(0, Date().timeIntervalSince1970 * 1_000)),
+                    uptimeNanoseconds: DispatchTime.now().uptimeNanoseconds,
+                    source: simulation ? .simulation : .deviceAdapter,
+                    connected: !simulation && self.aircraft.connected,
+                    decodedFrames: snapshot.decoded, callbackFailures: snapshot.callbackFailures,
+                    thermalLevel: ProcessInfo.processInfo.thermalState.rawValue)
+                if let line = try? observation.wireLine() { logger.notice("\(line, privacy: .public)") }
+                do { try await Task.sleep(for: .seconds(1)) }
+                catch { return }
+            }
+        }
+    }
+
     func sessionVideoCounters() -> [UInt64] {
         let accepted = decodedFrameEvidence.snapshot().accepted
         let decode = videoDecoder.snapshot()
