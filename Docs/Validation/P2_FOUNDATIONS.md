@@ -564,3 +564,22 @@ to be very close. The result contains no raw feature descriptors and grants no
 tracking or reset authorization. Source maps and catalog remain untouched.
 Cross-session live acceptance and online map updates still require their own
 verified estimator continuity, bootstrap and authorization policy.
+
+### Installed binary continuity matrix
+
+The `Installed SDK compatibility matrix` workflow builds pinned ABI 1.4
+source and the exact current revision separately on Linux, Windows and macOS.
+On each runner it builds one independent executable against the older SDK
+headers, without linking to either artifact at build time. The same executable
+then opens each **explicit absolute library path**, checks the actual reported
+ABI, and exercises old typed C graph operations on both. The Python
+feature gate runs independently against each installed library, preserving the
+older behavior when newer features are unavailable. Logs report the source
+revisions, selected artifacts and digests. This is an installed development
+build matrix, not a release or a claim about untested platform jobs.
+
+When a specific trusted release artifact is available, point
+`Scripts/qualify-sdk-abi.py --install-tree MINOR PREFIX` at its extracted
+installation, or use `--artifact MINOR LIBRARY` with the exact file.
+Do not load untrusted binaries. The SDK version alias must stay inside the
+declared install directory when using `--install-tree`.
