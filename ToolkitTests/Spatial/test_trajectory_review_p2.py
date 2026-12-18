@@ -12,6 +12,8 @@ class TrajectoryReviewTests(unittest.TestCase):
         observed=trace([11,21,31,41],[0.,.2,0.,0.],latency_ms=7.)
         truth=trace([11,21,35,41],[0.,0.,0.,0.])
         result=review(observed,truth,divergence_m=.1)
+        self.assertEqual(result['schema'],'aerospatial.trajectory-review/1')
+        self.assertEqual((result['max_skew_ns'],result['divergence_m']),(0,.1))
         self.assertEqual(result['matched'],3)
         self.assertEqual(result['unmatched_times'],['31'])
         self.assertEqual(result['unmatched_reference'],1)

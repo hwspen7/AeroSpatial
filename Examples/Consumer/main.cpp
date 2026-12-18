@@ -28,6 +28,17 @@ int main() {
     const auto& v = result.sample.values;
     if (result.sample.kind != Kind::cue || result.sample.size != 3 ||
         !(std::abs(v[0]-90) < 1e-8 && std::abs(v[1]-45) < 1e-8)) return 4;
+    const PortSchema imu{Kind::imu,6,SignalUnit::specific_force_and_rate,4,1};
+    TemporalJoin different_rates({{1,AS_CLOCK_IPHONE,head},{3,AS_CLOCK_IPHONE,imu,JoinPolicy::linear_imu}},
+                                 JoinLimits{4,9,10,200});
+    Observation before{{3,AS_CLOCK_IPHONE,1,996,996,1010,1},{Kind::imu,6,{1,2,3,4,5,6}}};
+    Observation after{{3,AS_CLOCK_IPHONE,2,1004,1004,1010,1},{Kind::imu,6,{3,4,5,6,7,8}}};
+    if (different_rates.push(before,imu,9)!=JoinOffer::accepted ||
+        different_rates.push(after,imu,9)!=JoinOffer::accepted ||
+        different_rates.push(measured,head,9)!=JoinOffer::accepted ||
+        different_rates.next(1010,pair)!=JoinNext::joined || !pair.interpolated[1] ||
+        pair.observations[1].stamp.mapped_ns!=996 || pair.interpolated[1]->upper.stamp.mapped_ns!=1004 ||
+        pair.interpolated[1]->at_anchor.values[0]!=2) return 5;
     std::cout << "ABI " << abi.major << "." << abi.minor << " cue " << v[0] << " " << v[1] << "\n";
     engine.stop();
     return 0;

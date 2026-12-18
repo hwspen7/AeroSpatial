@@ -19,6 +19,9 @@ h2{margin:0 0 12px;color:var(--dim);font-size:11px;letter-spacing:1.6px;text-tra
 strong{display:block;color:#fff;font:500 29px ui-monospace,monospace;margin:12px 0 20px}hr{border:0;border-bottom:1px solid var(--line);margin:22px 0}
 dl{display:grid;grid-template-columns:1fr auto;gap:12px;margin:0}dt,p{color:var(--dim)}dd{margin:0;font-family:ui-monospace,monospace}
 p{font-size:12px;line-height:1.6}label{display:flex;align-items:center;gap:8px;margin:9px 0}#details{word-break:break-word}#edit input{width:100%;margin-bottom:8px}#error{color:#ffb79c}
+#review-chart{position:static;width:100%;height:84px;cursor:default;touch-action:auto;display:block;margin:9px 0}
+#review-name,#review-row{overflow-wrap:anywhere}#review-controls{display:flex;gap:8px;flex-wrap:wrap}
+#review-controls input{width:100%}#review-error{color:#ffb79c}
 @media(max-width:760px){main{display:block}section{height:55dvh;min-height:310px}aside{border-top:1px solid var(--line)}header{padding:14px}header small{width:100%}}
 </style>
 <header><b>AeroSpatial <span>Studio</span></b><small id="source">Synthetic scene · local only</small>
@@ -37,6 +40,16 @@ p{font-size:12px;line-height:1.6}label{display:flex;align-items:center;gap:8px;m
 <label><input type="checkbox" id="confirmed"> Seen at least twice</label><hr>
 <h2>Annotation editor</h2><p id="details">Select a landmark to edit its label.</p>
 <form id="edit" hidden><input id="label" type="text" maxlength="80" aria-label="Landmark label"><button>Apply label</button></form>
+<hr><h2>Trajectory diagnostics</h2>
+<input id="review-file" type="file" accept=".json" hidden><button id="review-open">Open review report</button>
+<p id="review-error" role="alert"></p>
+<div id="review-panel" hidden>
+<p id="review-name"></p><p id="review-summary"></p>
+<canvas id="review-chart" aria-label="Trajectory error plot; orange marks an outlier, gray marks no reference."></canvas>
+<div id="review-controls"><input id="review-step" aria-label="Review sample" type="range" min="0" value="0">
+<button id="review-first">First divergence</button></div>
+<p id="review-row" aria-live="polite"></p></div>
+<p>Review reports are compared in their own shared frame. Importing a report does not align or change the loaded map.</p>
 <p id="error" role="alert"></p><p>Coordinates use the first sensor frame in meters. Replay shows the final landmark estimates from their first observation onward. Edits affect the exported copy only.</p></aside></main>
 <script>
 'use strict';
@@ -133,7 +146,90 @@ $('save').onclick=()=>{
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(scene)],{type:'application/json'}));
   a.download='scene.annotated.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
 };
-window.addEventListener('resize',draw);
+let reviewData, reviewLoad=0;
+const reviewTime=v=>stamp(v)&&BigInt(v)<(1n<<63n);
+const reviewCount=v=>Number.isSafeInteger(v)&&v>=0&&v<=200000;
+const between=(v,a,b)=>Number.isFinite(v)&&a<=v&&v<=b;
+function reviewReport(d){
+  if(d?.schema!=='aerospatial.trajectory-review/1'||d.metric!==true||
+     typeof d.frame_id!=='string'||!d.frame_id.trim()||d.frame_id.length>128||
+     ![d.matched,d.unmatched_reference,d.estimate_samples,d.reference_samples].every(reviewCount)||
+     !d.estimate_samples||!d.reference_samples||d.matched+d.unmatched_reference!==d.reference_samples||
+     !Array.isArray(d.pairs)||d.pairs.length!==d.matched||!Array.isArray(d.unmatched_times)||
+     d.matched+d.unmatched_times.length!==d.estimate_samples||
+     !Number.isSafeInteger(d.max_skew_ns)||!between(d.max_skew_ns,0,100000000)||
+     !between(d.divergence_m,Number.MIN_VALUE,100000))throw Error('Unsupported or invalid review report.');
+  let previous=0n, reference=0n, miss=0n, i=0, j=0, first=-1, peak=d.divergence_m;
+  for (const p of d.pairs){
+    if(!reviewTime(p?.time)||!reviewTime(p.reference_time)||
+       BigInt(p.time)<=previous||BigInt(p.reference_time)<=reference||
+       !Number.isSafeInteger(p.skew_ns)||Math.abs(p.skew_ns)>d.max_skew_ns||
+       BigInt(p.reference_time)-BigInt(p.time)!==BigInt(p.skew_ns)||
+       !between(p.error_m,0,35000000)||(p.latency_ms!==null&&!between(p.latency_ms,0,60000)))
+      throw Error('Invalid matched row.');
+    previous=BigInt(p.time);reference=BigInt(p.reference_time);
+    peak=Math.max(peak,p.error_m);
+  }
+  for(const t of d.unmatched_times){
+    if(!reviewTime(t)||BigInt(t)<=miss)throw Error('Invalid unmatched timeline.');
+    miss=BigInt(t);
+  }
+  const rows=[];
+  while(i<d.pairs.length||j<d.unmatched_times.length){
+    const p=d.pairs[i], t=d.unmatched_times[j];
+    if(p?.time===t)throw Error('A sample cannot be both matched and unmatched.');
+    if(!p||(t!==undefined&&BigInt(t)<BigInt(p.time))){rows.push({time:t});j++}
+    else{
+      if(first<0&&p.error_m>d.divergence_m)first=rows.length;
+      rows.push(p);i++;
+    }
+  }
+  return {rows,first,peak,threshold:d.divergence_m,matched:d.matched,frame:d.frame_id};
+}
+function reviewRow(){
+  const row=reviewData.rows[Number($('review-step').value)];
+  $('review-row').textContent=row.error_m===undefined?row.time+' ns · No reference match':
+    row.time+' ns · '+row.error_m.toFixed(4)+' m error · '+(row.latency_ms===null?'Latency unreported':row.latency_ms.toFixed(2)+' ms latency');
+}
+function reviewChart(){
+  if(!reviewData)return;
+  const plot=$('review-chart'), g=plot.getContext('2d'), {rows,peak,threshold}=reviewData;
+  const w=plot.clientWidth,h=plot.clientHeight;
+  if(!w||!h)return;
+  const d=Math.min(devicePixelRatio,2);plot.width=w*d;plot.height=h*d;g.scale(d,d);
+  const columns=Array.from({length:w},()=>({max:0,matched:false,missing:false}));
+  rows.forEach((p,n)=>{
+    const b=columns[Math.min(w-1,Math.floor(n*w/rows.length))];
+    if(p.error_m===undefined)b.missing=true;
+    else {b.matched=true;b.max=Math.max(b.max,p.error_m)}
+  });
+  columns.forEach((b,x)=>{
+    if(b.matched){
+      const y=Math.max(2,b.max/peak*(h-8));
+      g.fillStyle=b.max>threshold?'#ffc16d':'#75efd0';g.fillRect(x,h-5-y,1,y);
+    }
+    if(b.missing){g.fillStyle='#99aeba';g.fillRect(x,h-3,1,3)}
+  });
+}
+$('review-step').oninput=reviewRow;
+$('review-first').onclick=()=>{$('review-step').value=reviewData.first;reviewRow()};
+$('review-open').onclick=()=>$('review-file').click();
+$('review-file').onchange=async e=>{
+  const file=e.target.files[0];e.target.value='';if(!file)return;
+  const request=++reviewLoad;
+  try {
+    if(file.size>64000000)throw Error('Review exceeds 64 MB.');
+    const data=reviewReport(JSON.parse(await file.text()));
+    if(request!==reviewLoad)return;
+    reviewData=data;$('review-panel').hidden=false;
+    $('review-name').textContent=file.name+' · '+data.frame;
+    $('review-summary').textContent=data.matched+' / '+data.rows.length+' matched · threshold '+data.threshold+' m';
+    $('review-step').max=data.rows.length-1;$('review-step').value=0;
+    $('review-first').disabled=data.first<0;$('review-error').textContent='';
+    reviewRow();reviewChart();
+  }catch(err){if(request===reviewLoad)$('review-error').textContent=err.message}
+};
+window.addEventListener('resize',()=>{draw();reviewChart()});
 const points=Array.from({length:420},(_,i)=>{
   let x=i%21-10,y=Math.floor(i/21)-10;
   return {id:'demo-'+i,xyz:[x,y,Math.sin(x*.5)*Math.cos(y*.35)*1.7],hits:1+i%8,first:String(i%42+1),last:'80'};

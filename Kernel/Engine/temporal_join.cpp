@@ -47,7 +47,10 @@ TemporalJoin::TemporalJoin(std::vector<JoinPort> schema, JoinLimits limits, ASRe
     auto& s=*state_;
     s.ports.reserve(schema.size());
     for (const auto& def:schema) {
-        if (!def.stream || def.domain<AS_CLOCK_AIRPODS || def.domain>AS_CLOCK_AIRCRAFT || !validPort(def.schema) ||
+        if ((def.policy!=JoinPolicy::nearest_once &&
+             (def.policy!=JoinPolicy::linear_imu || s.ports.empty() || def.schema.kind!=Kind::imu ||
+              limits.capacity_per_port<2)) ||
+            !def.stream || def.domain<AS_CLOCK_AIRPODS || def.domain>AS_CLOCK_AIRCRAFT || !validPort(def.schema) ||
             std::any_of(s.ports.begin(),s.ports.end(),[&](const State::Port& p){return p.contract.stream==def.stream;}))
             throw std::invalid_argument("invalid or duplicate temporal join port");
         s.ports.push_back({def,{}});
@@ -96,35 +99,71 @@ JoinNext TemporalJoin::next(uint64_t watermark, JoinBatch& out) {
         const auto when=anchor.stamp.mapped_ns;
         if (watermark<when || watermark-when<s.limits.window_ns) break;
         std::array<size_t,16> chosen{};
+        std::array<std::optional<JoinInterpolation>,16> derived{};
         uint64_t worst=anchor.stamp.uncertainty_ns;
         bool matched=true;
+        const auto score=[&](const Stamp& clock) {
+            const uint64_t skew=clock.mapped_ns>=when?clock.mapped_ns-when:when-clock.mapped_ns;
+            const uint64_t errors=anchor.stamp.uncertainty_ns+clock.uncertainty_ns;
+            return errors>s.limits.window_ns || skew>s.limits.window_ns-errors ? UINT64_MAX : skew+errors;
+        };
         for(size_t i=1;i<s.ports.size();++i) {
-            const auto& queue=s.ports[i].queue;
+            const auto& port=s.ports[i];
+            const auto& queue=port.queue;
             size_t index=queue.size();
             uint64_t best=UINT64_MAX;
-            for (size_t n=0;n<queue.size();++n) {
-                const auto& clock=queue[n].stamp;
-                if (clock.mapped_ns>watermark) break;
-                const uint64_t skew=clock.mapped_ns>=when?clock.mapped_ns-when:when-clock.mapped_ns;
-                const uint64_t errors=anchor.stamp.uncertainty_ns+clock.uncertainty_ns;
-                if (errors>s.limits.window_ns || skew>s.limits.window_ns-errors) continue;
-                if (skew+errors<best) { best=skew+errors; index=n; }
+            if (port.contract.policy==JoinPolicy::linear_imu) {
+                const auto high=std::lower_bound(queue.begin(),queue.end(),when,
+                    [](const Observation& o,uint64_t t){return o.stamp.mapped_ns<t;});
+                if (high!=queue.end() && high->stamp.mapped_ns<=watermark) {
+                    if (high->stamp.mapped_ns==when) {
+                        best=score(high->stamp);
+                        index=static_cast<size_t>(high-queue.begin());
+                    } else if (high!=queue.begin()) {
+                        const auto lower=high-1;
+                        const auto& lo=lower->stamp;
+                        const auto& hi=high->stamp;
+                        best=std::max(score(lo),score(hi));
+                        // Don't bridge missing samples or an anchor whose true
+                        // time could be outside the measured endpoints.
+                        if (best!=UINT64_MAX && hi.sequence-lo.sequence==1 &&
+                            when-lo.mapped_ns>=lo.uncertainty_ns+anchor.stamp.uncertainty_ns &&
+                            hi.mapped_ns-when>=hi.uncertainty_ns+anchor.stamp.uncertainty_ns) {
+                            const auto fraction=double(when-lo.mapped_ns)/double(hi.mapped_ns-lo.mapped_ns);
+                            Sample value=lower->sample;
+                            for (size_t n=0;n<value.size;++n)
+                                value.values[n]=(1-fraction)*value.values[n]+fraction*high->sample.values[n];
+                            if (matchesPort(port.contract.schema,value)) {
+                                index=static_cast<size_t>(lower-queue.begin());
+                                derived[i]=JoinInterpolation{*high,value};
+                            }
+                        }
+                    }
+                }
+            } else {
+                for (size_t n=0;n<queue.size();++n) {
+                    const auto& clock=queue[n].stamp;
+                    if (clock.mapped_ns>watermark) break;
+                    const auto candidate=score(clock);
+                    if (candidate<best) { best=candidate; index=n; }
+                }
             }
-            if (index==queue.size()) { matched=false; break; }
+            if (index==queue.size() || best==UINT64_MAX) { matched=false; break; }
             chosen[i]=index;
             worst=std::max(worst,best);
         }
         if (matched) {
             out.anchor_ns=when; out.watermark_ns=watermark; out.reference_clock_id=s.limits.reference_clock_id;
             out.worst_bound_ns=worst; out.count=s.ports.size();
+            out.interpolated=std::move(derived);
             for (size_t i=0;i<s.ports.size();++i) {
                 auto& port=s.ports[i];
                 const auto next=port.queue.begin()+static_cast<ptrdiff_t>(chosen[i]);
                 out.observations[i]=*next;
-                // Earlier candidates can still match a later anchor. Only the
-                // selected sample is consumed; pruning exactly bounds lifetime.
-                port.queue.erase(next);
-                --s.report.queued;
+                if (port.contract.policy==JoinPolicy::nearest_once) {
+                    port.queue.erase(next);
+                    --s.report.queued;
+                }
             }
             ++s.report.joined;
             s.prune();

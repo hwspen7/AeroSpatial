@@ -70,7 +70,8 @@ def review(estimate, reference, *, max_skew_ns=0, divergence_m=.1):
         errors.append(distance)
         last = chosen
     ordered = sorted(errors)
-    return dict(frame_id=ef, metric=True, estimate_samples=len(times), reference_samples=len(truth),
+    return dict(schema='aerospatial.trajectory-review/1', frame_id=ef, metric=True,
+                max_skew_ns=max_skew_ns, divergence_m=divergence_m, estimate_samples=len(times), reference_samples=len(truth),
                 matched=len(paired), unmatched_times=misses, unmatched_reference=len(truth)-len(paired),
                 coverage=len(paired)/len(times), first_divergence=first,
                 rmse_m=math.sqrt(math.fsum(e*e for e in errors)/len(errors)) if errors else None,

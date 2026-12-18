@@ -2,9 +2,11 @@
 #include "engine.hpp"
 
 namespace aerospatial {
+enum class JoinPolicy { nearest_once, linear_imu };
 struct JoinPort {
     uint32_t stream{}, domain{};
     PortSchema schema{};
+    JoinPolicy policy = JoinPolicy::nearest_once;
 };
 struct JoinLimits {
     uint32_t capacity_per_port = 16;
@@ -14,18 +16,27 @@ struct JoinLimits {
 };
 enum class JoinOffer { accepted, invalid, late, regression, full };
 enum class JoinNext { joined, empty, invalid_watermark };
+struct JoinInterpolation {
+    // The corresponding observations[] entry is the unmodified lower endpoint.
+    // A derived value is not a source Observation and has no synthetic stamp.
+    Observation upper{};
+    Sample at_anchor{};
+};
 struct JoinBatch {
     uint64_t anchor_ns{}, watermark_ns{}, worst_bound_ns{};
     uint32_t reference_clock_id{};
     size_t count{};
     std::array<Observation, 16> observations{};
+    std::array<std::optional<JoinInterpolation>, 16> interpolated{};
 };
 struct JoinStats {
     uint64_t accepted{}, invalid{}, late{}, regressions{}, full{}, joined{}, dropped_anchors{}, expired{};
     size_t queued{}, high_water{};
 };
 
-// Bounded one-to-one nearest-neighbor alignment before a processing graph.
+// Bounded alignment before a processing graph. Default is one-to-one.
+// Optional linear_imu ports may reuse measured endpoints, only for IMU
+// channels; a missing bracket is not extrapolated and angles are not blended.
 // Port zero is the anchor. Input domains must already be mapped into the
 // specified reference clock. push() and next() serialize on one local mutex.
 // The producer must advance the watermark only after delivering all eligible

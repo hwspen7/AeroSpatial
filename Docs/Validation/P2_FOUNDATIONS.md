@@ -5,14 +5,14 @@ hardware acceptance or show that every P2 requirement is complete.
 
 | Audit item | Delivered and checked in this pass | Still open |
 |---|---|---|
-| P2-01 | Native TemporalJoin: explicit host watermark, bounded queues, no reused samples, uncertainty-aware tie-breaking and source stamps. Native test and installed SDK consumer cover joining separate streams. | More reusable policies, including interpolated and unequal-rate joins; connecting production sensor adapters. |
+| P2-01 | Native TemporalJoin: default one-to-one, optional bracketed linear IMU alignment for unequal rates, explicit watermark, bounded queues, and original source stamps. Native test and installed SDK consumer exercise both policies. | Connecting real production sensor adapters and using further sensor-specific policies. |
 | P2-02 | Opt-in typed source and parent/output edges: kind, component count, units, frame ID, and version. Startup rejects mismatches; runtime rejects a broken producer. No implicit unit conversion. | Serializable graph format, named schema registry and bindings beyond native C++. |
 | P2-03 | Join buffers can reserve their fixed numeric observation payload from the same resource governor used by the core. Full queues apply explicit backpressure; tests cover release. | One budget for process RSS, GPU, device driver pools, third-party decoders and mapping. |
 | P2-04 | Host startup backend selection can explicitly fall back to an interface-compatible CPU implementation when a GPU/NPU probe is unavailable. Tests cover failure, thrown probes, incompatible contracts and unavailable CPU. The engine does not switch an already-running task silently. | Real backend scheduling, device-specific profiling and mobile power/thermal qualification. |
 | P2-05 | A reopened metric map can estimate a read-only recovery pose from independently associated known landmarks using a robust consensus gate. An explicit calibrated camera restart starts a distinct segment and cannot rewind time. | Automatic landmark search and relocalization, submap management, long-horizon drift and field recovery. |
 | P2-06 | Camera worker handles an explicit segment reset without restarting the process or invalidating the previous state on a rejected reset. | Persisted restoration after a process crash; session discovery and retention UI. |
 | P2-07 | Relocatable CMake consumer uses the installed typed graph and join API. Existing C ABI remains unchanged; rebuild C++ clients against updated headers. | Stable C and cross-language authoring bindings for these APIs, plus a release compatibility matrix. |
-| P2-08 | Trajectory review exposes matched/unmatched count and rows, first divergent timestamp, error, and optional sample latency. It rejects incompatible physical frames rather than silently aligning or scaling them. | Unified visual timeline and profiler/graph editor. |
+| P2-08 | The versioned trajectory report supplies coverage, first divergence, error and sample latency; Studio imports the report locally and lets users scrub unmatched/matched rows and jump to first divergence. | Live profiler, map/trajectory synchronization based on independent registration, and graph editor. |
 
 ## Host integration semantics
 
@@ -29,7 +29,15 @@ must already have mapped source time to the configured reference clock. Its
 sequence, source time, and mapped time must increase on that port. Cross-stream
 arrival order may differ. The caller advances a watermark only after delivering
 all eligible data through that time; a later item below or equal to that mark
-is rejected. The emitted uncertainty bound is relative to the anchor, not an
+is rejected. The default policy consumes each original observation at most
+once. Explicit `JoinPolicy::linear_imu` on a secondary IMU port may reuse its
+two adjacent original measurements across camera anchors. A bracket requires
+consecutive sequences and enough timing margin for both endpoint and anchor
+uncertainty; there is no extrapolation, quaternion interpolation or borrowed
+timestamp. An exact measured sample remains an unmodified observation. A
+derived sample is stored separately with both original provenance stamps;
+the temporal bound does not claim value accuracy. The emitted uncertainty
+bound is relative to the anchor, not an
 all-pairs bound. Unmatched anchors are counted. The queue cannot borrow more
 space than its configured capacity. A join can be replayed with explicit
 watermarks. It does not substitute for data association or establish clock
@@ -53,10 +61,14 @@ For already-aligned metric poses, put the independently established common
 physical frame ID in each JSON's `shared_frame_id`, then run:
 
 ```sh
-python -m aerospatial_tools.trajectory_review estimate.json reference.json --max-skew-ns 0 --divergence-m .1
+python -m aerospatial_tools.trajectory_review estimate.json reference.json --max-skew-ns 0 --divergence-m .1 > review.json
 ```
 
 Each pose uses integer nanoseconds encoded as a decimal string in `time`,
 an `xyz` triple in metres, and optionally a nonnegative `latency_ms`.
 Unmatched measurements are not hidden by interpolation or reference reuse.
-No implicit registration, rescaling or time shift is performed.
+No implicit registration, rescaling or time shift is performed. In
+`Studio/index.html`, select **Open review report** to load the JSON. The plot
+uses sample order, not uniform clock intervals; individual rows show the exact
+nanosecond timestamp, error, and latency. Opening a report does not change the
+loaded map. All processing stays local.

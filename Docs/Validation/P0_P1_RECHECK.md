@@ -158,3 +158,9 @@ stereo depth by itself exceeded the archived 50 ms frame interval.
 Profile checks require matching window identifiers, at least 30 accepted frames, advancing video in every sampled interval, consistent nondecreasing stage counts, at least 95% fresh pairs and gimbal samples, and nonzero peak RSS. Frame counters are ordered accepted, decoded, submitted, complete access units. A successful structural check reports a separate performance screen requiring zero critical thermal samples and at least 95% acceptance per submission. The digest check only binds file contents. Neither screen authenticates the recording or authorizes a command.
 
 A physical decision still needs operator review of original logs, sustained paired streams, timing calibration, controlled propeller-off measurements, independent ground truth and device-specific thermal and resource limits. Synthetic evidence is only for regressions.
+
+The concurrent P0 isolation regression uses a separate one-second test budget
+so shared-runner scheduling does not masquerade as an isolation failure. It
+checks both engines' final sequences. The production deadline is unchanged;
+the separate P1 blocked-worker test still enforces its five-millisecond budget,
+checks that nothing is published, and requires worker teardown.
