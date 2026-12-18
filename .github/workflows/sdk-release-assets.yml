@@ -90,10 +90,14 @@ jobs:
           else
             scratch="$RUNNER_TEMP"
           fi
-          sdk_link_args=()
-          if [[ "$RUNNER_OS" == Linux ]]; then
+          # Portable linker arguments: no nounset-sensitive empty Bash array.
+          set --
+          if [ "$RUNNER_OS" = Linux ]; then
             export CC=gcc-11 CXX=g++-11
-            sdk_link_args+=("-DCMAKE_SHARED_LINKER_FLAGS=-static-libstdc++ -Wl,--exclude-libs,libstdc++.a -Wl,--version-script=\"$PWD/Scripts/Validation/linux-sdk.exports\"")
+            set -- "-DCMAKE_SHARED_LINKER_FLAGS=-static-libstdc++ -Wl,--exclude-libs,libstdc++.a -Wl,--version-script=\"$PWD/Scripts/Validation/linux-sdk.exports\""
+          fi
+          # End portable linker arguments.
+          if [ "$RUNNER_OS" = Linux ]; then
             "$CC" --version
             getconf GNU_LIBC_VERSION
           fi
@@ -103,7 +107,7 @@ jobs:
             source=Kernel
             if [[ "$role" == old ]]; then source=legacy-source/Kernel; fi
             cmake -S "$source" -B "$scratch/build-$role" -DCMAKE_BUILD_TYPE=Release \
-              -DBUILD_TESTING=OFF -DAEROSPATIAL_SHARED_SDK=ON -DCMAKE_INSTALL_PREFIX="$scratch/sdk-$role" "${sdk_link_args[@]}"
+              -DBUILD_TESTING=OFF -DAEROSPATIAL_SHARED_SDK=ON -DCMAKE_INSTALL_PREFIX="$scratch/sdk-$role" "$@"
             cmake --build "$scratch/build-$role" --config Release --target aerospatial_native aerospatial_sdk --parallel 4
             cmake --install "$scratch/build-$role" --config Release
             if [[ "$RUNNER_OS" == Linux ]]; then

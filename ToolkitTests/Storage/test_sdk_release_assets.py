@@ -142,3 +142,23 @@ class SDKReleaseAssets(unittest.TestCase):
             script=ROOT/'Scripts'/'Validation'/'linux-sdk.exports'
             subprocess.run([*cc,'-Wl,--version-script='+str(script)],check=True,capture_output=True)
             self.assertEqual(check(target)['glibc'],'2.35')
+
+    def test_release_linker_arguments_are_portable_under_nounset(self):
+        import os
+        import shutil
+        shell=shutil.which('sh')
+        self.assertIsNotNone(shell,'required POSIX shell unavailable')
+        workflow=(ROOT/'.github/workflows/sdk-release-assets.yml').read_text()
+        fragment=workflow.split('# Portable linker arguments:',1)[1].splitlines()[1:]
+        script='\n'.join(fragment).split('# End portable linker arguments.',1)[0]
+        script+='\nprintf "%s\\n" "$#"; if [ "$#" -gt 0 ]; then printf "%s\\n" "$1"; fi'
+        for host in ('macOS','Windows','Linux'):
+            with self.subTest(host=host):
+                env=dict(os.environ,RUNNER_OS=host)
+                output=subprocess.check_output([shell,'-uc',script],env=env,cwd=ROOT,text=True).splitlines()
+                if host=='Linux':
+                    self.assertEqual(output[0],'1')
+                    self.assertIn('-static-libstdc++',output[1])
+                    self.assertIn('linux-sdk.exports',output[1])
+                else:
+                    self.assertEqual(output,['0'])

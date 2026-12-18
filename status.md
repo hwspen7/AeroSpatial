@@ -337,3 +337,31 @@ OK
 ```
 
 No modules or cases were skipped.
+
+## Cross-distribution verification and hosted shell recovery
+
+The exact Ubuntu 22.04 package run produced both release inputs using the
+fixed ELF floor and static C++ runtime. Their actual downloaded ZIP and
+native-library hashes were reverified. With those downloaded old headers,
+the same legacy C client compiled independently on Debian glibc 2.41 and ran:
+
+\`\`\`text
+legacy-sdk-client: ABI 1.4 passed
+legacy-sdk-client: ABI 1.6 passed
+\`\`\`
+
+The macOS packaging job had terminated before artifact construction with
+\`sdk_link_args[@]: unbound variable\`. Its shell's nounset handling rejects
+empty arrays. The corrected workflow uses positional linker arguments:
+one argument on Linux and zero on Windows/macOS. Strict shell mode and the
+runtime, hashes and compatibility checks are unchanged.
+
+The portable shell check and SDK gates returned `Ran 14 tests` and `OK`.
+The corrected candidate ran the complete fail-on-skip software suite:
+
+```text
+Ran 419 tests in 101.038s
+OK
+```
+
+The exact macOS runner must finish the complete package step on this revision.
