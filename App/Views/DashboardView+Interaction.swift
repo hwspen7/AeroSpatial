@@ -105,6 +105,10 @@ extension DashboardView {
                 Toggle("Classify video locally", isOn: $model.classifyVideo)
                     .disabled(!model.aircraft.connected)
                 let analysis = model.perception.snapshot()
+                if analysis.quarantined {
+                    Text("Classification paused after three consecutive inference failures.")
+                    Button("Reset classifier") { model.perception.resetHealth() }
+                }
                 if let label = analysis.latest {
                     Text("Scene estimate: \(label.label) · \(label.confidence, specifier: "%.2f")")
                 }

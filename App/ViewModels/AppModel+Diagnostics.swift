@@ -45,6 +45,8 @@ extension AppModel {
             "vision_completed": inference.completed,
             "vision_skipped": inference.skipped,
             "vision_failed": inference.failed,
+            "vision_quarantined": inference.quarantined,
+            "vision_publish_failures": inference.publishFailures,
             "vision_p99_upper_ns": perception.latency?.report()?.p99_upper_ns ?? 0,
             "thermal_level": ProcessInfo.processInfo.thermalState.rawValue
         ]
@@ -52,7 +54,7 @@ extension AppModel {
             let data = try JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys])
             let file = FileManager.default.temporaryDirectory
                 .appendingPathComponent("aerospatial-device-diagnostics-\(UUID().uuidString).json")
-            try data.write(to: file, options: .atomic)
+            try data.write(to: file, options: [.atomic, .completeFileProtection])
             deviceDiagnosticsURL = file
             show("Prepared device diagnostic summary for optional sharing.")
         } catch {

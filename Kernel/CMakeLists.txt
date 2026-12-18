@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
-project(AeroSpatialNative LANGUAGES CXX)
+project(AeroSpatialNative VERSION 1.2.0 LANGUAGES CXX)
+include(CMakePackageConfigHelpers)
 include(CTest)
 find_package(Threads REQUIRED)
 set(NATIVE_ROOT "${CMAKE_CURRENT_LIST_DIR}")
@@ -15,7 +16,9 @@ if(NOT NATIVE_SOURCES)
     message(FATAL_ERROR "No native C++ implementation files were discovered")
 endif()
 add_library(aerospatial_native STATIC ${NATIVE_SOURCES})
-target_include_directories(aerospatial_native PUBLIC "${NATIVE_ROOT}/include" PRIVATE "${NATIVE_ROOT}")
+target_include_directories(aerospatial_native PUBLIC
+        "$<BUILD_INTERFACE:${NATIVE_ROOT}/include>" "$<INSTALL_INTERFACE:include>"
+        PRIVATE "${NATIVE_ROOT}")
 target_compile_features(aerospatial_native PUBLIC cxx_std_17)
 target_link_libraries(aerospatial_native PUBLIC Threads::Threads)
 if(MSVC)
@@ -100,18 +103,32 @@ endif()
 target_include_directories(aerospatial_native PUBLIC
     "$<BUILD_INTERFACE:${NATIVE_ROOT}/Engine>")
 aerospatial_add_tool(aerospatial-engine engine_demo.cpp)
-install(TARGETS aerospatial_native ARCHIVE DESTINATION lib)
+set_target_properties(aerospatial_native PROPERTIES EXPORT_NAME Engine)
+install(TARGETS aerospatial_native EXPORT AeroSpatialTargets ARCHIVE DESTINATION lib)
 install(DIRECTORY include/ DESTINATION include)
 install(FILES Engine/engine.hpp Engine/modules.hpp DESTINATION include)
 option(AEROSPATIAL_SHARED_SDK "Build shared C ABI for local SDK clients" OFF)
 if(AEROSPATIAL_SHARED_SDK)
     add_library(aerospatial_sdk SHARED ${NATIVE_SOURCES})
-    target_include_directories(aerospatial_sdk PUBLIC "${NATIVE_ROOT}/include" PRIVATE "${NATIVE_ROOT}")
+    target_include_directories(aerospatial_sdk PUBLIC
+        "$<BUILD_INTERFACE:${NATIVE_ROOT}/include>" "$<INSTALL_INTERFACE:include>"
+        PRIVATE "${NATIVE_ROOT}")
     target_compile_features(aerospatial_sdk PUBLIC cxx_std_17)
     target_link_libraries(aerospatial_sdk PUBLIC Threads::Threads)
     set_target_properties(aerospatial_sdk PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
-    install(TARGETS aerospatial_sdk)
+    set_target_properties(aerospatial_sdk PROPERTIES EXPORT_NAME SDK
+        VERSION "${PROJECT_VERSION}" SOVERSION "${PROJECT_VERSION_MAJOR}")
+    install(TARGETS aerospatial_sdk EXPORT AeroSpatialTargets
+        ARCHIVE DESTINATION lib LIBRARY DESTINATION lib RUNTIME DESTINATION bin)
 endif()
+set(package_dir lib/cmake/AeroSpatial)
+configure_package_config_file(cmake/AeroSpatialConfig.cmake.in
+    "${CMAKE_CURRENT_BINARY_DIR}/AeroSpatialConfig.cmake" INSTALL_DESTINATION "${package_dir}")
+write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/AeroSpatialConfigVersion.cmake"
+    VERSION "${PROJECT_VERSION}" COMPATIBILITY SameMajorVersion)
+install(EXPORT AeroSpatialTargets NAMESPACE AeroSpatial:: DESTINATION "${package_dir}")
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/AeroSpatialConfig.cmake"
+    "${CMAKE_CURRENT_BINARY_DIR}/AeroSpatialConfigVersion.cmake" DESTINATION "${package_dir}")
 if(BUILD_TESTING)
     add_test(NAME engine_sensor_fusion COMMAND aerospatial-engine)
 endif()

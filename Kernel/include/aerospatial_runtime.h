@@ -22,7 +22,7 @@ int as_runtime_metrics_record(ASRuntimeMetrics *metrics, uint64_t duration_ns);
 int as_runtime_metrics_report(const ASRuntimeMetrics *metrics, ASRuntimeReport *report);
 void as_runtime_metrics_reset(ASRuntimeMetrics *metrics);
 
-/* C ABI v1.1: callers must negotiate a major version before using extensions. */
+/* C ABI v1.2: callers must negotiate a major version before using extensions. */
 enum {
     AS_NATIVE_FEATURE_RESOURCE_BUDGET = 1u << 0,
     AS_NATIVE_FEATURE_CLOCK_QUALITY = 1u << 1,

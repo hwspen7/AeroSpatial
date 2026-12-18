@@ -33,7 +33,13 @@ final class SessionRecorder {
         let base = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("AeroSpatialSessions", isDirectory: true)
         let name = "session-\(UUID().uuidString)"
-        let folder = base.appendingPathComponent(name, isDirectory: true)
+        var folder = base.appendingPathComponent(name, isDirectory: true)
+        // Raw camera coordinates and sensor traces must stay on this device.
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
+            attributes: [.protectionKey: FileProtectionType.complete])
+        var flags = URLResourceValues()
+        flags.isExcludedFromBackup = true
+        try folder.setResourceValues(flags)
         let exported = folder.appendingPathComponent("flight.jsonl")
         let archive = try SessionArchive(directory: folder)
         flush = nil

@@ -172,3 +172,34 @@ python -m aerospatial_tools.geometry_bench --backend cuda --repeats 100
 
 The benchmark includes transfers and synchronization and omits first-call compilation.
 CI separately checks kernel indexing, invalid depths and parity using the Numba simulator.
+
+## Use the installed SDK from a separate project
+
+The native package uses the 1.2.0 SDK version independently of the Python
+distribution version. CMake clients can use `find_package(AeroSpatial 1.2 CONFIG REQUIRED)`
+and link `AeroSpatial::Engine` (static C++ interface) or `AeroSpatial::SDK`
+(optional shared library for C callers). C++ consumers must use a compatible
+compiler and runtime. Python clients negotiate the descriptor before use and
+require major 1, minor >= 2, a compatible structure size and the features used.
+
+```sh
+cmake --install build-native --prefix "$PWD/sdk" --config Release
+cmake -S Examples/Consumer -B build-consumer -DCMAKE_PREFIX_PATH="$PWD/sdk"
+cmake --build build-consumer --config Release
+ctest --test-dir build-consumer -C Release --output-on-failure
+```
+
+With ROS 2 Jazzy sourced, run the isolated two-node integration check in a
+dedicated local domain. It publishes a synthetic pose and checks delivery to a
+reliable, volatile subscriber. No aircraft or external endpoints are needed.
+
+```sh
+ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_DOMAIN_ID=71 PYTHONPATH=. python3 Examples/ros2_loopback.py
+```
+
+On iOS, three consecutive inference failures pause classification until the user
+explicitly resets the classifier or a verified replacement is installed.
+Transport failures and stale results are counted separately. Newly created
+recording directories request complete file protection and exclusion from backup.
+Locking the device can interrupt recording. Verify device recovery behavior
+before depending on it. No existing recordings are deleted or migrated.

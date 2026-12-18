@@ -24,7 +24,7 @@ class VerifiedPose:
         if (type(self.frame_id) is not str or not _FRAME.fullmatch(self.frame_id) or
             self.frame_id.startswith('/')):
             raise ValueError('invalid ROS frame identifier')
-        if (type(self.stamp_ros_ns) is not int or not 0 <= self.stamp_ros_ns < 2**63 or
+        if (type(self.stamp_ros_ns) is not int or not 0 <= self.stamp_ros_ns < (2**31)*1_000_000_000 or
             type(self.source_trace_id) is not int or not 0 <= self.source_trace_id < 2**63 or
             self.calibrated is not True):
             raise ValueError('unverified pose or missing ROS timestamp')

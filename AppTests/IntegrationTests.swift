@@ -3,6 +3,21 @@ import AeroSpatialCore
 @testable import AeroSpatial
 
 final class IntegrationTests: XCTestCase {
+    func testInferenceQuarantineRequiresExplicitRecovery() {
+        var health = InferenceHealth()
+        health.record(success: false)
+        health.record(success: true)
+        health.record(success: false)
+        health.record(success: false)
+        XCTAssertFalse(health.quarantined)
+        health.record(success: false)
+        XCTAssertTrue(health.quarantined)
+        health.record(success: true)
+        XCTAssertTrue(health.quarantined)
+        health = InferenceHealth()
+        XCTAssertFalse(health.quarantined)
+    }
+
     func testInstalledApplicationKeepsUsageDescriptions() {
         for key in ["NSMotionUsageDescription", "NSLocationWhenInUseUsageDescription", "DJISDKAppKey"] {
             let value = Bundle.main.object(forInfoDictionaryKey: key) as? String
@@ -49,6 +64,8 @@ final class IntegrationTests: XCTestCase {
         let file = try XCTUnwrap(model.latestSession, model.message)
         XCTAssertEqual(file, exported)
         defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let flags = try file.deletingLastPathComponent().resourceValues(forKeys: [.isExcludedFromBackupKey])
+        XCTAssertEqual(flags.isExcludedFromBackup, true)
         let data = try String(contentsOf: file, encoding: .utf8)
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601

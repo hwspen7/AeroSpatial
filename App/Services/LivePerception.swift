@@ -4,6 +4,18 @@ import CoreVideo
 import Foundation
 import Vision
 
+/// Consecutive inference failures quarantine only this optional classifier.
+/// Load or reset explicitly to resume. Bus congestion is accounted separately.
+struct InferenceHealth {
+    private(set) var failures = 0
+    var quarantined: Bool { failures >= 3 }
+
+    mutating func record(success: Bool) {
+        guard !quarantined else { return }
+        failures = success ? 0 : failures + 1
+    }
+}
+
 /// A single borrowed pixel buffer may be retained. No video is saved here.
 final class LivePerception: @unchecked Sendable {
     struct Output: Codable {
@@ -17,6 +29,8 @@ final class LivePerception: @unchecked Sendable {
         var skipped: UInt64 = 0
         var failed: UInt64 = 0
         var latest: Output?
+        var quarantined = false
+        var publishFailures: UInt64 = 0
     }
     // The decoder hands off a retained, read-only buffer. The only consumer
     // after the callback returns runs on this service's serial worker.
@@ -30,6 +44,7 @@ final class LivePerception: @unchecked Sendable {
     private var busy = false
     private var last: UInt64 = 0
     private var stats = Statistics()
+    private var health = InferenceHealth()
     private var classifier: (VNCoreMLModel, String)?
     let latency = NativeRuntimeMetrics(deadlineNanoseconds: 250_000_000)
 
@@ -38,6 +53,15 @@ final class LivePerception: @unchecked Sendable {
         defer { lock.unlock() }
         generation &+= 1
         self.enabled = enabled
+        stats.latest = nil
+        last = 0
+    }
+
+    func resetHealth() {
+        lock.lock()
+        defer { lock.unlock() }
+        generation &+= 1
+        health = InferenceHealth()
         stats.latest = nil
         last = 0
     }
@@ -51,6 +75,7 @@ final class LivePerception: @unchecked Sendable {
         defer { lock.unlock() }
         generation &+= 1
         stats.latest = nil
+        health = InferenceHealth()
         self.classifier = (classifier, runner.declaration.identifier + "@" + runner.declaration.revision)
     }
 
@@ -58,6 +83,7 @@ final class LivePerception: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         var result = stats
+        result.quarantined = health.quarantined
         let now = DispatchTime.now().uptimeNanoseconds
         if let output = result.latest, now < output.receipt || now - output.receipt > 1_000_000_000 {
             result.latest = nil
@@ -69,7 +95,7 @@ final class LivePerception: @unchecked Sendable {
         lock.lock()
         guard enabled else { lock.unlock(); return }
         let heat = ProcessInfo.processInfo.thermalState
-        guard !busy, let bus, heat != .critical, heat != .serious,
+        guard !health.quarantined, !busy, let bus, heat != .critical, heat != .serious,
               receipt > last, last == 0 || receipt - last >= 250_000_000,
               CVPixelBufferGetDataSize(pixels) <= 64 * 1024 * 1024 else {
             stats.skipped &+= 1
@@ -107,11 +133,17 @@ final class LivePerception: @unchecked Sendable {
                 stats.skipped &+= 1
                 return
             }
-            guard let result, let data = try? JSONEncoder().encode(result),
+            health.record(success: result != nil)
+            guard let result else {
+                stats.failed &+= 1
+                stats.latest = nil
+                return
+            }
+            guard let data = try? JSONEncoder().encode(result),
                   bus.publishPerception(data, timestampNanoseconds: receipt,
                       clockDomain: 1, modelID: custom == nil ? 1 : 2,
                       quality: [.valid, .clockEstimated, .lowConfidence]) else {
-                stats.failed &+= 1
+                stats.publishFailures &+= 1
                 return
             }
             stats.latest = result
