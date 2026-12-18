@@ -20,7 +20,7 @@ REQUEST_FILE='.github/sdk-publication-request.json'
 OLD_REVISION='a0929f934da5e2a516437254f87556d68eeb62e2'
 SHA=re.compile(r'[0-9a-f]{40}')
 DIGEST=re.compile(r'[0-9a-f]{64}')
-RUNNERS={'ubuntu-latest':'Linux','windows-latest':'Windows','macos-latest':'Darwin'}
+RUNNERS={'ubuntu-22.04':'Linux','windows-latest':'Windows','macos-latest':'Darwin'}
 GATES={'foundation':'core-tests.yml','simulator':'ios-manual.yml','dji':'dji-sdk-compile.yml',
        'packaging':'sdk-release-assets.yml'}
 LIMIT=512*1024**2

@@ -51,3 +51,11 @@ The formal tags for these ABI packages are `native-sdk-1.4.0` and
 so a later package for the same tag can never silently replace a published one.
 The request explicitly selects formal release or prerelease visibility; this
 packaging job has no write permission to tags or releases.
+
+Linux release bundles are built and tested on Ubuntu 22.04 with GCC 11,
+rather than on a moving latest image. The release gate reads actual ELF
+symbol-version dependencies before executing the library and after
+extracting downloads. It rejects requirements above glibc 2.35,
+GLIBCXX 3.4.29 or CXXABI 1.3.13. Linux verification requires binutils.
+This baseline states the runtime requirement; it does not claim that
+unrelated distributions, architectures or SDK features were tested.

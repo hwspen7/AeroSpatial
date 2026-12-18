@@ -257,3 +257,39 @@ python Scripts/qualification-euroc.py VERIFIED_INPUT 471 --frames 61 --stereo sp
 This exercises actual archived images, synchronized IMU input, and independent
 ground truth. It establishes neither target-device capture timing nor a
 physical reconnection result.
+
+## Linux distribution baseline
+
+Exact downloaded archive and library hashes from the previous Linux package
+matched. Rebuilding an old-header consumer and loading that downloaded SDK
+on Debian glibc 2.41 then failed:
+
+```text
+/lib/x86_64-linux-gnu/libm.so.6: version GLIBC_2.43 not found
+```
+
+Ubuntu 22.04 and GCC 11 are now fixed for Linux release builds and the
+published-binary verification leg. The binary gate reads actual ELF required
+symbol versions before loading and rejects requirements above glibc 2.35,
+GLIBCXX 3.4.29 and CXXABI 1.3.13. On the previous downloaded library:
+
+```text
+Downloaded pre-repair artifact rejected before load:
+Linux SDK requires symbols above the supported runtime baseline:
+GLIBCXX_3.4.30, GLIBC_2.38, GLIBC_2.43
+```
+
+A test compiles real ELF consumers with excessive C runtime, C++ standard
+library and C++ ABI version dependencies and checks refusal. Focused SDK
+release tests returned `Ran 11 tests in 0.787s` and `OK`. The older-runtime
+package and downloaded-library check must be rerun before publication.
+
+The corrected release candidate completed the strict full Python runner:
+
+```text
+Ran 416 tests in 95.861s
+OK
+```
+
+Zero skips. Its exact hosted packages and independent download execution
+must replace the pre-repair Linux artifacts before publication.

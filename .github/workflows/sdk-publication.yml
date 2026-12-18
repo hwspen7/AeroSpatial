@@ -62,7 +62,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-latest, windows-latest, macos-latest]
+        runner: [ubuntu-22.04, windows-latest, macos-latest]
     timeout-minutes: 15
     permissions:
       contents: read
@@ -90,6 +90,11 @@ jobs:
             scratch="$(cygpath -m "$RUNNER_TEMP")"
           else
             scratch="$RUNNER_TEMP"
+          fi
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            export CC=gcc-11 CXX=g++-11
+            "$CC" --version
+            getconf GNU_LIBC_VERSION
           fi
           test "$(git -C legacy-source rev-parse HEAD)" = "$LEGACY_REVISION"
           cmake -S legacy-source/Kernel -B "$scratch/legacy-build" -DCMAKE_BUILD_TYPE=Release \
