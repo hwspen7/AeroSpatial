@@ -38,18 +38,21 @@ def transform_points(points, rotation, translation, *, backend='cpu'):
     return p @ r.T + t if backend == 'cpu' else _accelerated(p, r, t)
 
 
-def project(depth, intrinsics, rotation, translation, *, step=1, backend='cpu'):
+def _projection_inputs(depth, intrinsics, rotation, translation, step):
     r, t = rigid(rotation, translation)
     k = np.ascontiguousarray(intrinsics, dtype=np.float64)
-    if (backend not in ('cpu', 'cuda') or type(step) is not int or not 1 <= step <= 64 or
+    if (type(step) is not int or not 1 <= step <= 64 or
             k.shape != (4,) or not np.isfinite(k).all() or min(k[:2]) < 1 or np.abs(k).max() > 1e6
             or not isinstance(depth, np.ndarray) or depth.dtype.kind != 'f' or depth.ndim != 2
             or min(depth.shape) < 2 or depth.size > 4096*2160):
-        raise ValueError('invalid depth, intrinsics, step or backend')
+        raise ValueError('invalid depth, intrinsics or step')
     sampled = depth[::step, ::step]
     if min(sampled.shape) < 2 or sampled.size > 1048576:
         raise ValueError('adjust sampling step for projected point budget')
-    z = np.ascontiguousarray(sampled, dtype=np.float64)
+    return np.ascontiguousarray(sampled, dtype=np.float64), k, r, t
+
+
+def _project_prepared(z,k,r,t,step,backend):
     if backend == 'cuda':
         return _accelerated(None, r, t, depth=z, calibration=k, step=step)
     z = np.where((z >= .05) & (z <= 100.), z, np.nan)
@@ -57,12 +60,20 @@ def project(depth, intrinsics, rotation, translation, *, step=1, backend='cpu'):
     p = np.column_stack((((u*step-k[2])*z/k[0]).ravel(), ((v*step-k[3])*z/k[1]).ravel(), z.ravel()))
     return p @ r.T + t
 
+def project(depth, intrinsics, rotation, translation, *, step=1, backend='cpu'):
+    """Direct kernel for explicit backend and simulator parity checks."""
+    if backend not in ('cpu','cuda'):
+        raise ValueError('invalid projection backend')
+    return _project_prepared(*_projection_inputs(depth,intrinsics,rotation,translation,step),step,backend)
+
 
 @dataclass(frozen=True)
 class Mesh:
     vertices: np.ndarray
     faces: np.ndarray
     hits: np.ndarray
+    backend_frames: tuple[tuple[str,int], ...] = ()
+    dispatch_reasons: tuple[tuple[str,int], ...] = ()
 
     def save(self, path):
         with Path(path).open('x', encoding='ascii') as out:
@@ -77,7 +88,8 @@ class Mesh:
 
 
 def reconstruct(scene, frames, intrinsics, *, voxel_m=.025, max_jump_m=.12, step=2,
-                backend='cpu', max_vertices=500000, max_faces=1000000):
+                backend='cpu', max_vertices=500000, max_faces=1000000,
+                maximum_cuda_bytes=64*1024**2):
     """Join every (nanosecond timestamp, depth) to the exact registered pose."""
     if (scene.get('schema') != 1 or scene.get('frame') != 'first-sensor-meters'
             or not 1 <= len(scene['trajectory']) <= 10000 or not .0001 <= voxel_m <= 1
@@ -85,7 +97,9 @@ def reconstruct(scene, frames, intrinsics, *, voxel_m=.025, max_jump_m=.12, step
             or type(max_faces) is not int or not 3 <= max_vertices <= 2000000
             or not 1 <= max_faces <= 4000000):
         raise ValueError('invalid scene or mesh budget')
+    from aerospatial_tools.geometry_dispatch import dispatch_project
     voxels, sums, counts, faces = {}, [], [], {}
+    backends, reasons = {}, {}
     last, shape = 0, None
     for pose, frame in zip_longest(scene['trajectory'], frames):
         if pose is None or frame is None:
@@ -94,8 +108,11 @@ def reconstruct(scene, frames, intrinsics, *, voxel_m=.025, max_jump_m=.12, step
         if type(stamp) is not int or stamp <= last or str(stamp) != pose['time']:
             raise ValueError('depth and pose times disagree')
         last = stamp
-        points = project(depth, intrinsics, np.reshape(pose['rotation'], (3, 3)), pose['xyz'],
-                         step=step, backend=backend)
+        outcome = dispatch_project(depth,intrinsics,np.reshape(pose['rotation'],(3,3)),pose['xyz'],
+                                   step=step,preference=backend,maximum_cuda_bytes=maximum_cuda_bytes)
+        points=outcome.points
+        backends[outcome.backend]=backends.get(outcome.backend,0)+1
+        reasons[outcome.reason]=reasons.get(outcome.reason,0)+1
         if shape is not None and depth.shape != shape:
             raise ValueError('resolution changed without recalibration')
         shape = depth.shape
@@ -153,10 +170,11 @@ def reconstruct(scene, frames, intrinsics, *, voxel_m=.025, max_jump_m=.12, step
     triangles = triangles[np.linalg.norm(np.cross(b-a, c-a), axis=1) > 1e-12]
     if not len(triangles):
         raise ValueError('degenerate surface')
-    return Mesh(vertices, triangles, hits)
+    return Mesh(vertices,triangles,hits,tuple(sorted(backends.items())),tuple(sorted(reasons.items())))
 
 
 def main():
+    import json
     from aerospatial_tools.metric_slam import read_scene
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('database', type=Path)
@@ -164,11 +182,15 @@ def main():
     parser.add_argument('output', type=Path)
     parser.add_argument('--calibration', required=True)
     parser.add_argument('--intrinsics', type=float, nargs=4, required=True)
-    parser.add_argument('--backend', choices=['cpu', 'cuda'], default='cpu')
+    parser.add_argument('--backend', choices=['cpu','auto','cuda'], default='cpu')
+    parser.add_argument('--max-cuda-mib',type=int,default=64)
+    parser.add_argument('--backend-report',action='store_true',help='emit a JSON backend and mesh report')
     parser.add_argument('--step', type=int, default=2)
     parser.add_argument('--voxel', type=float, default=.025)
     parser.add_argument('--max-jump', type=float, default=.12)
     args = parser.parse_args()
+    if not 1<=args.max_cuda_mib<=65536:
+        parser.error('CUDA workspace limit must be between 1 and 65536 MiB')
     db = sqlite3.connect(args.database.resolve().as_uri() + '?mode=ro', uri=True)
     try:
         db.execute('BEGIN')
@@ -185,9 +207,15 @@ def main():
             yield stamp, np.load(path, allow_pickle=False, mmap_mode='r')
 
     mesh = reconstruct(scene, frames(), args.intrinsics, step=args.step, backend=args.backend,
-                       voxel_m=args.voxel, max_jump_m=args.max_jump)
+                       voxel_m=args.voxel,max_jump_m=args.max_jump,maximum_cuda_bytes=args.max_cuda_mib*1024**2)
     mesh.save(args.output)
-    print(f'{args.backend} {len(mesh.vertices)} vertices {len(mesh.faces)} faces')
+    if args.backend_report:
+        print(json.dumps(dict(requested=args.backend,backend_frames=dict(mesh.backend_frames),
+                              dispatch_reasons=dict(mesh.dispatch_reasons),
+                              vertices=len(mesh.vertices),faces=len(mesh.faces))))
+    else:
+        actual=mesh.backend_frames[0][0] if len(mesh.backend_frames)==1 else 'mixed'
+        print(f'{actual} {len(mesh.vertices)} vertices {len(mesh.faces)} faces')
 
 
 if __name__ == '__main__':

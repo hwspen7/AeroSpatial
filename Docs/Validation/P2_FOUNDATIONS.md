@@ -8,7 +8,7 @@ hardware acceptance or show that every P2 requirement is complete.
 | P2-01 | Native TemporalJoin: default one-to-one, optional bracketed linear IMU alignment for unequal rates, explicit watermark, bounded queues, and original source stamps. The passive position policy accepts only a provably past observation within the configured freshness window. The installed native bus adapter requires explicit mapped clock provenance and rejects estimated receipt timestamps and stale data across discontinuities. | Wiring each hardware producer and its calibrated clock mapping into the app; device-specific availability and timing validation. |
 | P2-02 | Opt-in typed source and parent/output edges: kind, component count, units, frame ID, and version. Startup rejects mismatches; runtime rejects a broken producer. A versioned graph manifest canonicalizes source/route order and resolves typed modules by host registry name and version. Test covers real push/poll, startup rollback, maximum-size DAG and invalid configuration. | Native hosts can register trusted stateless callbacks and author offline manifests with the Studio graph editor. Python/Swift custom callbacks and the release compatibility matrix remain open under P2-07. No implicit unit conversion or execution from imported graphical drafts. |
 | P2-03 | Join buffers can reserve their fixed numeric observation payload from the same resource governor used by the core. App bus payloads and opt-in luma recording share one logical native budget. The recorder charges retained padded NV12 planes and its packed scratch before admitting work and releases on success or rejection. Optional current-RSS admission covers host camera, map writes and refinement, offline OpenCV and CPU ONNX calls. | Process-tree/kernel caps, GPU/NPU memory, device decoder/inference buffers and device-driver pools are not covered by the host guard. |
-| P2-04 | Host startup backend selection can explicitly fall back to an interface-compatible CPU implementation when a GPU/NPU probe is unavailable. Tests cover failure, thrown probes, incompatible contracts and unavailable CPU. The engine does not switch an already-running task silently. | Real backend scheduling, device-specific profiling and mobile power/thermal qualification. |
+| P2-04 | Host startup backend selection can explicitly fall back to an interface-compatible CPU implementation when a GPU/NPU probe is unavailable. Tests cover failure, thrown probes, incompatible contracts and unavailable CPU. The engine does not switch an already-running task silently. Passive dense mesh now chooses CPU or physical CUDA before each projection and reports frame counts and reasons. Simulator parity is deliberately not accelerator admission. | Real GPU profiling and thermal/power evidence, Apple NPU scheduling and assignment verification, and device-specific admission beyond CUDA geometry. |
 | P2-05 | A reopened map supports known-landmark recovery and automatic read-only RGB-D search. A durable catalog partitions verified maps into overlapping cells, preserves independent session frames, and refuses ambiguous cross-session results. Held-out verification for named-session alignment and same-frame snapshot refresh/landmark change preview are supported. | Automatic live provisioning, graph-wide alignment, online map merging, and field accuracy. |
 | P2-06 | Camera worker supports explicit segment reset and opt-in single-session durable restoration, including an acknowledgement committed before transmission. A precommit admission budget rolls back expired staged writes and resets without losing an acknowledgement after a durable commit. Read-only session discovery and exact-token resume are verified; newly created checkpoints can additionally seal imagery and replies with an explicit key. Read-only age/count retention preview protects unverified and explicitly pinned sessions. Verified legacy-to-encrypted copies and recovery from an independently held intact backup preserve the exact committed generation without overwriting either file. Tests cover process kill, write contention, lost replies, key/record validation, and depth/stereo recovery parity. | Approved retention enforcement and audit history; device/volume qualification and recovery without an intact backup are not established. |
 | P2-07 | Relocatable CMake consumer loads a manifest using the installed typed graph and join API. Additive C ABI 1.3 graph feature, an installed pure-C consumer, Python ctypes wrapper and a Swift facade; older C entry points are unchanged. | Exposing interpolation and custom registry factories across languages, plus distribution and a released-binary compatibility matrix. |
@@ -58,6 +58,35 @@ durable commit, once initiated, is not converted into a rejected reply.
 Real decoder and CPU inference tests pin actual pages, reject under pressure
 and retry. The guard is cooperative: an allocation can overshoot between
 checks. It cannot bound kernel/driver memory, actual VRAM, or mobile power.
+
+### CPU/CUDA scheduling and device qualification
+
+Dense mesh supports `--backend cpu|auto|cuda` and an optional
+`--max-cuda-mib` workspace bound. `auto` may use CPU for small batches,
+missing physical CUDA, or inadequate workspace/headroom. Explicit CUDA
+refuses those conditions rather than silently using CPU. Use `--backend-report` for a JSON report of actual backend counts and dispatch reasons.
+Without it the CLI keeps its human-readable summary. A CUDA execution error
+does not rerun on CPU and publish a wrongly labelled result. The dispatch
+lock serializes this process's admissions only; free memory is a sample,
+not a quota across other processes and not a power metric.
+
+On a CUDA-equipped host with the `cuda` extra installed and the simulator
+disabled, run the independent transform and depth-projection fixture:
+
+```sh
+PYTHONPATH=. python Scripts/qualification-backend.py --backend cuda --points 262144 --repeats 100
+```
+
+The maximum allowed numerical error is `1e-8 m`, and the invalid-depth
+mask must match. The report gives combined host p95 (including preflight and
+copies, excluding warm-up), sampled free VRAM, and the actual backend.
+`--max-p95-ms` adds the operator's acceptance target. Exit 3
+(`not-tested`) cannot qualify a missing device or simulator. `--backend cpu`
+tests the fixture without claiming any physical accelerator. Independently
+record the GPU UUID, temperature and power before/during a sustained run
+using real device tools; the script explicitly marks them unmeasured.
+Apple NPU use requires a separate Core ML compute-device trace on the target;
+allowing an accelerator does not prove a model actually ran there.
 
 ## Software acceptance vs. hardware qualification
 
