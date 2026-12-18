@@ -25,7 +25,14 @@ jobs:
       - name: Swift ring benchmark smoke test
         run: swift run -c release aerospatial-bench 10000
       - name: Swift virtual-time control scenario
-        run: swift run aerospatial-scenario /tmp/aerospatial-swift.jsonl 5 42 2
+        run: |
+          swift run aerospatial-scenario /tmp/aerospatial-swift.jsonl 5 42 2
+          swift run aerospatial-scenario /tmp/default.jsonl
+          swift run aerospatial-scenario /tmp/duration.jsonl 5
+          swift run aerospatial-scenario /tmp/seed.jsonl 5 42
+          swift run aerospatial-replay /tmp/default.jsonl
+          if swift run aerospatial-scenario /tmp/invalid.jsonl 5 42 invalid; then exit 1; fi
+          test ! -e /tmp/invalid.jsonl
 
   native-python:
     name: C++ / Python / parity

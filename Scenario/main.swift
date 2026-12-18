@@ -2,10 +2,11 @@ import Foundation
 import AeroSpatialCore
 
 let args = Array(CommandLine.arguments.dropFirst())
+let dropout = args.count == 4 ? Int(args[3]) : nil
 guard (1...4).contains(args.count),
       let duration = args.count > 1 ? Int(args[1]) : 10,
       let seed = args.count > 2 ? Int(args[2]) : 7,
-      let dropout = args.count > 3 ? Int(args[3]) : nil else {
+      args.count < 4 || dropout != nil else {
     fputs("Usage: aerospatial-scenario OUTPUT.jsonl [duration_seconds] [seed] [dropout_start_second]\n", stderr)
     exit(2)
 }
