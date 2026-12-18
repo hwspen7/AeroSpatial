@@ -16,6 +16,10 @@ jobs:
     container: swift:6.2
     steps:
       - uses: actions/checkout@v4
+      - name: Install Python for clock envelope interoperability
+        run: |
+          apt-get update -qq
+          apt-get install -y --no-install-recommends python3
       - name: Test portable Swift package and native bridge
         run: |
           AS_CLOCK_EXPORT=/tmp/clock.json swift test
