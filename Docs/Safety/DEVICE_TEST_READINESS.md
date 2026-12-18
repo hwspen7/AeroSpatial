@@ -284,3 +284,23 @@ PYTHONPATH=. python Scripts/qualification-passive-device.py iphone-endurance obs
 The report only checks declared observations and the exact trace digest.
 No iPhone run, thermal evidence, or genuine storage interruption means
 pending physical acceptance even if simulator tests pass.
+
+## Single-result acceptance command
+
+The dispatcher runs the existing evidence checkers with their full thresholds.
+It prints one result on standard output, with diagnostics on standard error:
+`1` and exit 0 for accepted evidence or `0` and exit 1 for missing, rejected
+or interrupted evidence. It does not start a recording or move equipment.
+
+| Evidence | Command prefix and input files |
+|---|---|
+| Stationary video and passive telemetry | `python Scripts/Validation/device-acceptance-gate.py video-reconnect REVIEW TRACE` |
+| Independent trajectory | `python Scripts/Validation/device-acceptance-gate.py field-track CANDIDATE REFERENCE REGISTRATION` |
+| Accelerated placement, temperature and power | `python Scripts/Validation/device-acceptance-gate.py accelerator PROFILE CPU ACCELERATED TRACE` |
+| Stationary AirPods observations | `python Scripts/Validation/device-acceptance-gate.py airpods OBSERVATIONS RAW_LOG` |
+| Passive stationary camera orientation, outputs disabled | `python Scripts/Validation/device-acceptance-gate.py passive-camera OBSERVATIONS RAW_LOG` |
+| iPhone endurance | `python Scripts/Validation/device-acceptance-gate.py iphone-endurance OBSERVATIONS RAW_LOG` |
+
+Keep traces private and confirm recording provenance. Fixture inputs and
+simulator data are rejected by the physical acceptance gate when declared.
+An unknown or missing recording cannot establish a physical result.
