@@ -255,6 +255,51 @@ class ResourceBudget:
         with self._lock:
             return self._host_reserved,self._device_reserved
 
+    def worker_scope(self):
+        """Describe the verified policy, not process-local reservation counters."""
+        from hashlib import sha256
+        import json
+
+        def fingerprint(identity):
+            if identity is None:
+                return None
+            return sha256(json.dumps(identity,separators=(',',':')).encode('ascii')).hexdigest()
+
+        self.check_host()
+        device_group=None
+        if self._kernel_device is not None:
+            self.check_device()
+            device_group=self._kernel_device.group
+        group=self._kernel_group
+        resident=self._rss
+        host_identity=None if group is None else group._anchor
+        if self._hard is not None:
+            import resource
+            host_identity=resource.getrlimit(resource.RLIMIT_AS)
+        limits=dict(maximum_workspace_bytes=self._workspace,
+                    maximum_rss_bytes=None if resident is None else resident.limit_bytes,
+                    rss_scope='process' if resident is None else resident.scope,
+                    maximum_device_workspace_bytes=self._device,
+                    maximum_device_observed_bytes=self._device_observed,
+                    hard_address_space_bytes=self._hard,
+                    hard_group_path=None if group is None else group.group,
+                    hard_group_memory_bytes=None if group is None else group.ceiling,
+                    hard_device_group_path=device_group,
+                    hard_device_uuid=self.hard_device_uuid,
+                    hard_device_bytes=None if device_group is None else self._kernel_device.ceiling)
+        return dict(limits=limits,host_identity=fingerprint(host_identity),
+                    device_identity=fingerprint(None if device_group is None else self._kernel_device._identity))
+
+    @classmethod
+    def from_worker_scope(cls,scope):
+        if (type(scope) is not dict or set(scope)!={'limits','host_identity','device_identity'}
+                or type(scope['limits']) is not dict):
+            raise ValueError('invalid worker resource scope')
+        budget=cls(**scope['limits'])
+        if budget.worker_scope()!=scope:
+            raise HardResourceLimitUnavailable('worker kernel identity or limits differ from admitted policy')
+        return budget
+
     def check_host(self):
         if self._hard is not None:
             _check_address_space_limit(self._hard)

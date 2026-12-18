@@ -518,6 +518,10 @@ jobs:
         run: |
           python -m pip install ".[mapping,privacy]"
           python -m unittest ToolkitTests.Storage.test_camera_retirement -v
+      - name: Verify contained inference termination and real ONNX retry
+        env:
+          PYTHONPATH: .
+        run: python -m unittest ToolkitTests.Runtime.test_contained_inference_worker ToolkitTests.Integration.test_accelerator_scheduler -v
       - name: Verify a disposable workload hits the kernel memory cap
         if: >-
           matrix.runner == 'ubuntu-latest' &&

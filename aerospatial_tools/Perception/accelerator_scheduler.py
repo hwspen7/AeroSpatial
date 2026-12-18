@@ -1,13 +1,14 @@
 """Ordered CPU/GPU/NPU scheduling for local, trusted ONNX vision work."""
 from contextlib import ExitStack, contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from hashlib import sha256
 import json
 from math import isfinite
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Lock
-from time import perf_counter_ns
+from threading import Event, Lock, Thread
+from time import monotonic_ns, perf_counter_ns, sleep
+from uuid import uuid4
 
 from aerospatial_tools.onnx_inference import VerifiedONNXRunner
 from aerospatial_tools.process_memory import (
@@ -38,6 +39,20 @@ class DispatchReceipt:
     physical_qualification: bool = False
 
 
+def _retain_worker_resources(worker,resources):
+    """Keep the private capsule and reservations alive until verified teardown."""
+    finished=Event()
+    def reap():
+        while not worker.cleanup():
+            sleep(.1)
+        try:
+            resources.close()
+        finally:
+            finished.set()
+    Thread(target=reap,name='inference-worker-cleanup',daemon=True).start()
+    return finished
+
+
 def require_provider_profile(events,provider):
     """Require profiler-attributed execution for every recorded node kernel."""
     if type(events) is not list:
@@ -60,6 +75,9 @@ class ScheduledONNXRunner:
     Uses OpenCV for CPU and optional ONNX Runtime CUDA/Qualcomm HTP for
     accelerator execution. A receipt reflects runtime-attributed placement;
     external device timing, power and thermal evidence is a separate check.
+    Native work runs in a contained process. The deadline includes native
+    startup and result validation; timed-out results are never retried on
+    another provider. Admission remains held until termination is verified.
     A supplied shared budget holds host admission through preprocessing,
     model load, execution and publication. Shared accelerator admission
     requires an enforceable, selected-device authority; an ONNX Runtime
@@ -95,6 +113,7 @@ class ScheduledONNXRunner:
         self._lock=Lock()
         self._last=None
         self._resources=resource_budget
+        self._cleanup_debt=None
         budget_allocation(self._resources,'scheduled inference',
                           self._host_workspace if self._resources is not None else None)
 
@@ -238,12 +257,99 @@ class ScheduledONNXRunner:
             raise RuntimeError('scheduled ONNX worker is busy')
         self._last=None
         started=perf_counter_ns()
+        gate=ExitStack()
         try:
+            if self._cleanup_debt is not None:
+                if not self._cleanup_debt.is_set():
+                    raise TimeoutError('previous inference worker termination is pending')
+                self._cleanup_debt=None
             scope=self._host_workspace if self._resources is not None else None
-            with budget_allocation(self._resources,'scheduled inference',scope):
-                return self._prepare(image,decoded,started)
+            gate.enter_context(budget_allocation(self._resources,'scheduled inference',scope))
+            return self._run_isolated(image,decoded,started,gate)
         finally:
-            self._lock.release()
+            try:
+                gate.close()
+            finally:
+                self._lock.release()
+
+    def _run_isolated(self,image,decoded,started,gate):
+        import numpy as np
+        from aerospatial_tools.Perception.contained_inference_worker import (
+            ContainedWorker, WorkerCleanupPending,
+        )
+        from aerospatial_tools.Perception.inference_exchange import open_result, write_input
+
+        channels,height,width=self._shape
+        expected=(height,width) if channels==1 else (height,width,channels)
+        if decoded:
+            if (type(image) is not np.ndarray or image.dtype!=np.uint8 or image.ndim!=3
+                    or image.shape[2]!=3 or not 1<=min(image.shape[:2])<=max(image.shape[:2])<=4096):
+                raise ValueError('invalid decoded BGR frame')
+            working=image.nbytes+(3+channels)*height*width
+        else:
+            if type(image) is not np.ndarray or image.dtype!=np.uint8 or image.shape!=expected:
+                raise ValueError('input image must match the declared uint8 layout')
+            working=5*image.size
+        allocated=self._artifact.memory_bytes
+        remaining=self._host_workspace-allocated-working
+        if remaining<1:
+            raise MemoryError('input and model exceed the declared host workspace')
+        limit=min(remaining,_MAX_MODEL_BYTES)
+        with self._catalog._file(self._artifact).open('rb') as source:
+            model=source.read(limit+1)
+        if len(model)>limit:
+            raise MemoryError('trusted model bytes exceed the host workspace')
+        if sha256(model).hexdigest()!=self._artifact.sha256:
+            raise ValueError('ONNX artifact changed after deployment')
+        preference=self._preference
+        if self._resources is not None and 'gpu' in preference:
+            has_preferred_gpu='cpu' not in preference or preference.index('gpu')<preference.index('cpu')
+            if has_preferred_gpu and self._resources.hard_device_uuid is not None:
+                from aerospatial_tools.geometry_dispatch import _CUDA
+                if not _CUDA.acquire(timeout=self._remaining(started)/1e9):
+                    raise TimeoutError('accelerator admission exceeded its deadline')
+                gate.callback(_CUDA.release)
+                try:
+                    gate.enter_context(self._resources.reserve(
+                        'contained CUDA inference',host_bytes=0,device_bytes=self._device_workspace))
+                except (HardResourceLimitUnavailable,ResourceBudgetExceeded):
+                    preference=tuple(backend for backend in preference if backend!='gpu')
+                    if not preference:
+                        raise RuntimeError('no compatible admitted backend: gpu')
+        root=Path(gate.enter_context(TemporaryDirectory(prefix='aerospatial-inference-')))
+        with (root/'model.onnx').open('xb') as target:
+            target.write(model)
+        del model
+        artifact=asdict(self._artifact)
+        artifact['relative_path']='model.onnx'
+        generation=uuid4().hex
+        authority=None if self._resources is None else self._resources.worker_scope()
+        request=dict(schema='aerospatial.inference-request/1',generation=generation,
+                     image=write_input(root,image),decoded=decoded,model=artifact,
+                     runner=dict(channels=channels,height=height,width=width,preference=preference,
+                                 host_workspace_bytes=self._host_workspace,
+                                 device_workspace_bytes=self._device_workspace,
+                                 max_output_elements=self._output_limit,
+                                 deadline_ms=self._deadline/1e6),
+                     authority=authority)
+        deadline=monotonic_ns()+self._remaining(started)
+        try:
+            with ContainedWorker('onnx',root) as worker:
+                response=worker.request(json.dumps(request,separators=(',',':'),allow_nan=False).encode(),deadline)
+        except WorkerCleanupPending as exc:
+            self._cleanup_debt=_retain_worker_resources(exc.worker,gate.pop_all())
+            raise
+        result,summary,receipt=open_result(root,response,generation=generation,max_elements=self._output_limit,
+                                          preference=preference,artifact=self._artifact)
+        if self._resources is not None and self._resources.worker_scope()!=authority:
+            raise HardResourceLimitUnavailable('parent inference resource authority changed')
+        if not self._catalog.verify(self._artifact):
+            raise ValueError('ONNX artifact changed during execution')
+        self._remaining(started)
+        elapsed=perf_counter_ns()-started
+        unavailable=self._preference[:self._preference.index(receipt.backend)]
+        self._last=replace(receipt,elapsed_ns=elapsed,unavailable=unavailable)
+        return result,replace(summary,elapsed_ns=elapsed)
 
     def _prepare(self,image,decoded,started):
         import numpy as np

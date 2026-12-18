@@ -143,6 +143,46 @@ class AcceleratorSchedulerTests(unittest.TestCase):
         self.assertIsNone(valid.last_dispatch)
         self.assertEqual(budget.reserved_bytes,(0,0))
 
+    def test_live_scheduler_terminates_unresponsive_child_without_publishing(self):
+        import os
+        import signal
+        import time
+        from concurrent.futures import ThreadPoolExecutor
+        from aerospatial_tools.process_memory import ResourceBudget
+        budget=ResourceBudget(12 << 20)
+        runner=self.runner(preference=('cpu',),host_workspace_bytes=12 << 20,
+                           resource_budget=budget,deadline_ms=1500)
+        expected=runner.infer(self.data)[0]
+        if os.name=='posix':
+            import psutil
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                underway=executor.submit(runner.infer,self.data)
+                limit=time.monotonic()+1
+                stopped=None
+                while stopped is None and time.monotonic()<limit:
+                    for child in psutil.Process().children():
+                        try:
+                            if 'aerospatial_tools.Perception.inference_worker' in child.cmdline():
+                                os.kill(child.pid,signal.SIGSTOP)
+                                stopped=child.pid
+                                break
+                        except (ProcessLookupError,psutil.NoSuchProcess):
+                            continue
+                    if stopped is None:
+                        time.sleep(.001)
+                self.assertIsNotNone(stopped,'real contained inference worker was not observed')
+                with self.assertRaises(TimeoutError):
+                    underway.result(timeout=4)
+            self.assertIsNone(runner.last_dispatch)
+            self.assertEqual(budget.reserved_bytes,(0,0))
+            with self.assertRaises(ProcessLookupError):
+                os.kill(stopped,0)
+        # Windows runs the actual blocking process test through its Job
+        # Object in the containment suite; qualify real inference here too.
+        result,_=runner.infer(self.data)
+        np.testing.assert_array_equal(result,expected)
+        self.assertEqual(budget.reserved_bytes,(0,0))
+
     def test_real_decoded_video_flows_through_scheduler(self):
         import cv2
         from aerospatial_tools.evidence_pipeline import EvidencePipelineConfig,index_video_evidence
