@@ -9,6 +9,7 @@ from zlib import error as CompressionError
 
 from aerospatial_tools.camera_checkpoint import CameraCheckpoint
 from aerospatial_tools.camera_stream import restore_record
+from aerospatial_tools.checkpoint_crypto import CheckpointLocked, read_key_file
 
 
 _ENTRY_LIMIT = 1024
@@ -17,7 +18,7 @@ _SCAN_BYTES = 384 * 1024**2
 _NAME = re.compile(r'([A-Za-z0-9][A-Za-z0-9_.-]{0,63})\.sqlite3\Z')
 
 
-def discover(directory):
+def discover(directory, *, encryption_key=None):
     """Return validated resume choices, not a guessed 'most recent' camera."""
     directory = Path(directory)
     mode = directory.lstat().st_mode
@@ -49,8 +50,14 @@ def discover(directory):
     for name,path,maximum_payload in sorted(choices):
         item = dict(session_id=name, checkpoint=path.name)
         try:
-            with CameraCheckpoint(path, read_only=True) as checkpoint:
-                record = checkpoint.load_versioned(maximum_payload_bytes=maximum_payload)
+            try:
+                with CameraCheckpoint(path, read_only=True) as checkpoint:
+                    record = checkpoint.load_versioned(maximum_payload_bytes=maximum_payload)
+            except CheckpointLocked:
+                if encryption_key is None:
+                    raise
+                with CameraCheckpoint(path, read_only=True, encryption_key=encryption_key) as checkpoint:
+                    record = checkpoint.load_versioned(maximum_payload_bytes=maximum_payload)
             if record is None:
                 item['status'] = 'empty'
             else:
@@ -59,6 +66,8 @@ def discover(directory):
                 item.update(status='resumable', snapshot=token, generation=generation,
                             segment=ack['segment'], scale=scale, calibration=calibration,
                             last_exposure_ns=str(exposure))
+        except CheckpointLocked:
+            item['status'] = 'locked'
         except (ValueError, OSError, EOFError, BadZipFile, CompressionError):
             # Do not repair, consume or silently substitute a different source.
             item['status'] = 'unavailable'
@@ -70,9 +79,11 @@ def main():
     import json
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('directory',type=Path)
+    parser.add_argument('--key-file',type=Path)
     args = parser.parse_args()
     try:
-        print(json.dumps(dict(sessions=discover(args.directory)),allow_nan=False))
+        key = None if args.key_file is None else read_key_file(args.key_file)
+        print(json.dumps(dict(sessions=discover(args.directory,encryption_key=key)),allow_nan=False))
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
 

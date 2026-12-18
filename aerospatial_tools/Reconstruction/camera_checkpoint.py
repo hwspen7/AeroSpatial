@@ -8,18 +8,30 @@ import re
 import sqlite3
 from time import perf_counter_ns
 
+from aerospatial_tools.checkpoint_crypto import CheckpointLocked, Cipher, cipher_types
+
 
 _MAX_STATE = 96 * 1024**2   # One maximal float64 depth frame and 8-bit luma.
 _MAX_ACK = 32768
 _FORMAT = 1
 _APPLICATION_ID = 0x41535643  # ASVC
+_ENCRYPTED_ID = 0x41535645    # ASVE
+_ENCRYPTED_FORMAT = 2
+_SEALED_ACK = "sealed"
 
 
 class CameraCheckpoint:
     """One atomic SQLite row; a stale owner cannot replace a newer commit."""
 
-    def __init__(self, path, *, read_only=False, require_existing=False):
+    def __init__(self, path, *, read_only=False, require_existing=False, encryption_key=None):
         self.read_only = read_only
+        self._cipher = None
+        if encryption_key is not None and (type(encryption_key) is not bytes or len(encryption_key)!=32):
+            raise ValueError('checkpoint encryption requires a 32-byte key')
+        types = cipher_types() if encryption_key is not None else None
+        self._application_id = _APPLICATION_ID if types is None else _ENCRYPTED_ID
+        self._format = _FORMAT if types is None else _ENCRYPTED_FORMAT
+        fresh = False
         path = Path(path)
         if path.is_symlink() or path.exists() and not path.is_file():
             raise ValueError('checkpoint must be a regular local file')
@@ -32,6 +44,7 @@ class CameraCheckpoint:
                 pass
             else:
                 os.close(fd)
+                fresh = True
         if path.is_symlink() or not path.is_file() or (os.name=='posix' and path.stat().st_mode & 0o077):
             raise ValueError('checkpoint must be private (mode 0600 on POSIX)')
         try:
@@ -41,13 +54,16 @@ class CameraCheckpoint:
             raise OSError('cannot open camera checkpoint') from exc
         try:
             self._db.execute('PRAGMA trusted_schema=OFF')
+            marker = self._check_container(allow_unmarked=not read_only and (types is None or fresh))
+            if marker == _ENCRYPTED_ID:
+                row = self._db.execute('SELECT salt,verifier FROM camera_seal WHERE id=1').fetchone()
+                if row is None or type(row[1]) is not bytes or len(row[1])!=32:
+                    raise ValueError('invalid encrypted checkpoint metadata')
+                self._cipher = Cipher(encryption_key,row[0],types,verifier=row[1])
             if read_only:
-                if self._db.execute('PRAGMA application_id').fetchone()[0] != _APPLICATION_ID:
-                    raise ValueError('not an AeroSpatial camera checkpoint')
                 return
             # Single SQLite rollback journal. A transaction must reach durable
             # commit before the worker publishes a corresponding acknowledgement.
-            self._check_container()
             mode = self._db.execute('PRAGMA journal_mode=DELETE').fetchone()[0]
             if mode != 'delete':
                 raise ValueError('rollback journal unavailable')
@@ -55,23 +71,40 @@ class CameraCheckpoint:
             self._db.execute('PRAGMA secure_delete=ON')
             with self._db:
                 self._db.execute('BEGIN IMMEDIATE')
-                self._check_container()
+                marker = self._check_container(allow_unmarked=types is None or fresh)
+                if marker and types is not None and self._cipher is None:
+                    raise ValueError('checkpoint was initialized by another writer; reopen it')
                 self._db.execute('''CREATE TABLE IF NOT EXISTS camera_state (
                     id INTEGER PRIMARY KEY CHECK (id=1), version INTEGER NOT NULL,
                     generation INTEGER NOT NULL CHECK (generation>0),
                     payload BLOB NOT NULL, acknowledgement TEXT NOT NULL, digest BLOB NOT NULL)''')
-                if self._db.execute('PRAGMA application_id').fetchone()[0] != _APPLICATION_ID:
-                    self._db.execute(f'PRAGMA application_id={_APPLICATION_ID}')
+                if not marker:
+                    if types is not None:
+                        salt=os.urandom(32)
+                        self._cipher=Cipher(encryption_key,salt,types)
+                        self._db.execute('CREATE TABLE camera_seal (id INTEGER PRIMARY KEY CHECK (id=1), '
+                                         'salt BLOB NOT NULL, verifier BLOB NOT NULL)')
+                        self._db.execute('INSERT INTO camera_seal VALUES (1,?,?)',(salt,self._cipher.verifier))
+                    self._db.execute(f'PRAGMA application_id={self._application_id}')
+        except CheckpointLocked:
+            self._db.close()
+            raise
         except (sqlite3.Error, ValueError) as exc:
             self._db.close()
             raise OSError(f'cannot initialize camera checkpoint: {exc}') from exc
 
-    def _check_container(self):
+    def _check_container(self, *, allow_unmarked=False):
         marker = self._db.execute('PRAGMA application_id').fetchone()[0]
-        if marker == _APPLICATION_ID:
-            return
-        if marker or self._db.execute('SELECT 1 FROM sqlite_master LIMIT 1').fetchone():
+        if marker == self._application_id:
+            return marker
+        if marker == _ENCRYPTED_ID:
+            raise CheckpointLocked('encrypted checkpoint requires its original key')
+        if self._application_id == _ENCRYPTED_ID:
+            if marker or not allow_unmarked:
+                raise ValueError('encryption requires a new path; existing plaintext checkpoints are not converted')
+        if marker or not allow_unmarked or self._db.execute('SELECT 1 FROM sqlite_master LIMIT 1').fetchone():
             raise ValueError('not an AeroSpatial camera checkpoint')
+        return marker
 
     def __enter__(self):
         return self
@@ -80,8 +113,8 @@ class CameraCheckpoint:
         self._db.close()
 
     @staticmethod
-    def _digest(generation, payload, ack):
-        h = hashlib.sha256(f'{_FORMAT}:{generation}:'.encode('ascii'))
+    def _digest(generation, payload, ack, version=_FORMAT):
+        h = hashlib.sha256(f'{version}:{generation}:'.encode('ascii'))
         h.update(payload)
         h.update(ack.encode('utf-8'))
         return h.digest()
@@ -90,7 +123,7 @@ class CameraCheckpoint:
         record = self.load_versioned()
         return None if record is None else record[:3]
 
-    def load_versioned(self, *, maximum_payload_bytes=_MAX_STATE):
+    def load_versioned(self, *, maximum_payload_bytes=_MAX_STATE+_MAX_ACK+Cipher.OVERHEAD):
         if type(maximum_payload_bytes) is not int or maximum_payload_bytes < 0:
             raise ValueError('invalid checkpoint read budget')
         try:
@@ -102,15 +135,20 @@ class CameraCheckpoint:
                 if row is None:
                     return None
                 version, gen, size, count, check = row
-                if (version != _FORMAT or type(gen) is not int or not 0 < gen < 2**63
-                        or type(size) is not int or not 0 < size <= min(_MAX_STATE, maximum_payload_bytes)
+                overhead = _MAX_ACK+Cipher.OVERHEAD if self._cipher is not None else 0
+                if (version != self._format or type(gen) is not int or not 0 < gen < 2**63
+                        or type(size) is not int or not 0 < size <= min(_MAX_STATE+overhead, maximum_payload_bytes)
                         or type(count) is not int or not 0 < count <= _MAX_ACK or check != 32):
                     raise ValueError('unsupported or oversized camera checkpoint')
                 payload, ack, digest = self._db.execute('''SELECT payload,acknowledgement,digest
                                                           FROM camera_state WHERE id=1''').fetchone()
                 if (not isinstance(payload, bytes) or not isinstance(ack, str) or not isinstance(digest, bytes)
-                        or not hmac.compare_digest(self._digest(gen,payload,ack), digest)):
+                        or not hmac.compare_digest(self._digest(gen,payload,ack,version), digest)):
                     raise ValueError('camera checkpoint checksum mismatch')
+                if self._cipher is not None:
+                    if ack!=_SEALED_ACK or len(payload)<=Cipher.OVERHEAD:
+                        raise ValueError('invalid encrypted checkpoint envelope')
+                    payload,ack=self._cipher.unseal(gen,payload,_MAX_ACK,_MAX_STATE)
                 try:
                     response = json.loads(ack, parse_constant=_reject_json_constant)
                 except (ValueError, RecursionError) as exc:
@@ -143,7 +181,9 @@ class CameraCheckpoint:
         generation = expected+1
         if not 0 < generation < 2**63:
             raise ValueError('camera checkpoint generation overflow')
-        digest = self._digest(generation,payload,ack)
+        if self._cipher is not None:
+            payload,ack=self._cipher.seal(generation,payload,ack),_SEALED_ACK
+        digest = self._digest(generation,payload,ack,self._format)
         try:
             set_busy_timeout()
             with self._db:
@@ -152,7 +192,7 @@ class CameraCheckpoint:
                 if (old[0] if old is not None else 0) != expected:
                     raise ValueError('stale camera checkpoint writer; restart to recover')
                 self._db.execute('INSERT OR REPLACE INTO camera_state VALUES (1,?,?,?,?,?)',
-                                 (_FORMAT,generation,payload,ack,digest))
+                                 (self._format,generation,payload,ack,digest))
                 # Still reversible here. Once SQLite starts the final commit,
                 # do not reinterpret a durable success as a rejected request.
                 if deadline_ns is not None:
