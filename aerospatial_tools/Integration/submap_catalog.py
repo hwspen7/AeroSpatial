@@ -109,6 +109,38 @@ def _checksum(session,frame,calibration,edge,size,reviewed,windows,work,payload)
     return h.digest()
 
 
+
+def _inactive_sessions(db):
+    """Validate retained lineage before hiding superseded originals from queries."""
+    if db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='map_merge'").fetchone() is None:
+        return set()
+    rows=db.execute("""SELECT source,target,source_digest,prior_target_digest,merged_digest,registration_digest
+                       FROM map_merge LIMIT ?""",(_SESSIONS,)).fetchall()
+    if not rows:
+        return set()
+    if len(rows)>=_SESSIONS:
+        raise ValueError('map merge lineage exceeds bounded capacity')
+    sessions=dict(db.execute('SELECT id,digest FROM map_session LIMIT ?',(_SESSIONS+1,)))
+    if len(sessions)>_SESSIONS:
+        raise ValueError('map merge session capacity exceeded')
+    lineage={}
+    for source,target,digest,prior,combined,proof in rows:
+        _identity(source)
+        _identity(target)
+        if (source in lineage or target not in sessions or sessions.get(source)!=digest or source==target
+                or any(type(value) is not bytes or len(value)!=32 for value in (digest,prior,combined,proof))):
+            raise ValueError('invalid map merge lineage')
+        lineage[source]=target
+    for source in lineage:
+        seen=set()
+        while source in lineage:
+            if source in seen:
+                raise ValueError('cyclic map merge lineage')
+            seen.add(source)
+            source=lineage[source]
+    return set(lineage)
+
+
 def _agree(a,b):
     if a.session_id!=b.session_id or a.frame_id!=b.frame_id:
         return False
@@ -120,12 +152,12 @@ def _agree(a,b):
 class SubmapCatalog:
     """Import immutable confirmed geometry; never writes a source map."""
 
-    def __init__(self, path, *, read_only=False):
+    def __init__(self, path, *, read_only=False, require_existing=False):
         self.read_only=read_only
         path=Path(path)
         if path.is_symlink():
             raise ValueError('catalog must be a regular private file')
-        if not read_only and not path.exists():
+        if not read_only and not require_existing and not path.exists():
             try:
                 fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
             except FileExistsError:
@@ -186,8 +218,11 @@ class SubmapCatalog:
                 raise ValueError('catalog capacity exceeded')
             if self.db.execute("SELECT 1 FROM map_session WHERE id=? OR frame=?",(session_id,frame_id)).fetchone():
                 raise ValueError('session or coordinate frame already registered')
-            old_windows,old_work=self.db.execute('''SELECT coalesce(sum(window_count),0),coalesce(sum(work),0)
-                                                   FROM map_session WHERE calibration=?''',(calibration,)).fetchone()
+            inactive=_inactive_sessions(self.db)
+            existing=self.db.execute('SELECT id,window_count,work FROM map_session WHERE calibration=?',(calibration,))
+            costs=[(windows,work) for stored,windows,work in existing if stored not in inactive]
+            old_windows=sum(windows for windows,_ in costs)
+            old_work=sum(work for _,work in costs)
             if old_windows+windows_count>_CELLS or old_work+window_work>_WINDOW_LANDMARKS:
                 raise ValueError('combined catalog work exceeds capacity')
             self.db.execute('INSERT INTO map_session VALUES(?,?,?,?,?,?,?,?,?,?)',
@@ -201,10 +236,12 @@ class SubmapCatalog:
         self.db.execute('BEGIN')
         try:
             stamp=_revision(self.db)
+            inactive=sorted(_inactive_sessions(self.db))
+            clause='' if not inactive else ' AND id NOT IN ('+','.join('?' for _ in inactive)+')'
             rows=self.db.execute('''SELECT id,frame,calibration,cell_m,landmarks,reviewed,
                                           window_count,work,length(payload),length(digest)
-                                   FROM map_session WHERE calibration=? ORDER BY id LIMIT ?''',
-                                 (calibration,_SESSIONS+1)).fetchall()
+                                   FROM map_session WHERE calibration=?'''+clause+' ORDER BY id LIMIT ?',
+                                 (calibration,*inactive,_SESSIONS+1)).fetchall()
             if not rows:
                 raise NoFeatureMatch('no catalog session for calibration')
             if len(rows)>_SESSIONS or any(type(r[4]) is not int or not 8<=r[4]<=_LANDMARKS or
