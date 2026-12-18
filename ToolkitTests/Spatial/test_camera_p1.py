@@ -13,7 +13,7 @@ try:
 except ImportError as exc:
     raise unittest.SkipTest('requires mapping extras') from exc
 
-from aerospatial_tools.feature_window import solve
+from aerospatial_tools.feature_window import preintegrate, solve
 from aerospatial_tools.camera_replay import read_clip, replay
 
 
@@ -64,18 +64,22 @@ class CameraTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 solve(**{**self.args,'tracks':uv,**change})
 
-    def test_sparse_solver_preserves_result_with_fewer_residual_calls(self):
+    def test_analytic_solver_matches_centered_jacobian_and_reference_fit(self):
         from scipy.optimize import least_squares
 
         times = 1 + np.arange(6)*50_000_000
         imu_ns = 1 + np.arange(26)*10_000_000
         ext = np.repeat(np.eye(4)[None],6,axis=0)
+        ext[:,0,3]=np.linspace(.005,.055,6)
+        ext[:,:3,:3]=Rotation.from_rotvec(np.c_[np.linspace(0.,.08,6),np.zeros((6,2))]).as_matrix()
         body = ext.copy()
         body[:, 0, 3] = .01*np.arange(6)
         body[:, :3, :3] = Rotation.from_rotvec(np.c_[np.zeros((6,2)), np.radians(np.arange(6))]).as_matrix()
         imu = np.tile([0., 0., 9.80665, 0., 0., np.radians(20)], (len(imu_ns),1))
-        uv = self.project(body) + np.random.default_rng(47).normal(0., .1, (6, 48, 2))
-        args = {**self.args, 'tracks': uv, 'velocity': [.2, 0., 0.], 'times': times,
+        cameras=body@ext
+        cam0=(self.world-cameras[0,:3,3])@cameras[0,:3,:3]
+        uv = self.project(cameras) + np.random.default_rng(47).normal(0., .1, (6, 48, 2))
+        args = {**self.args, 'tracks': uv, 'depths':cam0[:,2], 'velocity': [.2, 0., 0.], 'times': times,
                 'imu_ns': imu_ns, 'imu': imu, 'extrinsics': ext, 'uncertainty_ns': [100]*6}
         counts = []
         def run(dense):
@@ -86,8 +90,14 @@ class CameraTests(unittest.TestCase):
                     calls += 1
                     return fn(x)
                 if dense:
-                    kwargs.pop('jac_sparsity')
-                    kwargs.pop('tr_options')
+                    analytic = kwargs['jac']
+                    # Validate derivatives at a perturbed pose/velocity/bias,
+                    # not just at the initial near-zero residual.
+                    point = x0 + np.random.default_rng(17).normal(0,.003,x0.shape)
+                    axes = np.eye(len(point))*1e-6
+                    numeric = np.column_stack([(fn(point+d)-fn(point-d))/2e-6 for d in axes])
+                    np.testing.assert_allclose(analytic(point),numeric,atol=2e-5,rtol=2e-5)
+                    kwargs['jac'] = '3-point'
                 fit = least_squares(count, x0, **kwargs)
                 counts.append(calls)
                 return fit
@@ -99,6 +109,33 @@ class CameraTests(unittest.TestCase):
         np.testing.assert_allclose(sparse.bias, dense.bias, atol=1e-5)
         self.assertAlmostEqual(sparse.pixel_rms, dense.pixel_rms, places=5)
         self.assertLess(counts[1], counts[0])
+
+    def test_batched_imu_midpoint_matches_scalar_reference(self):
+        rng=np.random.default_rng(719)
+        for count in (3,12,32,47):
+            stamps=1+np.r_[0,np.cumsum(rng.integers(2_000_000,6_000_000,count-1))]
+            start,end=int(stamps[0]+333),int(stamps[-1]-287)
+            imu=rng.normal(size=(count,6)); imu[:,:3]+=[0.,0.,9.80665]
+            bias=rng.normal(0,.005,6)
+
+            def scalar(b):
+                p,v,r=np.zeros(3),np.zeros(3),Rotation.identity()
+                for i in range(count-1):
+                    dt=(min(stamps[i+1],end)-max(stamps[i],start))*1e-9
+                    sample=imu[i+1]-b
+                    spin=sample[3:]*dt
+                    acc=(r*Rotation.from_rotvec(spin*.5)).apply(sample[:3])
+                    p+=v*dt+.5*acc*dt*dt
+                    v+=acc*dt
+                    r=r*Rotation.from_rotvec(spin)
+                return np.r_[p,v,r.as_rotvec()]
+
+            base,jac,duration=preintegrate(stamps,imu,start,end,bias)
+            want=scalar(bias)
+            np.testing.assert_allclose(base,want,atol=1e-12)
+            np.testing.assert_allclose(jac,np.column_stack([(scalar(bias+d)-want)*1e5
+                                                              for d in np.eye(6)*1e-5]),atol=1e-8)
+            self.assertAlmostEqual(duration,(end-start)*1e-9)
 
     def fixture(self):
         image = np.random.default_rng(2).integers(0,256,(120,160),np.uint8)

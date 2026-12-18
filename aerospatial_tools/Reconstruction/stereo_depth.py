@@ -55,3 +55,70 @@ def rectified_depth(left, right, *, fx, baseline_m):
     z[good] = fx * baseline_m / d[good]
     z[(z < .05) | (z > 100)] = np.nan
     return z
+
+
+def feature_depth(left, right, pixels, *, fx, baseline_m, max_disparity=96):
+    """Sparse, uniquely matched depth for rectified feature centers, not a mesh.
+
+    Return one depth per requested pixel; unsupported points are NaN.
+    A zero disparity match or ambiguous alternative never supplies scale.
+    """
+    points = np.asarray(pixels, dtype=float)
+    if (left.ndim != 2 or left.dtype != np.uint8 or right.shape != left.shape
+            or right.dtype != left.dtype or not 16 <= left.shape[0] <= 2160
+            or not 64 <= left.shape[1] <= 4096 or points.ndim != 2
+            or points.shape[1] != 2 or len(points) > 256 or not np.isfinite(points).all()
+            or not np.isfinite([fx, baseline_m]).all() or fx < 1 or not .005 <= baseline_m <= 2
+            or type(max_disparity) is not int or not 4 <= max_disparity <= 128):
+        raise ValueError('invalid sparse stereo input or calibration')
+    height, width = left.shape
+    radius = 3
+    delta = np.arange(-radius, radius+1)
+    dy, dx = np.meshgrid(delta, delta, indexing='ij')
+    dx, dy = dx.ravel(), dy.ravel()
+    d = np.arange(min(max_disparity+1, width-2*radius))
+    output = np.full(len(points), np.nan)
+    safe = ((points[:, 0] >= radius) & (points[:, 0] < width-radius-.5)
+            & (points[:, 1] >= radius) & (points[:, 1] < height-radius-.5))
+    ids = np.flatnonzero(safe)
+    if not len(ids):
+        return output
+    x, y = np.rint(points[ids]).astype(int).T
+
+    def match(source, other, center, direction):
+        patches = source[y[:, None]+dy, center[:, None]+dx].astype(np.float32)
+        patches -= patches.mean(axis=1, keepdims=True)
+        centers = center[:, None] + direction*d[None, :]
+        valid = (centers >= radius) & (centers < width-radius)
+        # Clamp only for gathering; out-of-bounds alternatives never compete.
+        sample_x = np.clip(centers, radius, width-radius-1)
+        candidates = other[y[:, None, None]+dy, sample_x[:, :, None]+dx].astype(np.float32)
+        candidates -= candidates.mean(axis=2, keepdims=True)
+        costs = np.mean(np.abs(candidates-patches[:, None, :]), axis=2)
+        costs[~valid] = np.inf
+        index = costs.argmin(axis=1)
+        row = np.arange(len(center))
+        best = costs[row, index]
+        near = np.abs(d[None,:]-index[:, None]) <= 1
+        alternative = np.min(np.where(near, np.inf, costs), axis=1)
+        usable = ((index > 0) & (index < len(d)-1) & (best <= 22)
+                  & (patches.std(axis=1) >= 4)
+                  & (alternative > best + np.maximum(1.5, .10*best)))
+        prev = costs[row, np.maximum(0, index-1)]
+        following = costs[row, np.minimum(len(d)-1,index+1)]
+        sub = index.astype(float)
+        curved = usable & np.isfinite(prev) & np.isfinite(following)
+        curvature = prev[curved] + following[curved] - 2*best[curved]
+        strong = curvature > 1e-6
+        idx = np.flatnonzero(curved)[strong]
+        sub[idx] += np.clip(.5*(prev[idx]-following[idx])/curvature[strong], -.5, .5)
+        return index, sub, usable
+
+    discrete, disparity, good = match(left, right, x, -1)
+    centers = np.clip(x-discrete, radius, width-radius-1)
+    reverse_idx, reverse, back = match(right, left, centers, 1)
+    depth = fx*baseline_m/np.maximum(disparity, 1e-6)
+    trustworthy = (good & back & (discrete == reverse_idx) & (np.abs(disparity-reverse) <= 1)
+                   & (depth >= .05) & (depth <= 100))
+    output[ids[trustworthy]] = depth[trustworthy]
+    return output

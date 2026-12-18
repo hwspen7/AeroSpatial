@@ -5,19 +5,23 @@ import json
 from math import prod
 from pathlib import Path
 import sys
+from time import perf_counter_ns
 from zipfile import BadZipFile, ZipFile, ZIP_DEFLATED, ZIP_STORED
 from zlib import error as CompressionError
 
 import numpy as np
 
 from aerospatial_tools.camera_replay import tracks
-from aerospatial_tools.incremental_vio import CalibratedFrame, IncrementalVIO
+from aerospatial_tools.incremental_vio import CalibratedFrame, IncrementalVIO, StereoObservation
 
 
 FRAME_FIELDS = {'receipt_ns', 'exposure_ns', 'uncertainty_ns', 'luma', 'body_from_camera', 'depth_m'}
 INITIAL_FIELDS = FRAME_FIELDS | {'calibration', 'clock_domain', 'imu_mount', 'intrinsics',
                                  'enu_from_body0', 'velocity0', 'bias0'}
 BATCH_FIELDS = FRAME_FIELDS | {'calibration', 'imu_ns', 'imu'}
+STEREO_FIELDS = {'right_luma', 'right_exposure_ns', 'right_uncertainty_ns'}
+STEREO_INITIAL = (INITIAL_FIELDS - {'depth_m'}) | STEREO_FIELDS | {'stereo_baseline_m'}
+STEREO_BATCH = (BATCH_FIELDS - {'depth_m'}) | STEREO_FIELDS
 MAX_ARCHIVE_BYTES = 256 * 1024**2
 MAX_LINE = 1024
 
@@ -28,7 +32,8 @@ def _archive(path, fields):
     with path.open('rb') as stream:
         with ZipFile(stream) as archive:
             items = archive.infolist()
-            if (len(items) != len(fields) or {i.filename for i in items} != {f'{k}.npy' for k in fields}
+            names = {i.filename for i in items}
+            if (len(items) != len(names) or not any(names == {f'{k}.npy' for k in schema} for schema in fields)
                     or sum(i.file_size for i in items) > MAX_ARCHIVE_BYTES):
                 raise ValueError('unexpected or oversized camera archive members')
             for item in items:
@@ -57,13 +62,22 @@ def _archive(path, fields):
 
 def read_frames(data, minimum, maximum):
     receipt, time, error = (np.asarray(data[k]) for k in ('receipt_ns', 'exposure_ns', 'uncertainty_ns'))
-    images, transforms, depth = (np.asarray(data[k])
-                                 for k in ('luma', 'body_from_camera', 'depth_m'))
+    images, transforms = (np.asarray(data[k]) for k in ('luma', 'body_from_camera'))
     if (images.ndim != 3 or not minimum <= len(images) <= maximum
             or any(v.shape != (len(images),) for v in (receipt, time, error))
-            or transforms.shape != (len(images), 4, 4) or depth.shape != images.shape):
+            or transforms.shape != (len(images), 4, 4)):
         raise ValueError('invalid camera stream frame batch')
-    return [CalibratedFrame(*args) for args in zip(receipt, time, error, images, transforms, depth)]
+    if 'depth_m' in data.files:
+        depth = np.asarray(data['depth_m'])
+        if depth.shape != images.shape:
+            raise ValueError('aligned depth shape mismatch')
+        return [CalibratedFrame(*args) for args in zip(receipt, time, error, images, transforms, depth)]
+    right, rt, ru = (np.asarray(data[key]) for key in ('right_luma', 'right_exposure_ns', 'right_uncertainty_ns'))
+    if right.shape != images.shape or rt.shape != time.shape or ru.shape != error.shape:
+        raise ValueError('stereo frame batch shape mismatch')
+    return [CalibratedFrame(r, t, u, im, transform, None, StereoObservation(ri, ti, ui))
+            for r, t, u, im, transform, ri, ti, ui in zip(receipt, time, error, images, transforms,
+                                                        right, rt, ru)]
 
 
 def _file(folder, name):
@@ -74,9 +88,11 @@ def _file(folder, name):
     return candidate
 
 
-def serve(initial, inbox, source, output):
+def serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_ns=None, ready_event=False):
     """Consume one local filename per line; emit one result before reading the next."""
-    with _archive(initial, INITIAL_FIELDS) as data:
+    if max_service_ns is not None and (type(max_service_ns) is not int or not 0 < max_service_ns <= 60_000_000_000):
+        raise ValueError('invalid service budget')
+    with _archive(initial, (INITIAL_FIELDS, STEREO_INITIAL)) as data:
         if (str(data['clock_domain']) != 'host-monotonic'
                 or str(data['imu_mount']) not in ('aircraft-body', 'rig-body')):
             raise ValueError('requires mapped exposure times and rigidly mounted IMU')
@@ -85,8 +101,16 @@ def serve(initial, inbox, source, output):
             raise ValueError('missing calibration version')
         calibration = str(version)
         first, = read_frames(data, 1, 1)
+        stereo = first.stereo is not None
+        baseline = np.asarray(data['stereo_baseline_m']) if stereo else None
+        if stereo and (baseline.shape or baseline.dtype.kind != 'f'):
+            raise ValueError('stereo baseline must be a scalar in meters')
         estimator = IncrementalVIO(data['intrinsics'], first, data['enu_from_body0'],
-                                   data['velocity0'], data['bias0'], tracks)
+                                   data['velocity0'], data['bias0'], tracks,
+                                   stereo_baseline_m=float(baseline) if stereo else None)
+        schema, scale = ((STEREO_BATCH,), 'calibrated-sparse-stereo-m') if stereo else ((BATCH_FIELDS,), 'aligned-depth-m')
+    if ready_event:
+        print(json.dumps(dict(status='ready', scale=scale, calibration=calibration)), file=output, flush=True)
 
     for line in iter(lambda: source.readline(MAX_LINE + 1), ''):
         if len(line) > MAX_LINE:
@@ -98,14 +122,16 @@ def serve(initial, inbox, source, output):
         name = line.strip()
         if not name:
             continue
+        deadline = None if max_service_ns is None else perf_counter_ns()+max_service_ns
         try:
-            with _archive(_file(inbox, name), BATCH_FIELDS) as data:
+            with _archive(_file(inbox, name), schema) as data:
                 frames = read_frames(data, 1, 5)
                 run_calibration = np.asarray(data['calibration'])
                 if run_calibration.shape or run_calibration.dtype.kind != 'U' or str(run_calibration) != calibration:
                     raise ValueError('camera stream calibration changed')
-                poses, evidence = estimator.advance(frames, data['imu_ns'], data['imu'])
-            result = dict(batch=name, status='accepted', scale='aligned-depth-m', calibration=calibration,
+                poses, evidence = estimator.advance(frames, data['imu_ns'], data['imu'],
+                                                    max_compute_ns=max_compute_ns, deadline_ns=deadline)
+            result = dict(batch=name, status='accepted', scale=scale, calibration=calibration,
                           frame='first-sensor-meters', pose_matrices=poses.tolist(),
                           exposure_ns=[str(int(f.exposure_ns)) for f in frames],
                           inliers=evidence.inliers, pixel_rms=evidence.pixel_rms)
@@ -118,10 +144,24 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('initial', type=Path)
     parser.add_argument('inbox', type=Path)
+    parser.add_argument('--max-compute-ms', type=int, help='reject late pose batches without advancing state')
+    parser.add_argument('--max-service-ms', type=int, help='include archive loading in the pose commit deadline')
+    parser.add_argument('--ready-event', action='store_true', help='emit initialization acknowledgement')
+    parser.add_argument('--opencv-threads', type=int, default=1)
     args = parser.parse_args()
+    if args.max_compute_ms is not None and not 1 <= args.max_compute_ms <= 60000:
+        parser.error('compute budget must be between 1 and 60000 ms')
+    if args.max_service_ms is not None and not 1 <= args.max_service_ms <= 60000:
+        parser.error('service budget must be between 1 and 60000 ms')
+    if not 1 <= args.opencv_threads <= 16:
+        parser.error('OpenCV thread count must be between 1 and 16')
     if not args.inbox.is_dir():
         parser.error('inbox must be a directory')
-    serve(args.initial, args.inbox, sys.stdin, sys.stdout)
+    import cv2
+    cv2.setNumThreads(args.opencv_threads)
+    serve(args.initial, args.inbox, sys.stdin, sys.stdout, ready_event=args.ready_event,
+          max_compute_ns=None if args.max_compute_ms is None else args.max_compute_ms*1_000_000,
+          max_service_ns=None if args.max_service_ms is None else args.max_service_ms*1_000_000)
 
 
 if __name__ == '__main__':
