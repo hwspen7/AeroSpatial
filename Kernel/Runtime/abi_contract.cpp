@@ -12,7 +12,8 @@ extern "C" int as_native_abi_info(ASNativeAbiInfo *out, size_t capacity) {
                         AS_NATIVE_FEATURE_PIPELINE_METRICS |
                         AS_NATIVE_FEATURE_COVARIANCE_DIAGNOSTICS | AS_NATIVE_FEATURE_CUE_ENGINE |
                         AS_NATIVE_FEATURE_TYPED_GRAPH | AS_NATIVE_FEATURE_HOST_GRAPH_MODULES |
-                        AS_NATIVE_FEATURE_IMU_BRACKET | AS_NATIVE_FEATURE_GRAPH_PROFILE;
+                        AS_NATIVE_FEATURE_IMU_BRACKET | AS_NATIVE_FEATURE_GRAPH_PROFILE |
+                        AS_NATIVE_FEATURE_HOST_CLOCK_DOMAINS;
     std::memcpy(out, &info, sizeof(info));
     return 1;
 }

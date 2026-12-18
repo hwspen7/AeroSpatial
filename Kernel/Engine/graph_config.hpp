@@ -30,9 +30,14 @@ struct GraphImplementation {
 
 GraphConfig parseGraph(std::string_view);
 std::string serializeGraph(const GraphConfig&);
+GraphConfig parseGraph(std::string_view,const ClockDomains&);
+std::string serializeGraph(const GraphConfig&,const ClockDomains&);
 // Optional adapters must cover exactly the declared sources. An empty list
 // creates push-only inputs; adapters are never loaded by a manifest.
 std::unique_ptr<Engine> startGraph(const GraphConfig&, const std::vector<GraphImplementation>&,
                                    Limits = {}, ASResourceGovernor* shared = nullptr,
                                    const std::vector<Device>& adapters = {});
+std::unique_ptr<Engine> startGraph(const GraphConfig&, const std::vector<GraphImplementation>&,
+                                   Limits, ASResourceGovernor*, const std::vector<Device>&,
+                                   const ClockDomains&);
 } // namespace aerospatial

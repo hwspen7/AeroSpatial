@@ -5,6 +5,7 @@
 
 namespace {
 struct ClockDomain {
+    uint32_t id = 0;
     uint64_t source = 0;
     uint64_t mapped = 0;
     bool valid = false;
@@ -13,25 +14,42 @@ struct ClockDomain {
 }
 struct ASClockQuality {
     ASClockQuality(uint64_t age, uint64_t uncertainty, uint64_t jump)
-        : maximum_age(age), maximum_uncertainty(uncertainty), maximum_jump(jump) {}
+        : maximum_age(age), maximum_uncertainty(uncertainty), maximum_jump(jump) {
+        domains[0].id=AS_CLOCK_AIRPODS;
+        domains[1].id=AS_CLOCK_IPHONE;
+        domains[2].id=AS_CLOCK_AIRCRAFT;
+    }
     const uint64_t maximum_age, maximum_uncertainty, maximum_jump;
     std::mutex mutex;
-    std::array<ClockDomain, 3> domains{};
+    std::array<ClockDomain, AS_CLOCK_DOMAIN_CAPACITY> domains{};
+    size_t count = 3;
+    ClockDomain* find(uint32_t id) {
+        for (size_t i=0; i<count; ++i) if (domains[i].id==id) return &domains[i];
+        return nullptr;
+    }
 };
 extern "C" ASClockQuality *as_clock_quality_create(uint64_t age, uint64_t uncertainty,
                                                       uint64_t jump) {
     if (!age || !uncertainty || !jump) return nullptr;
     return new (std::nothrow) ASClockQuality(age, uncertainty, jump);
 }
+extern "C" int as_clock_quality_register(ASClockQuality *q,uint32_t id) {
+    if (!q || !id) return 0;
+    std::lock_guard<std::mutex> lock(q->mutex);
+    if (q->count==q->domains.size() || q->find(id)) return 0;
+    q->domains[q->count++].id=id;
+    return 1;
+}
 extern "C" void as_clock_quality_destroy(ASClockQuality *q) { delete q; }
 static int evaluate(ASClockQuality *q, uint32_t domain,
                                          uint64_t source, uint64_t mapped,
                                          uint64_t arrival, uint64_t uncertainty,
                                          ASClockReport *out, bool commit) {
-    if (!q || !out || domain < AS_CLOCK_AIRPODS || domain > AS_CLOCK_AIRCRAFT)
-        return AS_CLOCK_INVALID;
+    if (!q || !out || !domain) return AS_CLOCK_INVALID;
     std::lock_guard<std::mutex> lock(q->mutex);
-    auto &d = q->domains[domain - 1];
+    auto *entry=q->find(domain);
+    if (!entry) return AS_CLOCK_INVALID;
+    auto &d=*entry;
     int result = AS_CLOCK_ACCEPTED;
     const uint64_t age = arrival >= mapped ? arrival - mapped : mapped - arrival;
     if (!source || !mapped || !arrival) result = AS_CLOCK_INVALID;
@@ -62,9 +80,11 @@ static int evaluate(ASClockQuality *q, uint32_t domain,
     return result;
 }
 extern "C" int as_clock_quality_reset(ASClockQuality *q, uint32_t domain) {
-    if (!q || domain < AS_CLOCK_AIRPODS || domain > AS_CLOCK_AIRCRAFT) return 0;
+    if (!q || !domain) return 0;
     std::lock_guard<std::mutex> lock(q->mutex);
-    auto &d = q->domains[domain - 1];
+    auto *entry=q->find(domain);
+    if (!entry) return 0;
+    auto &d=*entry;
     d.source = d.mapped = 0;
     d.valid = false;
     d.stats.has_anchor = 0;

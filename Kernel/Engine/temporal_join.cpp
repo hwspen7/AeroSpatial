@@ -65,6 +65,9 @@ struct TemporalJoin::State {
 };
 
 TemporalJoin::TemporalJoin(std::vector<JoinPort> schema, JoinLimits limits, ASResourceGovernor* shared)
+    :TemporalJoin(std::move(schema),limits,shared,ClockDomains{}) {}
+TemporalJoin::TemporalJoin(std::vector<JoinPort> schema,JoinLimits limits,ASResourceGovernor* shared,
+                           const ClockDomains& clocks)
     :state_(std::make_unique<State>(limits)) {
     if (schema.size()<2 || schema.size()>16 || !limits.capacity_per_port || limits.capacity_per_port>64 ||
         !limits.reference_clock_id || !limits.window_ns || limits.window_ns>1'000'000'000 ||
@@ -79,7 +82,7 @@ TemporalJoin::TemporalJoin(std::vector<JoinPort> schema, JoinLimits limits, ASRe
         const bool causal=def.policy==JoinPolicy::causal_position && !s.ports.empty() &&
                           def.schema.kind==Kind::position;
         if ((!nearest && !linear && !causal) ||
-            !def.stream || def.domain<AS_CLOCK_AIRPODS || def.domain>AS_CLOCK_AIRCRAFT || !validPort(def.schema) ||
+            !def.stream || !clocks.contains(def.domain) || !validPort(def.schema) ||
             std::any_of(s.ports.begin(),s.ports.end(),[&](const State::Port& p){return p.contract.stream==def.stream;}))
             throw std::invalid_argument("invalid or duplicate temporal join port");
         s.ports.push_back({def,{}});
@@ -310,7 +313,15 @@ bool decodeHeadBusSample(const ASBusHeader& header,const void* data,size_t bytes
 
 extern "C" int as_imu_bracket_v1(const ASIMUBracketEndpointV1 *low,const ASIMUBracketEndpointV1 *high,
                                  const ASIMUBracketTargetV1 *target,double *out,size_t capacity) {
+    return as_imu_bracket_with_clock_domains_v1(low,high,target,out,capacity,nullptr,0);
+}
+extern "C" int as_imu_bracket_with_clock_domains_v1(
+    const ASIMUBracketEndpointV1 *low,const ASIMUBracketEndpointV1 *high,
+    const ASIMUBracketTargetV1 *target,double *out,size_t capacity,
+    const uint32_t *ids,size_t count) {
     using namespace aerospatial;
+    ClockDomains clocks;
+    if (!clocks.add(ids,count)) return AS_GRAPH_INVALID_V1;
     if (!low || !high || !target || !out || capacity<6) return AS_GRAPH_INVALID_V1;
     const auto schema=[](const ASGraphPortV1& p) {
         return PortSchema{static_cast<Kind>(p.kind),p.components,static_cast<SignalUnit>(p.unit),
@@ -333,7 +344,7 @@ extern "C" int as_imu_bracket_v1(const ASIMUBracketEndpointV1 *low,const ASIMUBr
     if (!matchesPort(port,a) || !matchesPort(port,b)) return AS_GRAPH_INVALID_V1;
     if (!target->reference_clock_id || low->reference_clock_id!=target->reference_clock_id ||
         high->reference_clock_id!=target->reference_clock_id || !low->stamp.stream ||
-        low->stamp.domain<AS_CLOCK_AIRPODS || low->stamp.domain>AS_CLOCK_AIRCRAFT ||
+        !clocks.contains(low->stamp.domain) ||
         target->watermark_ns<target->mapped_ns ||
         target->watermark_ns-target->mapped_ns<target->window_ns ||
         high->stamp.mapped_ns>target->watermark_ns)

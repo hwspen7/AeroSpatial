@@ -32,7 +32,8 @@ enum {
     AS_NATIVE_FEATURE_TYPED_GRAPH = 1u << 5,
     AS_NATIVE_FEATURE_HOST_GRAPH_MODULES = 1u << 6,
     AS_NATIVE_FEATURE_IMU_BRACKET = 1u << 7,
-    AS_NATIVE_FEATURE_GRAPH_PROFILE = 1u << 8
+    AS_NATIVE_FEATURE_GRAPH_PROFILE = 1u << 8,
+    AS_NATIVE_FEATURE_HOST_CLOCK_DOMAINS = 1u << 9
 };
 typedef struct {
     uint32_t struct_size;
@@ -77,6 +78,9 @@ enum {
     AS_CLOCK_STALE = 3, AS_CLOCK_UNCERTAIN = 4, AS_CLOCK_JUMP = 5
 };
 enum { AS_CLOCK_AIRPODS = 1, AS_CLOCK_IPHONE = 2, AS_CLOCK_AIRCRAFT = 3 };
+/* A bounded host registry: three built-in aliases plus additional nonzero
+   IDs, for up to 64 distinct clocks (one per supported graph source). */
+#define AS_CLOCK_DOMAIN_CAPACITY 64u
 typedef struct ASClockQuality ASClockQuality;
 typedef struct {
     uint64_t accepted;
@@ -90,6 +94,9 @@ typedef struct {
    This function NEVER estimates a clock offset or silently translates domains. */
 ASClockQuality *as_clock_quality_create(uint64_t max_age_ns,
                                         uint64_t max_uncertainty_ns, uint64_t max_jump_ns);
+/* Returns 1 only when a new domain was registered. No eviction or implicit
+   registration; zero, duplicates and exhausted capacity return 0. */
+int as_clock_quality_register(ASClockQuality *quality, uint32_t domain);
 void as_clock_quality_destroy(ASClockQuality *quality);
 int as_clock_quality_observe(ASClockQuality *quality, uint32_t domain,
                              uint64_t source_ns, uint64_t mapped_ns,
@@ -185,6 +192,15 @@ enum {
 int as_graph_open_v1(const char *manifest, size_t manifest_size,
                      const ASGraphBindingV1 *registry, size_t registry_size,
                      uint64_t deadline_ns, ASGraphV1 **out);
+/* Additional domain IDs are host-owned, not authorized by the manifest.
+   Pass only custom IDs; aliases are implicit. The list is copied on open.
+   Duplicates, zero and overflow are rejected before any host callback. */
+int as_graph_open_with_clock_domains_v1(const char *manifest, size_t size,
+    const ASGraphBindingV1 *registry, size_t registry_size, uint64_t deadline_ns,
+    const uint32_t *additional_domains, size_t additional_count, ASGraphV1 **out);
+int as_graph_open_host_with_clock_domains_v1(const char *manifest, size_t size,
+    const ASGraphHostModuleV1 *registry, size_t registry_size, uint64_t deadline_ns,
+    const uint32_t *additional_domains, size_t additional_count, ASGraphV1 **out);
 void as_graph_close_v1(ASGraphV1 *graph);
 /* Caller provides the full typed schema. Invalid input is not a new result. */
 int as_graph_push_v1(ASGraphV1 *graph, const ASGraphStampV1 *stamp,
@@ -221,6 +237,11 @@ typedef struct {
 int as_imu_bracket_v1(const ASIMUBracketEndpointV1 *lower,
                       const ASIMUBracketEndpointV1 *upper,
                       const ASIMUBracketTargetV1 *target, double *out, size_t capacity);
+
+/* Equivalent interpolation with explicit host registration for custom IDs. */
+int as_imu_bracket_with_clock_domains_v1(const ASIMUBracketEndpointV1 *lower,
+    const ASIMUBracketEndpointV1 *upper, const ASIMUBracketTargetV1 *target,
+    double *out, size_t capacity, const uint32_t *additional_domains, size_t additional_count);
 
 #ifdef __cplusplus
 }

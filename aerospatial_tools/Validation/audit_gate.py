@@ -5,6 +5,7 @@ import contextlib
 import json
 from pathlib import Path
 import re
+import subprocess
 import sys
 import unittest
 
@@ -40,6 +41,8 @@ def main(argv=None):
     strict = commands.add_parser("strict-tests", help="Run required repository test modules")
     strict.add_argument("--expected-count", type=int)
     strict.add_argument("modules", nargs="+")
+    clocks = commands.add_parser("host-clock-domains", help="Validate independent clocks in the native build")
+    clocks.add_argument("--build-dir", type=Path, default=Path("build-native"))
     for contract in sorted(_CONTRACTS):
         commands.add_parser(contract)
     args = parser.parse_args(argv)
@@ -53,6 +56,25 @@ def main(argv=None):
         if args.expected_count is not None and args.expected_count < 1:
             parser.error("expected test count must be positive")
         return _test_contract(args.modules, expected_count=args.expected_count)
+    if args.command == "host-clock-domains":
+        try:
+            result = subprocess.run(
+                ["ctest", "--test-dir", str(args.build_dir), "--output-on-failure", "--no-tests=error",
+                 "-R", "^native_(host_clock_domains|clock_quality|temporal_join|graph_config)$"],
+                capture_output=True, text=True, timeout=90,
+            )
+        except (OSError, subprocess.TimeoutExpired) as error:
+            parser.exit(1, f"Native clock acceptance could not run: {error}\n")
+        sys.stderr.write(result.stdout + result.stderr)
+        if result.returncode != 0:
+            return 1
+        # Test discovery and execution must include the new contract and all three legacy suites.
+        if not all("native_" + suffix in result.stdout
+                   for suffix in ("host_clock_domains", "clock_quality", "temporal_join", "graph_config")):
+            print("Required native clock tests were not all executed", file=sys.stderr)
+            return 1
+        print(json.dumps(dict(passed=True, executed=4, contract="host-clock-domains"), sort_keys=True))
+        return 0
     return _test_contract(_CONTRACTS[args.command])
 
 
