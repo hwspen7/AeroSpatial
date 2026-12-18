@@ -9,18 +9,18 @@ where applicable. A prior run is not the required clean-candidate rerun.
 
 | Item | State | Evidence or external input |
 |---|---:|---|
-| Original engine and runtime regression | 0 | Full candidate rerun required. |
-| Session retention and recovery | 0 | Full explicit execution, backup and failure-path gate required. |
-| Production capture synchronization | 0 | Production ingress and deterministic timing acceptance required. |
-| Typed host modules and graph authoring | 0 | Full candidate rerun required. |
-| Unified hard resource budget | 0 | Unified pressure and hard limit gate required. |
-| Accelerator scheduling and observation | 0 | Cross-backend dispatch and fixture gates required. |
-| Online relocalization and map merging | 0 | Live transition and atomic merge gate required. |
-| Distributed SDK binary compatibility | 0 | Release/prerelease asset identities and matrix required. |
-| Studio and independent trajectory alignment | 0 | Target-log ingress and independent alignment gate required. |
-| Device software and binary gate interface | 0 | Production entry point and binary gate fixtures required. |
-| Descriptive naming | 0 | Tree search and separate commit required. |
-| Clean checkout and CI | 0 | Fresh checkout, logs and exact source CI required. |
+| Original engine and runtime regression | 1 | Exact clean native 41/41, Swift 158/158, Python 422/422; Foundation 16/16, iPhone 19/19. |
+| Session retention and recovery | 1 | 38/38; explicit retirement, verified encrypted restore, old source migration, damaged source and denied-write/reader paths. |
+| Production capture synchronization | 1 | Native timing and installed engine passed; calibrated production worker 4/4 under deterministic jitter, reconnect and independent holdout. Physical capture is separate. |
+| Typed host modules and graph authoring | 1 | Native graph and relocated installed C graph passed; graph SDK 11/11, Swift contracts and real browser drag/drop passed. |
+| Unified hard resource budget | 0 | 21/21 software cases and 100 real decode/inference pressure rounds; no verified hard NPU memory authority or physical device allocation trace. |
+| Accelerator scheduling and observation | 0 | 20/20 software cases; current observed-deadline guard rejects late results but does not terminate a blocked native provider. Physical qualification is separate. |
+| Online relocalization and map merging | 1 | 28/28, including independently validated tracking handoff, durable online map merge/reopen and rollback. |
+| Distributed SDK binary compatibility | 0 | Three packaged platforms and both older-client ABIs passed; the authorized publication request returned HTTP 403. Public-download jobs did not run. |
+| Studio and independent trajectory alignment | 1 | 10/10 alignment/ingress, seven live browser cases and separate map/graph browser commands passed. |
+| Device software and binary gate interface | 1 | 26/26 software fixture tests; each command printed 0 and exited 1 with empty evidence. Six independent physical rows remain unchanged. |
+| Descriptive naming | 1 | Clean scanner emitted zero disallowed names; standalone rename commit f179b41 preserved wire/API versions. |
+| Clean checkout and CI | 1 | Exact clean d109d32 software gates passed; Foundation 16/16, iPhone 19/19 and DJI-linked application compile all succeeded. |
 | DJI encoded video and passive telemetry | 0 | Connect stationary device and record three real reconnects. |
 | Independent trajectory truth | 0 | Connect real capture device and independent survey instrument. |
 | NVIDIA and Apple accelerators | 0 | Connect physical devices; collect real accelerator, power and thermal traces. |
@@ -434,3 +434,67 @@ shared admission, and refuses a shared NPU request without equivalent device
 memory authority. Physical accelerator allocation and placement are separate
 from this software evidence. Re-run hosted verification for this exact commit
 before changing the candidate's acceptance states.
+
+## Clean qualification of the shared-resource candidate
+
+Qualified source: `d109d32f8bec3a8ffc096c970014e0dc60b63198`.
+This evidence update changes no executable source. The candidate was cloned
+from the development branch and verified detached, with fresh build
+directories, Python virtual environment and cache directories.
+
+```text
+bash Scripts/run-checks.sh
+Stage naming matches: 0
+100% tests passed out of 41
+Executed 158 tests, with 0 failures (0 unexpected)
+Ran 422 tests in 80.110s
+OK
+
+PYTHONPATH=. python Scripts/Validation/run-regression-suite.py all
+Ran 422 tests in 82.593s
+OK
+
+ctest --test-dir consumer --output-on-failure --no-tests=error
+1/2 Test #1: installed_engine ................. Passed
+2/2 Test #2: installed_graph_c ................ Passed
+100% tests passed out of 2
+```
+
+Both strict runs executed with zero skipped tests. The consumer build used a
+relocated install tree so the two external tests exercised installed headers
+and library. The browser commands `python Studio/check.py` and
+`python Studio/graph_check.py` exited zero; `python Studio/live_check.py`
+and `python Studio/device_live_check.py` reported six and one passing cases.
+
+| Named software gate | Command output |
+|---|---|
+| Session retention and recovery | `Ran 38 tests in 41.681s`; `OK`. |
+| Production capture synchronization | `Ran 4 tests in 3.559s`; `OK`; native timing and relocated engine passed. |
+| Typed graph SDK and authoring | `Ran 11 tests in 0.656s`; `OK`; native graph and relocated C graph passed. |
+| Unified resource admission fixture and host pressure | `Ran 21 tests in 2.736s`; `OK`. |
+| Scheduling and evidence, existing software paths | `Ran 20 tests in 1.945s`; `OK`. |
+| Online relocalization and map merging | `Ran 28 tests in 3.737s`; `OK`. |
+| Installed SDK, pre-publication | `Ran 13 tests in 0.643s`; `OK`. |
+| Studio trajectory and device-format ingress | `Ran 10 tests in 1.172s`; `OK`. |
+| Device fixture and gate interface | `Ran 26 tests in 1.103s`; `OK`. |
+
+An independent loop exercised 100 real MJPEG decode admissions, with two
+competing scheduled ONNX CPU jobs each round. All 200 competing jobs were
+refused, all 200 retries after decoder closure matched the actual inference
+digest, and the final reservation was `[0, 0]`. No hardware result was
+derived from these cases. All six CLI wrappers returned exactly stdout
+`0` and exit `1` for empty evidence.
+
+[Foundation](https://github.com/hwspen7/AeroSpatial/actions/runs/50394636564)
+completed 16/16 jobs. The [iPhone simulator](https://github.com/hwspen7/AeroSpatial/actions/runs/50394636515/job/155481327846)
+reported `Executed 19 tests, with 0 failures (0 unexpected)` and
+`** TEST SUCCEEDED **`. The [DJI-linked application](https://github.com/hwspen7/AeroSpatial/actions/runs/50394636551)
+compiled. The [Linux, Windows and macOS SDK package jobs](https://github.com/hwspen7/AeroSpatial/actions/runs/50394636735)
+passed the old client against both packaged ABIs; neither public release tag
+exists and the publication failure documented above remains unresolved.
+
+The scheduling timeout path currently checks the deadline before and after
+native work. A native call that never returns can therefore occupy its worker
+and reservation despite an elapsed deadline. Closing this distinct code gate
+requires a contained worker with verified termination/reap and no stale result
+or automatic replay, tested against an actual stopped process.
