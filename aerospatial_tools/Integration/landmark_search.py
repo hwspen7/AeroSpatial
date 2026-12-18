@@ -47,7 +47,7 @@ def rgbd_features(gray, depth_m, intrinsics):
     return np.asarray(points,dtype=float).reshape(-1,3), np.asarray(descriptors,dtype=np.uint8).reshape(-1,32)
 
 
-def unique_matching(query, reference):
+def unique_matching(query, reference, *, symmetric_aliases=False):
     """Mutual best, with independent margin from each runner-up and no bit ties."""
     import cv2
     if len(query)<2 or len(reference)<2:
@@ -68,8 +68,9 @@ def unique_matching(query, reference):
         return accepted,strong_aliases
 
     forward,aliases=distinct(query,reference)
-    backward,_=distinct(reference,query)
-    return [(i,j) for i,j in sorted(forward.items()) if backward.get(j)==i],aliases
+    backward,reverse_aliases=distinct(reference,query)
+    return ([(i,j) for i,j in sorted(forward.items()) if backward.get(j)==i],
+            max(aliases,reverse_aliases) if symmetric_aliases else aliases)
 
 
 def _revision(db):
