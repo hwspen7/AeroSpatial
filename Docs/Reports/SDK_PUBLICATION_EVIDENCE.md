@@ -38,3 +38,65 @@ SDK release gate: public release is absent for hwspen7/AeroSpatial/native-sdk-1.
 
 CI release input qualification is tracked independently from the public
 download result. No ABI was graded from absent public assets.
+
+## Exact attempt and owner handoff
+
+The prerelease request is `2eb8c65a8afca9bfea921c50d32e50e07893dd92`.
+The [canonical publisher](https://github.com/hwspen7/AeroSpatial/actions/runs/50403169663/job/155510902219)
+used the job's built-in `GITHUB_TOKEN` and declared Actions read /
+Contents write. Its read-only preflight passed with exact source and
+artifact pins. The command `python Scripts/Validation/publish-sdk-release.py publish`
+selected the approved draft-prerelease path and exited 1:
+
+```json
+{"method":"POST","path":"/releases","http_status":403,"accepted_permissions":"contents=write; contents=write,workflows=write","body":{"message":"Resource not accessible by integration","documentation_url":"https://docs.github.com/rest/releases/releases#create-a-release","status":"403"}}
+```
+
+The earlier direct ref route used the same named command with the reference
+publication mode, the workflow token and Contents write. Its first mutation
+`POST /repos/hwspen7/AeroSpatial/git/refs` returned 403 and process exit 1;
+the historical log retained no HTTP response body. It did not create a tag.
+The draft route actually reached GitHub and did not dispatch the public matrix.
+
+The authenticated inspection returned:
+
+| Read | HTTP | Response and meaning |
+|---|---:|---|
+| Repository metadata | 200 | Default branch `refactor/organized-source-layout`. |
+| Effective branch/tag/push ruleset listing with parent rules | 200 | `[]`; no ruleset names were exposed. |
+| Default Actions workflow permissions | 403 | `Resource not accessible by integration`; GitHub requested `administration=read`. Repository default was not asserted. |
+| Default branch protection | 403 | `Resource not accessible by integration`; GitHub requested `administration=read`. Hidden protection was not inferred. |
+| Exact workflow-tree comparison | 200 | The legacy target differs in `core-tests.yml`, `sdk-publication.yml` and `sdk-release-assets.yml`. The current target does not differ. |
+
+The integration is denied at the release write. GitHub's accepted-permissions
+header and the legacy workflow-tree difference are consistent with the
+[documented Workflows write requirement for that target](https://docs.github.com/en/rest/releases/releases#create-a-release).
+The Actions job already requests Contents write and cannot grant itself
+Workflows write. No existing protection, credentials or tags were changed.
+
+**One owner action:** Publish the verified prerelease pair in
+[GitHub Releases](https://github.com/hwspen7/AeroSpatial/releases) using a
+repository principal authorized for both exact targets: `native-sdk-1.4.0`
+at `a0929f934da5e2a516437254f87556d68eeb62e2` and `native-sdk-1.6.0`
+at `fff7eb636d6a4652d22a434296c97e93b0027451`. Resolve the exact targets
+rather than selecting the latest default-branch tip. Set each to prerelease
+and attach its six individually verified archive/manifest files from
+[the exact successful package artifacts](https://github.com/hwspen7/AeroSpatial/actions/runs/50402341735);
+the separately supplied upload bundle has these in `legacy/` and `current/`.
+Do not upload the outer archive as a substitute for the individual SDK files
+and do not remove branch/tag protections.
+
+**One verification command after publication (read-only matrix):**
+
+```sh
+curl -fsS -o /dev/null https://api.github.com/repos/hwspen7/AeroSpatial/releases/tags/native-sdk-1.4.0 && curl -fsS -o /dev/null https://api.github.com/repos/hwspen7/AeroSpatial/releases/tags/native-sdk-1.6.0 && gh workflow run sdk-publication.yml --repo hwspen7/AeroSpatial --ref refactor/organized-source-layout -f request_sha=2eb8c65a8afca9bfea921c50d32e50e07893dd92
+```
+
+We executed that exact command before publication. Its first public guard
+reported `curl: (22) The requested URL returned error: 404` and exit 22.
+It did not call GitHub workflow dispatch. Independent public queries returned
+HTTP 404 and `{"message":"Not Found","status":"404"}` for both exact release
+lookups. A direct remote Git query listed neither exact SDK ref. With both
+releases visible, the verification workflow uses no publishing job and
+only accepts the pinned public assets after the actual old-header client
+passes against both ABI releases on all three hosts.
