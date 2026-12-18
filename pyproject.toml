@@ -20,6 +20,7 @@ cuda = ["numpy>=1.24", "numba>=0.60", "numba-cuda>=0.4"]
 [project.scripts]
 aerospatial = "aerospatial_tools.cli:main"
 aerospatial-device-kit = "aerospatial_tools.Devices.device_kit:main"
+audit-gate = "aerospatial_tools.Validation.audit_gate:main"
 
 [tool.setuptools.packages.find]
 where = ["."]

@@ -1,0 +1,59 @@
+"""Source-checkout acceptance commands with nonzero status on incomplete evidence."""
+
+import argparse
+import contextlib
+import json
+from pathlib import Path
+import re
+import sys
+import unittest
+
+_CONTRACTS = {
+    "focused-test-enforcement": ("ToolkitTests.Transport.test_audit_gate",),
+}
+_TEST_MODULE = re.compile(r"ToolkitTests(?:\.[A-Za-z_][A-Za-z0-9_]*)+\Z")
+
+
+def _test_contract(names, *, expected_count=None):
+    with contextlib.redirect_stdout(sys.stderr):
+        loader = unittest.TestLoader()
+        suite = loader.loadTestsFromNames(names)
+        count = suite.countTestCases()
+        result = unittest.TextTestRunner(stream=sys.stderr, verbosity=2).run(suite)
+    expected = count if expected_count is None else expected_count
+    accepted = bool(
+        expected and count == result.testsRun == expected
+        and result.wasSuccessful() and not result.skipped and not result.expectedFailures
+    )
+    print(json.dumps(dict(
+        passed=accepted, expected=expected, discovered=count, run=result.testsRun,
+        skipped=len(result.skipped), failures=len(result.failures), errors=len(result.errors),
+        expected_failures=len(result.expectedFailures),
+    ), sort_keys=True))
+    return 0 if accepted else 1
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    strict = commands.add_parser("strict-tests", help="Run required repository test modules")
+    strict.add_argument("--expected-count", type=int)
+    strict.add_argument("modules", nargs="+")
+    for contract in sorted(_CONTRACTS):
+        commands.add_parser(contract)
+    args = parser.parse_args(argv)
+    checkout = Path.cwd()
+    if not (checkout / "ToolkitTests").is_dir() or not (checkout / "Kernel" / "CMakeLists.txt").is_file():
+        parser.error("run the gate from the root of a source checkout")
+    sys.path.insert(0, str(checkout))
+    if args.command == "strict-tests":
+        if not all(_TEST_MODULE.fullmatch(name) for name in args.modules):
+            parser.error("test names must be inside ToolkitTests")
+        if args.expected_count is not None and args.expected_count < 1:
+            parser.error("expected test count must be positive")
+        return _test_contract(args.modules, expected_count=args.expected_count)
+    return _test_contract(_CONTRACTS[args.command])
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

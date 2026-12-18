@@ -734,3 +734,9 @@ exit 22, before dispatch. Separate requests returned HTTP 404 with
 `{"message":"Not Found","status":"404"}` for both tags. The authorization
 failure was not bypassed; publication and public binary qualification
 remain unverified.
+
+## Audit repair evidence
+
+| Audit item | State | Evidence |
+| --- | --- | --- |
+| Required focused suites reject missing coverage | 0 | Initial regression: 3 tests failed against the missing entry point. `audit-gate focused-test-enforcement` then ran 3/3 with no skips; missing SDK and missing module both returned nonzero. Exact candidate CI and clean regression pending. |
