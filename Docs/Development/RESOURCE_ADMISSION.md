@@ -31,6 +31,19 @@ provider arena setting is not treated as a hard limit. Shared QNN inference
 is not admitted without a supported hard device-memory authority; CPU
 fallback still requires explicit policy and shared host admission.
 
+Scheduled inference starts a contained native worker per submission. Its
+absolute deadline includes startup, model loading, native calls and result
+validation; timed-out work never triggers an automatic CPU rerun. On Linux
+and macOS the supervisor owns a separate process group; on Windows the
+worker cannot receive its request until it joins a kill-on-close Job
+Object. The parent retains host and admitted device reservations and
+private exchange files until the worker has been reaped. If the operating
+system cannot promptly terminate a worker, the scheduler refuses reuse
+while a background cleanup retains those reservations. Child startup time
+counts against the configured deadline; neither a process-level deadline
+nor a provider placement receipt qualifies accelerator throughput or
+driver recovery on a physical device.
+
 For Linux, a supervisor may set a finite hard and soft process address-space
 limit before starting the worker. Construct the budget with
 `hard_address_space_bytes` to require that the kernel already enforces a

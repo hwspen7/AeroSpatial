@@ -498,3 +498,40 @@ native work. A native call that never returns can therefore occupy its worker
 and reservation despite an elapsed deadline. Closing this distinct code gate
 requires a contained worker with verified termination/reap and no stale result
 or automatic replay, tested against an actual stopped process.
+
+## Native inference deadline supervision
+
+The in-process scheduler could reject a returned late result, but had no
+way to terminate a native call that failed to return. The containment
+and binary exchange tests initially failed to import the missing worker.
+The production scheduler now starts a contained process behind a request
+barrier. The parent retains admitted resources through verified teardown,
+requires the child's scoped authority to match, and publishes only a
+generation-matched, bounded, digest-verified result within the deadline.
+It does not rerun a timed-out task on another provider.
+
+A real Linux test observed the actual scheduled worker, stopped it with
+the OS signal, verified expiry, process termination and reap without
+publication, then ran a genuine ONNX inference through the same scheduler
+and checked that reservations returned to zero. This proves the stopped
+process was removed; it does not identify the exact instruction stopped.
+
+```text
+PYTHONPATH=. python -m unittest ToolkitTests.Integration.test_accelerator_scheduler ToolkitTests.Runtime.test_contained_inference_worker ToolkitTests.Storage.test_unified_resource_budget ToolkitTests.Storage.test_geometry_dispatch -v
+Ran 33 tests in 11.445s
+OK
+
+PYTHONPATH=. python Scripts/Validation/run-regression-suite.py all
+Ran 431 tests in 90.349s
+OK
+
+PYTHONPATH=. python -m unittest ToolkitTests.Runtime.test_contained_inference_worker ToolkitTests.Integration.test_accelerator_scheduler -v
+Ran 18 tests in 7.083s
+OK
+```
+
+The full and focused suites had no skipped cases. The final focused run
+also covers preservation of writable result arrays. The exact hosted
+Linux/macOS/Windows containment step and complete clean gates must pass
+before changing the accelerator scheduling state. No physical driver
+termination or return-to-service result is claimed.
