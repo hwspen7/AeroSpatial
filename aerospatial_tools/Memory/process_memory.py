@@ -35,9 +35,31 @@ def current_rss_bytes():
 
 
 def peak_rss_bytes():
-    """Linux kernel high-water estimate for this process, not a hard memory cap."""
-    if not sys.platform.startswith('linux'):
-        raise OSError('process-peak resident memory scope requires Linux procfs')
+    """Host high-water estimate, in bytes; never substitute current or virtual memory."""
+    if sys.platform.startswith('linux'):
+        peak=_linux_peak_rss()
+    elif sys.platform=='darwin':
+        import resource
+        try:
+            # Darwin's getrusage reports bytes, unlike Linux's ru_maxrss.
+            peak=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        except (OSError,ValueError) as exc:
+            raise OSError('cannot measure process-peak resident memory') from exc
+    elif sys.platform=='win32':
+        psutil=_psutil()
+        try:
+            # Windows PeakWorkingSetSize is already in bytes.
+            peak=psutil.Process().memory_info().peak_wset
+        except (AttributeError,OSError,psutil.Error) as exc:
+            raise OSError('cannot measure process-peak resident memory') from exc
+    else:
+        raise OSError('process-peak resident memory scope unsupported on this host')
+    if type(peak) is not int or not 0<peak<2**63:
+        raise OSError('invalid process-peak resident memory measurement')
+    return peak
+
+
+def _linux_peak_rss():
     try:
         with open('/proc/self/status','rb') as status:
             raw=status.read(65537)
@@ -47,10 +69,7 @@ def peak_rss_bytes():
     if (len(raw)>65536 or len(rows)!=1 or len(rows[0])!=3 or rows[0][2]!=b'kB'
             or not rows[0][1].isdigit() or len(rows[0][1])>16):
         raise OSError('invalid process-peak resident memory measurement')
-    peak=int(rows[0][1])*1024
-    if not 0<peak<2**63:
-        raise OSError('invalid process-peak resident memory measurement')
-    return peak
+    return int(rows[0][1])*1024
 
 
 def current_tree_rss_bytes():

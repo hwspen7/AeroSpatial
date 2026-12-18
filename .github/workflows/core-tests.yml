@@ -468,3 +468,9 @@ jobs:
           cmake --build "$client" --config Release --target legacy_sdk_runtime
           python Scripts/qualify-sdk-abi.py --install-tree 4 "$scratch/aero-sdk-old" --legacy-probe-dir "$client/legacy-bin"
           python Scripts/qualify-sdk-abi.py --install-tree 6 "$scratch/aero-sdk-current" --legacy-probe-dir "$client/legacy-bin"
+      - name: Exercise the host's real peak resident memory counters
+        env:
+          PYTHONPATH: .
+        run: |
+          python -m pip install "psutil>=5.9"
+          python -m unittest ToolkitTests.Storage.test_process_memory_budget.ResidentMemoryTests.test_peak_policy_records_released_pages_on_host -v

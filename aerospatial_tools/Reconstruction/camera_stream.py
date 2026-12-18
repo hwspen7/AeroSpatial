@@ -425,7 +425,7 @@ def main():
     parser.add_argument('--expected-checkpoint', help='resume only the exact inspected generation and digest')
     parser.add_argument('--max-rss-mib',type=int,help='cooperative RSS admission in MiB')
     parser.add_argument('--rss-scope',choices=RSS_SCOPES,default='process',
-                        help='current process, current tree, or Linux process high-water RSS')
+                        help='current process, current tree, or host process high-water RSS')
     parser.add_argument('--relocalization-catalog',type=Path,help='enable read-only locate and map-anchor requests')
     parser.add_argument('--relocalization-max-age-ms',type=int,default=2000)
     parser.add_argument('--opencv-threads', type=int, default=1)
