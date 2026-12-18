@@ -19,6 +19,62 @@ final class DJIAdapter: NSObject, DroneAdapter {
     private var videoReceiver: DJIEncodedVideoReceiver?
     private var onDeviceEvidence: ((DeviceEvidence?) -> Void)?
 
+    private enum Update: Sendable {
+        case flight(GeoPoint?, Double?, Double?, Bool)
+        case pitch(Double?)
+        case battery(Int?)
+    }
+    private struct Event: Sendable {
+        let source: ObjectIdentifier
+        let received: Double
+        let update: Update
+    }
+    private nonisolated let events = CallbackBatch<Event>()
+    var droppedUpdates: UInt64 { events.lossCount }
+
+    private nonisolated func enqueue(_ component: AnyObject, _ time: Double, _ update: Update) {
+        let event = Event(source: ObjectIdentifier(component), received: time, update: update)
+        guard let token = events.offer(event) else { return }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            guard let batch = self.events.drain(token) else {
+                self.clearConnection()
+                self.onStatus?("Telemetry queue overflow. Reconnect to resume observation.")
+                return
+            }
+            for event in batch { self.consume(event) }
+        }
+    }
+
+    private func consume(_ event: Event) {
+        let time = event.received
+        guard accepting, let product = currentAircraft, time >= connectedAt else { return }
+        switch event.update {
+        case let .flight(point, altitude, heading, flying):
+            guard let fc = product.flightController, ObjectIdentifier(fc) == event.source else { return }
+            if flying { review = nil }
+            guard time > snapshot.uptime else { return }
+            snapshot.uptime = time
+            snapshot.position = point
+            snapshot.altitudeMeters = altitude
+            snapshot.headingDegrees = heading
+            snapshot.flying = flying
+            var observation = snapshot
+            observation.expireMeasurements(at: time)
+            onSnapshot?(observation)
+        case let .pitch(value):
+            guard let component = product.gimbal, ObjectIdentifier(component) == event.source,
+                  time > (snapshot.gimbalUptime ?? 0) else { return }
+            snapshot.gimbalUptime = time
+            snapshot.gimbalPitchDegrees = value
+        case let .battery(value):
+            guard let component = product.battery, ObjectIdentifier(component) == event.source,
+                  time > (snapshot.batteryUptime ?? 0) else { return }
+            snapshot.batteryUptime = time
+            snapshot.batteryPercent = value
+        }
+    }
+
     private var accepting = false
     private(set) var connectionID = UUID()
     private var modelName = ""
@@ -30,9 +86,9 @@ final class DJIAdapter: NSObject, DroneAdapter {
 
     var pitchAuthorized: Bool {
         let now = ProcessInfo.processInfo.systemUptime
-        return BenchSafety.allowsExperimentalGimbal && accepting && snapshot.connected &&
+        return events.healthy && BenchSafety.allowsExperimentalGimbal && accepting && snapshot.connected &&
             !snapshot.flying && currentAircraft?.gimbal != nil &&
-            ObservationPolicy.fresh(snapshot.uptime, at: now) &&
+            snapshot.uptime >= connectedAt && ObservationPolicy.fresh(snapshot.uptime, at: now) &&
             ObservationPolicy.fresh(snapshot.gimbalUptime, at: now, limit: 0.5) &&
             snapshot.gimbalPitchDegrees != nil &&
             review?.permits(session: connectionID, model: modelName,
@@ -46,7 +102,7 @@ final class DJIAdapter: NSObject, DroneAdapter {
               !snapshot.flying, currentAircraft?.gimbal != nil, currentAircraft?.flightController != nil,
               candidate.observedAt >= connectedAt,
               ObservationPolicy.fresh(snapshot.gimbalUptime, at: now, limit: 0.5),
-              ObservationPolicy.fresh(snapshot.uptime, at: now), snapshot.gimbalPitchDegrees != nil,
+              snapshot.uptime >= connectedAt, ObservationPolicy.fresh(snapshot.uptime, at: now), snapshot.gimbalPitchDegrees != nil,
               candidate.permits(session: connectionID, model: modelName,
                                 firmware: measuredFirmware, now: now),
               let evidence = DeviceEvidence(identifier: modelName, firmware: measuredFirmware,
@@ -102,6 +158,7 @@ final class DJIAdapter: NSObject, DroneAdapter {
     }
 
     private func clearConnection() {
+        events.reset()
         connectedAt = .infinity
         currentAircraft = nil
         connectionID = UUID()
@@ -261,20 +318,9 @@ extension DJIAdapter: DJIFlightControllerDelegate {
         let altitude = state.altitude
         let heading = Double(state.attitude.yaw)
         let flying = state.isFlying
-        Task { @MainActor [weak self] in
-            guard let self = self, self.accepting else { return }
-            guard self.currentAircraft?.flightController === fc, received >= self.connectedAt,
-                  received > self.snapshot.uptime else { return }
-            if flying { self.review = nil }
-            self.snapshot.uptime = received
-            self.snapshot.position = locationSample?.isValid == true ? locationSample : nil
-            self.snapshot.altitudeMeters = altitude.isFinite ? Double(altitude) : nil
-            self.snapshot.headingDegrees = heading.isFinite ? Angle.compassDegrees(heading) : nil
-            self.snapshot.flying = flying
-            var observation = self.snapshot
-            observation.expireMeasurements(at: received)
-            self.onSnapshot?(observation)
-        }
+        enqueue(fc, received, .flight(locationSample?.isValid == true ? locationSample : nil,
+            altitude.isFinite ? Double(altitude) : nil,
+            heading.isFinite ? Angle.compassDegrees(heading) : nil, flying))
     }
 }
 
@@ -282,12 +328,7 @@ extension DJIAdapter: DJIGimbalDelegate {
     nonisolated func gimbal(_ gimbal: DJIGimbal, didUpdate state: DJIGimbalState) {
         let received = ProcessInfo.processInfo.systemUptime
         let pitch = Double(state.attitudeInDegrees.pitch)
-        Task { @MainActor [weak self] in
-            guard let self, self.currentAircraft?.gimbal === gimbal, received >= self.connectedAt,
-                  received > (self.snapshot.gimbalUptime ?? 0) else { return }
-            self.snapshot.gimbalUptime = received
-            self.snapshot.gimbalPitchDegrees = pitch.isFinite ? pitch : nil
-        }
+        enqueue(gimbal, received, .pitch(pitch.isFinite ? pitch : nil))
     }
 }
 
@@ -295,12 +336,7 @@ extension DJIAdapter: DJIBatteryDelegate {
     nonisolated func battery(_ battery: DJIBattery, didUpdate state: DJIBatteryState) {
         let received = ProcessInfo.processInfo.systemUptime
         let percent = Int(state.chargeRemainingInPercent)
-        Task { @MainActor [weak self] in
-            guard let self, self.currentAircraft?.battery === battery, received >= self.connectedAt,
-                  received > (self.snapshot.batteryUptime ?? 0) else { return }
-            self.snapshot.batteryUptime = received
-            self.snapshot.batteryPercent = (0...100).contains(percent) ? percent : nil
-        }
+        enqueue(battery, received, .battery((0...100).contains(percent) ? percent : nil))
     }
 }
 #endif

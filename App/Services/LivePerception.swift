@@ -18,6 +18,11 @@ final class LivePerception: @unchecked Sendable {
         var failed: UInt64 = 0
         var latest: Output?
     }
+    // The decoder hands off a retained, read-only buffer. The only consumer
+    // after the callback returns runs on this service's serial worker.
+    private struct ReadOnlyFrame: @unchecked Sendable {
+        let pixels: CVPixelBuffer
+    }
     private let queue = DispatchQueue(label: "AeroSpatial.Vision", qos: .utility)
     private let lock = NSLock()
     private var generation: UInt64 = 0
@@ -76,6 +81,7 @@ final class LivePerception: @unchecked Sendable {
         let custom = classifier
         busy = true
         lock.unlock()
+        let frame = ReadOnlyFrame(pixels: pixels)
         queue.async { [self] in
             let start = DispatchTime.now().uptimeNanoseconds
             let result: Output? = autoreleasepool {
@@ -83,7 +89,7 @@ final class LivePerception: @unchecked Sendable {
                     let request: VNRequest
                     if let custom { request = VNCoreMLRequest(model: custom.0) }
                     else { request = VNClassifyImageRequest() }
-                    let handler = VNImageRequestHandler(cvPixelBuffer: pixels, options: [:])
+                    let handler = VNImageRequestHandler(cvPixelBuffer: frame.pixels, options: [:])
                     try handler.perform([request])
                     guard let classes = request.results as? [VNClassificationObservation],
                           let first = classes.max(by: { $0.confidence < $1.confidence }),

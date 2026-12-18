@@ -22,6 +22,35 @@ final class IntegrationTests: XCTestCase {
         XCTAssertFalse(model.armed)
     }
 
+    @MainActor func testSimulatorSessionAndStopReset() async throws {
+        let model = AppModel()
+        model.start()
+        model.useDemoHead()
+        model.controlTick()
+        XCTAssertTrue(model.synchronized)
+        model.calibrate()
+        XCTAssertTrue(model.calibrated)
+        model.arm()
+        XCTAssertTrue(model.armed)
+        model.startRecording()
+        XCTAssertTrue(model.recording)
+        model.controlTick()
+        model.stop()
+        XCTAssertFalse(model.synchronized)
+        XCTAssertFalse(model.armed)
+        XCTAssertFalse(model.calibrated)
+        XCTAssertFalse(model.recording)
+        XCTAssertNil(model.head)
+        for _ in 0..<100 where model.latestSession == nil {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        let file = try XCTUnwrap(model.latestSession)
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let data = try String(contentsOf: file, encoding: .utf8)
+        XCTAssertTrue(data.contains("session_start"))
+        XCTAssertTrue(data.contains("session_end"))
+    }
+
     @MainActor func testDisconnectAndStaleDirection() async {
         let model = AppModel()
         model.relativePosition = Geodesy.relativePosition(from: GeoPoint(latitude: 1, longitude: 1),

@@ -43,6 +43,10 @@ struct Module {
     std::function<void()> stop{};
     uint32_t abi = 1;
     Backend backend = Backend::cpu;
+    // Non-CPU implementations must probe their own linked backend at startup.
+    std::function<bool(Backend)> available{};
+    // Empty inherits the intersection of parent routes, or all streams at a root.
+    std::vector<uint32_t> streams{};
 };
 struct Limits {
     uint32_t workers = 2;
@@ -62,7 +66,8 @@ enum class Result { ok, stopped, invalid, clock, busy, failed, empty };
 // Hooks must not reenter the engine. All borrowed inputs expire on callback return.
 class Engine {
 public:
-    explicit Engine(Limits limits = {});
+    // Optional shared budget is retained, so bus, pools and graph can share a limit.
+    explicit Engine(Limits limits = {}, ASResourceGovernor* shared = nullptr);
     ~Engine();
     Engine(const Engine&) = delete;
     Engine& operator=(const Engine&) = delete;

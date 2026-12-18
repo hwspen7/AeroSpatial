@@ -35,6 +35,8 @@ struct Source {
     Device device;
     Owned<ASClockQuality,as_clock_quality_destroy> clock{nullptr, as_clock_quality_destroy};
     uint64_t last = 0;
+    std::vector<std::vector<size_t>> route{};
+    std::array<bool,64> active{};
 };
 struct Node {
     Module module;
@@ -71,8 +73,8 @@ struct Engine::State {
     size_t next = 0, remaining = 0;
     bool quitting = false, failed = false;
 
-    explicit State(Limits config) : limits(config),
-        budget(as_resource_governor_create(config.payload_bytes),as_resource_governor_destroy),
+    explicit State(Limits config, ASResourceGovernor* shared) : limits(config),
+        budget(shared ? as_resource_governor_retain(shared) : as_resource_governor_create(config.payload_bytes),as_resource_governor_destroy),
         latency(as_runtime_metrics_create(config.deadline_ns),as_runtime_metrics_destroy) {
         if (!budget || !latency || !config.workers || config.workers > 32 ||
             !config.max_age_ns || !config.uncertainty_ns || !config.jump_ns)
@@ -83,6 +85,9 @@ struct Engine::State {
         std::set<size_t> placed;
         for (auto& node : nodes) {
             node.dependencies.clear();
+            std::set<uint32_t> unique;
+            for (auto stream : node.module.streams)
+                if (!devices.count(stream) || !unique.insert(stream).second) return false;
             std::set<std::string> seen;
             for (const auto& name : node.module.parents) {
                 auto it = ids.find(name);
@@ -101,7 +106,31 @@ struct Engine::State {
             placed.insert(row.begin(),row.end());
             levels.push_back(std::move(row));
         }
-        return !levels.empty() && !devices.empty();
+        std::array<bool,64> reachable{};
+        for (auto& item : devices) {
+            auto& source = item.second;
+            source.active.fill(false);
+            source.route.clear();
+            for (const auto& row : levels) {
+                std::vector<size_t> eligible;
+                for (auto i : row) {
+                    const auto& streams = nodes[i].module.streams;
+                    if (!streams.empty() && std::find(streams.begin(), streams.end(), item.first) == streams.end())
+                        continue;
+                    const auto& deps = nodes[i].dependencies;
+                    if (!std::all_of(deps.begin(), deps.end(), [&](size_t p){return source.active[p];})) {
+                        if (!streams.empty()) return false;
+                        continue;
+                    }
+                    eligible.push_back(i);
+                    reachable[i] = source.active[i] = true;
+                }
+                if (!eligible.empty()) source.route.push_back(std::move(eligible));
+            }
+            if (source.route.empty()) return false;
+        }
+        return !nodes.empty() && std::all_of(reachable.begin(), reachable.begin()+nodes.size(),
+                                              [](bool value){return value;});
     }
     void worker() {
         std::unique_lock<std::mutex> lock(work);
@@ -166,7 +195,7 @@ struct Engine::State {
         published = false;
         std::unique_lock<std::mutex> lock(work);
         failed = false;
-        for (const auto& row : levels) {
+        for (const auto& row : it->second.route) {
             layer = &row;
             next = 0;
             remaining = row.size();
@@ -183,7 +212,7 @@ struct Engine::State {
     }
 };
 
-Engine::Engine(Limits l) : state(std::make_unique<State>(l)) {}
+Engine::Engine(Limits l,ASResourceGovernor* shared) : state(std::make_unique<State>(l,shared)) {}
 Engine::~Engine() { stop(); }
 bool Engine::attach(Device d) {
     auto& s = *state;
@@ -197,7 +226,8 @@ bool Engine::add(Module m) {
     auto& s = *state;
     std::lock_guard<std::mutex> lock(s.control);
     if (s.running || !m.process || m.abi != 1 || m.name.empty() || m.name.size()>96 ||
-        s.ids.count(m.name) || s.nodes.size()>=64 || m.parents.size()>64) return false;
+        s.ids.count(m.name) || s.nodes.size()>=64 || m.parents.size()>64 || m.streams.size()>64 ||
+        m.backend < Backend::cpu || m.backend > Backend::npu) return false;
     Metric metric(as_runtime_metrics_create(s.limits.deadline_ns),as_runtime_metrics_destroy);
     if (!metric) return false;
     s.nodes.reserve(s.nodes.size()+1);
@@ -211,9 +241,15 @@ bool Engine::start() {
     if (s.running) return false;
     try {
         if (!s.compile()) return false;
-        s.permit.reset(as_resource_permit_acquire(s.budget.get(),AS_RESOURCE_WORK,
-            sizeof(Observation)+sizeof(Sample)*s.nodes.size()));
+        const auto required = sizeof(Observation)+sizeof(Sample)*s.nodes.size();
+        s.permit.reset(as_resource_permit_acquire(s.budget.get(),AS_RESOURCE_WORK, required));
         if (!s.permit) return false;
+        if (required > s.limits.payload_bytes) { s.permit.reset(); return false; }
+        for (auto& node : s.nodes) {
+            auto& m = node.module;
+            if (m.backend != Backend::cpu && (!m.available || !m.available(m.backend)))
+                throw std::runtime_error("requested accelerator unavailable");
+        }
         s.outputs = std::make_unique<Sample[]>(s.nodes.size());
         s.opened.reserve(s.devices.size());
         s.started.reserve(s.nodes.size());
@@ -262,7 +298,8 @@ bool Engine::latest(const std::string& name, Observation& out) const {
     auto& s = *state;
     std::lock_guard<std::mutex> lock(s.control);
     const auto it = s.ids.find(name);
-    if (!s.published || it == s.ids.end()) return false;
+    if (!s.published || it == s.ids.end() ||
+        !s.devices.at(s.current.stamp.stream).active[it->second]) return false;
     out = {s.current.stamp,s.outputs[it->second]};
     return true;
 }

@@ -81,17 +81,17 @@ extension AppModel {
         let destination = source.deletingLastPathComponent()
             .appendingPathComponent("shared-\(UUID().uuidString).jsonl")
         shareableSession = nil
-        Task.detached(priority: .utility) { [weak self] in
-            let result = Result { try SessionPrivacyExport.prepare(source: source, destination: destination) }
-            await MainActor.run {
-                guard let self, self.latestSession == source, !self.recording else { return }
-                switch result {
-                case .success:
-                    self.shareableSession = destination
-                    self.show("Privacy-reduced export prepared. Review it before sharing.")
-                case .failure(let error):
-                    self.show("Privacy export rejected: \(error.localizedDescription)")
-                }
+        Task { [weak self] in
+            let result = await Task.detached(priority: .utility) {
+                Result { try SessionPrivacyExport.prepare(source: source, destination: destination) }
+            }.value
+            guard let self, self.latestSession == source, !self.recording else { return }
+            switch result {
+            case .success:
+                self.shareableSession = destination
+                self.show("Privacy-reduced export prepared. Review it before sharing.")
+            case .failure(let error):
+                self.show("Privacy export rejected: \(error.localizedDescription)")
             }
         }
     }

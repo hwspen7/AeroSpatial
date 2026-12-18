@@ -4,19 +4,12 @@ import AeroSpatialCore
 @MainActor
 extension AppModel {
     func startHeadMotion() {
-        guard !demoInputEnabled else {
-            demoInputEnabled = false
-            head = nil
-            headSource = "None"
-            tracking.reset()
-            calibrated = false
-            disarm()
-            return motion.start()
-        }
+        stopHeadMotion()
         motion.start()
     }
 
     func stopHeadMotion() {
+        demoInputEnabled = false
         disarm()
         motion.stop()
         tracking.reset()
@@ -45,6 +38,7 @@ extension AppModel {
                                 pose: HeadPose(yaw: demoHeadYaw, pitch: demoHeadPitch, roll: 0))
         head = sample
         _ = ingressPublisher?.send(head: sample, simulated: true)
+        _ = sensorHealth.observeHead(sample, receivedAt: sample.uptime)
         _ = synchronizer.append(sample)
         log("head", source: "simulator", fields: [
             "yaw": sample.pose.yaw, "pitch": sample.pose.pitch,
@@ -137,7 +131,7 @@ extension AppModel {
                 fields: ["related_sensor_uptime": advisory.uptime], note: advisory.code)
             if mode == .dji { audio.announce(advisory.message, key: advisory.code) }
         }
-        synchronized = aircraft.connected && aligned.head != nil && aligned.aircraft?.connected == true
+        synchronized = (demoInputEnabled || headMotionActive) && aircraft.connected && aligned.head != nil && aligned.aircraft?.connected == true
         // Output restrictions never suppress passive monitoring.
         if mode == .dji && (aircraft.flying || !BenchSafety.allowsExperimentalGimbal ||
             aircraft.gimbalPitchDegrees == nil || !adapter.pitchAuthorized) {
@@ -186,7 +180,7 @@ extension AppModel {
             }
             return
         }
-        let commandSource = mode.rawValue
+        let commandSource = aircraft.source.rawValue
         log("gimbal_command", source: commandSource,
             fields: ["target_pitch": pitch, "head_timestamp": head?.uptime ?? now])
         adapter.setGimbalPitch(pitch) { [weak self] result in

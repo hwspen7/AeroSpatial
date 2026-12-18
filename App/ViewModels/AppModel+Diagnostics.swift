@@ -8,6 +8,7 @@ extension AppModel {
         let frame = decodedFrameEvidence.snapshot()
         let decode = videoDecoder.snapshot()
         let video = videoPacketPublisher?.snapshot()
+        let decodeReport = decodeLatency?.report()
         let inference = perception.snapshot()
         let clock = controlCadence?.diagnostic()
         let report: [String: Any] = [
@@ -18,6 +19,9 @@ extension AppModel {
             "physical_aircraft_connected": mode == .dji && aircraft.connected,
             "headphone_motion_active": headMotionActive,
             "head_samples_coalesced": motion.overwritten,
+            "telemetry_queue_losses": adapter.droppedUpdates,
+            "decode_lifetime_p95_upper_ns": decodeReport?.p95_upper_ns ?? 0,
+            "decode_lifetime_p99_upper_ns": decodeReport?.p99_upper_ns ?? 0,
             "recording": recording,
             "armed": armed,
             "decoded_frames_accepted": frame.accepted,

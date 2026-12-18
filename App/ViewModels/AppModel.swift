@@ -62,6 +62,7 @@ final class AppModel: ObservableObject {
     var videoPacketPublisher: VideoPacketPublisher?
     let videoDecoder = H264VideoDecodePipeline()
     let decodedFrameEvidence = DecodedFrameEvidence()
+    let decodeLatency = NativeRuntimeMetrics(deadlineNanoseconds: 100_000_000)
     var tracking = HeadTrackingController()
     let runtimeSupervisor = SafetySupervisor()
     let controlLatency = NativeRuntimeMetrics(deadlineNanoseconds: 5_000_000)
@@ -78,12 +79,14 @@ final class AppModel: ObservableObject {
     init() {
         // The model does not claim frames are georeferenced or carry camera PTS.
         // Its first live decoded-frame consumer is a bounded metadata monitor.
-        videoDecoder.onDecodedFrame = { [decodedFrameEvidence, perception, spatialBus] pixels, timestamp in
+        videoDecoder.onDecodedFrame = { [decodedFrameEvidence, perception, spatialBus, decodeLatency] pixels, timestamp in
             let time = timestamp.convertScale(1_000_000_000, method: .default)
             let stamp: UInt64 = time.isValid && time.value > 0 ? UInt64(time.value) : 0
+            let decoded = DispatchTime.now().uptimeNanoseconds
             if decodedFrameEvidence.record(width: CVPixelBufferGetWidth(pixels),
                 height: CVPixelBufferGetHeight(pixels), receivedAtNanoseconds: stamp,
-                decodedAtNanoseconds: DispatchTime.now().uptimeNanoseconds) {
+                decodedAtNanoseconds: decoded) {
+                _ = decodeLatency?.record(decoded - stamp)
                 perception.submit(pixels, receipt: stamp, bus: spatialBus)
             }
         }
@@ -100,8 +103,20 @@ final class AppModel: ObservableObject {
                               "sensor_uptime": sample.uptime])
         }
         motion.onActiveChange = { [weak self] active in
-            self?.headMotionActive = active
-            if !active { self?.disarm() }
+            guard let self else { return }
+            self.headMotionActive = active
+            if !active {
+                self.disarm()
+                self.head = nil
+                self.headSource = "None"
+                self.tracking.reset()
+                self.calibrated = false
+                self.spatialAwareness.reset()
+                self.spatialCalibrated = false
+                self.headRelativeCue = nil
+                self.synchronized = false
+                self.beacon.stop()
+            }
         }
         motion.onStatus = { [weak self] status in self?.show(status) }
         pilot.onUpdate = { [weak self] position, heading in
@@ -129,7 +144,7 @@ final class AppModel: ObservableObject {
         controlCadence = cadence
         cadence.start { [weak self, weak cadence] scheduled in
             Task { @MainActor [weak self, weak cadence] in
-                guard let self, self.started else { cadence?.completed(scheduledAt: scheduled); return }
+                guard let self, self.started, self.controlCadence === cadence else { cadence?.completed(scheduledAt: scheduled); return }
                 self.controlTick()
                 cadence?.completed(scheduledAt: scheduled)
             }
@@ -138,7 +153,11 @@ final class AppModel: ObservableObject {
 
     func stop() {
         disarm()
-        motion.stop()
+        stopHeadMotion()
+        demoInputEnabled = false
+        synchronizer.reset()
+        synchronized = false
+        relativePosition = nil
         spatialAwareness.reset()
         spatialCalibrated = false
         headRelativeCue = nil
