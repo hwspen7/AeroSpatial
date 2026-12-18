@@ -3,6 +3,16 @@ import AeroSpatialCore
 
 @MainActor
 extension AppModel {
+    func previewBeacon() {
+        calculateHeadRelativeCue()
+        guard let cue = headRelativeCue, cue.distanceMeters > 0 else {
+            show("Fresh location and head alignment required.")
+            return
+        }
+        do { try beacon.play(azimuth: cue.relativeBearingDegrees) }
+        catch { show(error.localizedDescription) }
+    }
+
     func calibrateSpatialAudio() {
         let now = ProcessInfo.processInfo.systemUptime
         guard let head = head, let heading = phoneHeading,

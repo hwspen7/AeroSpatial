@@ -3,7 +3,7 @@ import AeroSpatialCore
 @testable import AeroSpatial
 
 final class IntegrationTests: XCTestCase {
-    @MainActor func testDisabledOutputStillMonitorsStaleLink() {
+    @MainActor func testDisabledOutputStillMonitorsStaleLink() async {
         let model = AppModel()
         model.switchMode(.dji)
         model.aircraft = AircraftSnapshot(uptime: ProcessInfo.processInfo.systemUptime - 5,
@@ -15,7 +15,7 @@ final class IntegrationTests: XCTestCase {
         XCTAssertFalse(model.armed)
     }
 
-    @MainActor func testDisconnectAndStaleDirection() {
+    @MainActor func testDisconnectAndStaleDirection() async {
         let model = AppModel()
         model.relativePosition = Geodesy.relativePosition(from: GeoPoint(latitude: 1, longitude: 1),
             to: GeoPoint(latitude: 1.1, longitude: 1), observerHeadingDegrees: 0)
@@ -28,7 +28,7 @@ final class IntegrationTests: XCTestCase {
         XCTAssertTrue(model.message.contains("GPS"))
     }
 
-    @MainActor func testPersistentWriteRejectionDoesNotReenterStop() {
+    @MainActor func testPersistentWriteRejectionDoesNotReenterStop() async {
         let model = AppModel()
         // Inactive writer rejects every single record, including any terminal record.
         model.recording = true

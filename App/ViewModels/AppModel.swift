@@ -51,6 +51,11 @@ final class AppModel: ObservableObject {
     let motion = HeadMotionService()
     let pilot = PilotLocationService()
     let audio = AudioCueService()
+    let beacon = SpatialBeacon()
+    let perception = LivePerception()
+    @Published var classifyVideo = false {
+        didSet { perception.configure(enabled: classifyVideo && mode == .dji && aircraft.connected) }
+    }
     let recorder = SessionRecorder()
     let spatialBus = try? SpatialBus()
     lazy var ingressPublisher = spatialBus.map { SpatialIngressPublisher(bus: $0) }
@@ -73,12 +78,14 @@ final class AppModel: ObservableObject {
     init() {
         // The model does not claim frames are georeferenced or carry camera PTS.
         // Its first live decoded-frame consumer is a bounded metadata monitor.
-        videoDecoder.onDecodedFrame = { [decodedFrameEvidence] pixels, timestamp in
+        videoDecoder.onDecodedFrame = { [decodedFrameEvidence, perception, spatialBus] pixels, timestamp in
             let time = timestamp.convertScale(1_000_000_000, method: .default)
             let stamp: UInt64 = time.isValid && time.value > 0 ? UInt64(time.value) : 0
-            _ = decodedFrameEvidence.record(width: CVPixelBufferGetWidth(pixels),
+            if decodedFrameEvidence.record(width: CVPixelBufferGetWidth(pixels),
                 height: CVPixelBufferGetHeight(pixels), receivedAtNanoseconds: stamp,
-                decodedAtNanoseconds: DispatchTime.now().uptimeNanoseconds)
+                decodedAtNanoseconds: DispatchTime.now().uptimeNanoseconds) {
+                perception.submit(pixels, receipt: stamp, bus: spatialBus)
+            }
         }
         motion.onSample = { [weak self] sample in
             guard let self = self else { return }
@@ -137,6 +144,8 @@ final class AppModel: ObservableObject {
         headRelativeCue = nil
         pilot.stop()
         audio.silence()
+        beacon.stop()
+        classifyVideo = false
         controlCadence?.stop()
         controlCadence = nil
         adapter.disconnect()
@@ -154,6 +163,7 @@ final class AppModel: ObservableObject {
         motion.stop()
         adapter.disconnect()
         relativePosition = nil
+        classifyVideo = false
         tracking.reset()
         calibrated = false
         head = nil
@@ -214,6 +224,8 @@ final class AppModel: ObservableObject {
                 self.spatialAwareness.reset()
                 self.spatialCalibrated = false
                 self.audio.silence()
+                self.beacon.stop()
+                self.classifyVideo = false
                 for alert in self.advisor.observe(snapshot) {
                     self.latestAdvisory = alert
                     self.log("advisory", source: "advisor", note: alert.code)
