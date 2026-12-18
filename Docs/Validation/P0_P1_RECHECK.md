@@ -163,7 +163,10 @@ The concurrent P0 isolation regression uses a separate one-second test budget
 so shared-runner scheduling does not masquerade as an isolation failure. It
 checks both engines' final sequences. The production deadline is unchanged;
 the separate P1 blocked-worker test still enforces its five-millisecond budget,
-checks that nothing is published, and requires worker teardown.
+checks that nothing is published, and requires worker teardown. The
+sensor-fusion demonstration's CTest also uses the explicit functional-only
+budget; running the demo without arguments still uses the usual deadline.
+A failed observation now prints its input, sequence and rejection result.
 
 Module binding may replace execution hooks and allocate isolated runtime
 state, but cannot change its registered identity, version, streams, backend,
