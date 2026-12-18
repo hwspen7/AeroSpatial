@@ -19,7 +19,7 @@ not evidence that a physical device or damaged volume passed.
 | H-01 | Test kit ready; awaiting physical acceptance | `Scripts/device-acceptance.py --require-reconnect --log`, `Fixtures/h01-reconnect-template.json` and [bench steps](../Safety/DEVICE_TEST_READINESS.md#h-01-stationary-video-and-telemetry-reconnection). Three ordered real reconnects and an independent raw trace are still needed; the checker does not attest hardware. |
 | H-02 | Test kit ready; awaiting physical acceptance | `Scripts/qualification-field-track.py` and `Fixtures/h02-track-template.json` specify independent already surveyed truth, calibrated clock uncertainty, coverage and position gates; a real synchronized private trace remains required. |
 | H-03 | Test kit ready; awaiting physical acceptance | Paired CPU/accelerator reports and independent real placement, power and thermal traces are checked with `Scripts/qualification-accelerator-trace.py`; blank template in `Fixtures/h03-accelerator-template.json`. Visible compute policy or simulation is not placement evidence. |
-| H-04 | Awaiting physical acceptance | AirPods drift, reconnect and listening. |
+| H-04 | Test kit ready; awaiting physical acceptance | `Scripts/qualification-passive-device.py airpods` checks independent orientation, mute/reconnect ordering and blinded per-direction outcomes; the empty AirPods template cannot pass. |
 | H-05 | Awaiting physical acceptance | Independent civilian device validation; no actuating hardware test assumed. |
 | H-06 | Awaiting physical acceptance | iPhone runtime, heat, endurance, storage and interruptions. |
 

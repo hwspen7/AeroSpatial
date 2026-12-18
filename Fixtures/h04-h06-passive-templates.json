@@ -1,0 +1,16 @@
+{
+  "airpods": {
+    "schema": "aerospatial.passive-airpods/1",
+    "physical_device": false,
+    "simulated": true,
+    "device_model": null,
+    "app_commit": null,
+    "raw_log_sha256": null,
+    "independent_review": null,
+    "independent_orientation": false,
+    "blinded_listener": false,
+    "stationary_hold": [],
+    "reconnects": [],
+    "direction_trials": []
+  }
+}
