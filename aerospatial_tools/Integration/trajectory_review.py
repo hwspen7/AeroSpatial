@@ -1,5 +1,6 @@
 """Compare two independently aligned metric trajectories without fitting them."""
 import argparse
+from hashlib import sha256
 import json
 import math
 from pathlib import Path
@@ -89,25 +90,54 @@ def review(estimate, reference, *, max_skew_ns=0, divergence_m=.1):
                 pairs=paired)
 
 
-def _read(path):
+def _read_bytes(path):
     with path.open('rb') as stream:
         limit = 64 * 1024**2
         content = stream.read(limit+1)
     if len(content)>limit:
         raise ValueError('trajectory document exceeds 64 MiB limit')
-    return json.loads(content)
+    return content
+
+
+def _read(path):
+    return json.loads(_read_bytes(path))
+
+
+def review_map(scene_path, reference, *, frame_id, max_skew_ns=0, divergence_m=.1):
+    """Bind a review of an exported trajectory to the exact map bytes.
+
+    The caller must independently place the reference in the map frame.
+    The digest proves which local export is selected, not the validity of
+    the external registration or any reference geometry.
+    """
+    content=_read_bytes(Path(scene_path))
+    scene=json.loads(content)
+    if (not isinstance(scene,dict) or type(scene.get('schema')) is not int or scene['schema']!=1
+            or scene.get('frame')!='first-sensor-meters' or scene.get('synthetic') is True
+            or not isinstance(scene.get('points'),list) or not scene['points']
+            or not isinstance(scene.get('trajectory'),list) or not 1<=len(scene['trajectory'])<=10_000):
+        raise ValueError('an exported metric map is required')
+    result=review(dict(metric=True,shared_frame_id=frame_id,trajectory=scene['trajectory']),reference,
+                  max_skew_ns=max_skew_ns,divergence_m=divergence_m)
+    result['map_export_sha256']=sha256(content).hexdigest()
+    return result
 
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('estimate',type=Path)
     parser.add_argument('reference',type=Path)
+    parser.add_argument('--map-frame-id',help='first input is an exported map; reference is already in this frame')
     parser.add_argument('--max-skew-ns',type=int,default=0)
     parser.add_argument('--divergence-m',type=float,default=.1)
     args=parser.parse_args()
     try:
-        result=review(_read(args.estimate),_read(args.reference),
-                      max_skew_ns=args.max_skew_ns,divergence_m=args.divergence_m)
+        reference=_read(args.reference)
+        options=dict(max_skew_ns=args.max_skew_ns,divergence_m=args.divergence_m)
+        if args.map_frame_id is None:
+            result=review(_read(args.estimate),reference,**options)
+        else:
+            result=review_map(args.estimate,reference,frame_id=args.map_frame_id,**options)
     except (ValueError, OSError) as exc:
         parser.error(str(exc))
     print(json.dumps(result,allow_nan=False,indent=2))

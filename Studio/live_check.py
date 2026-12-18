@@ -1,0 +1,112 @@
+"""Browser acceptance using real camera replies and a read-only loopback server."""
+import importlib.util
+import io
+import json
+import os
+import re
+import time
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Thread
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+import unittest
+
+from playwright.sync_api import expect, sync_playwright
+from ToolkitTests.Spatial import test_p2_camera_checkpoint as camera_tests
+from aerospatial_tools.camera_stream import serve
+from aerospatial_tools.metric_slam import MetricMap
+from aerospatial_tools.scene_export import export_scene
+from aerospatial_tools.trajectory_review import review_map
+
+spec=importlib.util.spec_from_file_location('studio_serve',Path('Studio/serve.py'))
+studio=importlib.util.module_from_spec(spec)
+spec.loader.exec_module(studio)
+
+
+class LiveStudio(unittest.TestCase):
+    def test_real_camera_live_privacy_stale_and_disconnect(self):
+        fixture=camera_tests.CameraCheckpointTests()
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        log=fixture.root/'private-camera.ndjson'
+        with log.open('w',encoding='utf-8') as sink:
+            serve(fixture.initial,fixture.root,io.StringIO('one.npz\n'),sink,ready_event=True)
+        server=studio.listen(log,port=0,stale_after=2.)
+        thread=Thread(target=server.serve_forever,daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        root=f'http://127.0.0.1:{server.server_port}'
+        for request in [Request(root+'/private-camera.ndjson'),
+                        Request(root+'/api/diagnostics',headers={'Host':'untrusted.invalid'}),
+                        Request(root+'/api/diagnostics',headers={'Origin':'https://untrusted.invalid'})]:
+            with self.assertRaises(HTTPError):
+                urlopen(request,timeout=3)
+        with urlopen(root+'/api/diagnostics',timeout=3) as response:
+            snapshot=json.load(response)
+            self.assertEqual(snapshot['latest_status'],'accepted')
+            self.assertNotIn('pose_matrices',json.dumps(snapshot))
+            self.assertNotIn('one.npz',json.dumps(snapshot))
+            self.assertEqual(response.headers['Cache-Control'],'no-store')
+        old=time.time()-5
+        os.utime(log,(old,old))
+        with sync_playwright() as pw:
+            browser=pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_PATH'))
+            page=browser.new_page()
+            errors=[]
+            page.on('pageerror',lambda value:errors.append(str(value)))
+            page.goto(root)
+            page.click('#live-start')
+            expect(page.locator('#live-status')).to_have_text(re.compile(r'^Stale'),timeout=7000)
+            with log.open('a',encoding='utf-8') as sink:
+                serve(fixture.initial,fixture.root,io.StringIO('one.npz\n'),sink,ready_event=True)
+            expect(page.locator('#live-status')).to_have_text(re.compile(r'^Accepted'),timeout=7000)
+            with log.open('a',encoding='utf-8') as sink:
+                sink.write('{"status":')
+            expect(page.locator('#live-status')).to_have_text(re.compile(r'^Partial'),timeout=7000)
+            server.shutdown()
+            expect(page.locator('#live-status')).to_have_text(re.compile(r'^Disconnected'),timeout=7000)
+            self.assertEqual(errors,[])
+            browser.close()
+
+    def test_review_controls_only_drive_the_exact_exported_map(self):
+        with TemporaryDirectory() as tmp, sync_playwright() as pw:
+            tmp=Path(tmp)
+            with MetricMap(tmp/'map.sqlite3','fixture') as store:
+                sample={'a':[0,0,0],'b':[0,1,0],'c':[1,0,0],'d':[0,0,1]}
+                for stamp in (101,102,103):
+                    store.observe(stamp,sample)
+            original=tmp/'original.json'
+            export_scene(tmp/'map.sqlite3',original)
+            path=tmp/'report.json'
+            reference={'metric':True,'shared_frame_id':'independently-registered-fixture',
+                       'trajectory':json.loads(original.read_text())['trajectory']}
+            report=review_map(original,reference,frame_id='independently-registered-fixture')
+            path.write_text(json.dumps(report))
+            browser=pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_PATH'))
+            page=browser.new_page()
+            page.goto(Path('Studio/index.html').resolve().as_uri())
+            page.set_input_files('#file',original)
+            page.wait_for_function('document.querySelector("#source").textContent.includes("original.json")')
+            page.set_input_files('#review-file',path)
+            page.wait_for_function('document.querySelector("#review-link").textContent.includes("Linked")')
+            page.locator('#review-step').press('Home')
+            self.assertEqual(page.locator('#step').input_value(),'0')
+            page.locator('#review-step').press('ArrowRight')
+            self.assertEqual(page.locator('#step').input_value(),'1')
+            page.locator('#step').press('ArrowRight')
+            self.assertEqual(page.locator('#review-step').input_value(),'2')
+            changed=tmp/'different.json'
+            mutation=json.loads(original.read_text())
+            mutation['points'][0]['xyz'][0]+=1
+            changed.write_text(json.dumps(mutation))
+            page.set_input_files('#file',changed)
+            page.wait_for_function('document.querySelector("#review-link").textContent.includes("Not linked")')
+            page.locator('#review-step').press('ArrowLeft')
+            self.assertEqual(page.locator('#step').input_value(),'2')
+            browser.close()
+
+
+if __name__=='__main__':
+    unittest.main()

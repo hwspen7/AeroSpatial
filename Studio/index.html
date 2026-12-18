@@ -49,15 +49,20 @@ p{font-size:12px;line-height:1.6}label{display:flex;align-items:center;gap:8px;m
 <div id="review-controls"><input id="review-step" aria-label="Review sample" type="range" min="0" value="0">
 <button id="review-first">First divergence</button></div>
 <p id="review-row" aria-live="polite"></p></div>
-<p>Review reports are compared in their own shared frame. Importing a report does not align or change the loaded map.</p>
+<p id="review-link">Not linked · Import a review bound to the exact map export.</p>
+<p>Linkage selects an existing map pose. It does not verify reference alignment, align frames or modify the map.</p>
+<div id="live-panel" hidden><hr><h2>Local live camera diagnostics</h2>
+<button id="live-start" type="button">Start diagnostics</button>
+<p id="live-status" aria-live="polite">Stopped</p></div>
 <p id="error" role="alert"></p><p>Coordinates use the first sensor frame in meters. Replay shows the final landmark estimates from their first observation onward. Edits affect the exported copy only.</p></aside></main>
 <script>
 'use strict';
 const $=id=>document.getElementById(id), canvas=$('view'), ctx=canvas.getContext('2d');
 let scene, center, extent, selected, projected=[], yaw, pitch, zoom, timer, drag;
+let mapDigest=null,mapLoad=0,reviewData,reviewLoad=0,linked=false;
 const vec=v=>Array.isArray(v)&&v.length===3&&v.every(x=>Number.isFinite(x)&&Math.abs(x)<=1e7);
 const stamp=v=>typeof v==='string'&&/^[1-9][0-9]{0,18}$/.test(v);
-function load(data,name){
+function load(data,name,digest=null){
   if(data?.schema!==1||data.frame!=='first-sensor-meters'||!Array.isArray(data.points)||!Array.isArray(data.trajectory)||
      !data.points.length||data.points.length>100000||!data.trajectory.length||data.trajectory.length>10000)throw Error('Unsupported map or capacity exceeded.');
   const ids=new Set();
@@ -76,8 +81,8 @@ function load(data,name){
   const lo=[Infinity,Infinity,Infinity],hi=lo.map(x=>-x);
   for(const item of [...data.points,...data.trajectory])item.xyz.forEach((v,i)=>{lo[i]=Math.min(lo[i],v);hi[i]=Math.max(hi[i],v)});
   center=lo.map((v,i)=>(hi[i]+v)/2); extent=Math.max(.01,...hi.map((v,i)=>v-lo[i]));
-  pause(); scene=data; $('source').textContent=name; $('step').max=data.trajectory.length-1; $('step').value=$('step').max;
-  $('error').textContent=''; choose(null); fit();
+  pause(); scene=data; mapDigest=digest; $('source').textContent=name; $('step').max=data.trajectory.length-1; $('step').value=$('step').max;
+  $('error').textContent=''; choose(null); fit(); syncLink();
 }
 function fit(){yaw=.48;pitch=.52;zoom=1;draw()}
 function choose(p){
@@ -120,9 +125,10 @@ $('play').onclick=()=>{
   if(timer)return pause();
   if($('step').value===$('step').max)$('step').value=0;
   draw();$('play').textContent='Pause';
-  timer=setInterval(()=>{if($('step').value===$('step').max)return pause();$('step').stepUp();draw()},100);
+  timer=setInterval(()=>{if($('step').value===$('step').max)return pause();$('step').stepUp();draw();reviewFromMap()},100);
 };
-$('reset').onclick=fit;for(const id of ['step','grid','path','confirmed'])$(id).oninput=draw;
+$('reset').onclick=fit;for(const id of ['grid','path','confirmed'])$(id).oninput=draw;
+$('step').oninput=()=>{draw();reviewFromMap()};
 canvas.onpointerdown=e=>{drag=[e.clientX,e.clientY,yaw,pitch];canvas.setPointerCapture(e.pointerId)};
 canvas.onpointermove=e=>{if(!drag)return;yaw=drag[2]+(e.clientX-drag[0])*.008;pitch=Math.max(-1.56,Math.min(1.56,drag[3]+(e.clientY-drag[1])*.008));draw()};
 canvas.onpointercancel=()=>drag=null;
@@ -137,16 +143,20 @@ canvas.onwheel=e=>{e.preventDefault();zoom=Math.max(.1,Math.min(20,zoom*Math.exp
 $('edit').onsubmit=e=>{e.preventDefault();if(selected){selected.label=$('label').value.trim();draw()}};
 $('open').onclick=()=>$('file').click();
 $('file').onchange=async e=>{
-  const f=e.target.files[0];if(!f)return;
-  try{if(f.size>64000000)throw Error('File exceeds 64 MB.');load(JSON.parse(await f.text()),f.name+' · local only')}
-  catch(err){$('error').textContent=err.message}
-  e.target.value='';
+  const f=e.target.files[0];e.target.value='';if(!f)return;
+  const request=++mapLoad;
+  try{
+    if(f.size>64000000)throw Error('File exceeds 64 MB.');
+    const bytes=await f.arrayBuffer();
+    const digest=globalThis.crypto?.subtle?Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),
+      x=>x.toString(16).padStart(2,'0')).join(''):null;
+    if(request===mapLoad)load(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes)),f.name+' · local only',digest);
+  }catch(err){if(request===mapLoad)$('error').textContent=err.message}
 };
 $('save').onclick=()=>{
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(scene)],{type:'application/json'}));
   a.download='scene.annotated.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
 };
-let reviewData, reviewLoad=0;
 const reviewTime=v=>stamp(v)&&BigInt(v)<(1n<<63n);
 const reviewCount=v=>Number.isSafeInteger(v)&&v>=0&&v<=200000;
 const between=(v,a,b)=>Number.isFinite(v)&&a<=v&&v<=b;
@@ -158,7 +168,9 @@ function reviewReport(d){
      !Array.isArray(d.pairs)||d.pairs.length!==d.matched||!Array.isArray(d.unmatched_times)||
      d.matched+d.unmatched_times.length!==d.estimate_samples||
      !Number.isSafeInteger(d.max_skew_ns)||!between(d.max_skew_ns,0,100000000)||
-     !between(d.divergence_m,Number.MIN_VALUE,100000))throw Error('Unsupported or invalid review report.');
+     !between(d.divergence_m,Number.MIN_VALUE,100000)||
+     (d.map_export_sha256!==undefined&&(typeof d.map_export_sha256!=='string'||
+       !/^[0-9a-f]{64}$/.test(d.map_export_sha256))))throw Error('Unsupported or invalid review report.');
   let previous=0n, reference=0n, miss=0n, i=0, j=0, first=-1, peak=d.divergence_m;
   for (const p of d.pairs){
     if(!reviewTime(p?.time)||!reviewTime(p.reference_time)||
@@ -184,7 +196,23 @@ function reviewReport(d){
       rows.push(p);i++;
     }
   }
-  return {rows,first,peak,threshold:d.divergence_m,matched:d.matched,frame:d.frame_id};
+  return {rows,first,peak,threshold:d.divergence_m,matched:d.matched,frame:d.frame_id,mapDigest:d.map_export_sha256};
+}
+function syncLink(){
+  linked=Boolean(mapDigest&&reviewData?.mapDigest===mapDigest&&scene.synthetic!==true&&
+      reviewData.rows.length===scene.trajectory.length&&
+      reviewData.rows.every((row,index)=>row.time===scene.trajectory[index].time));
+  $('review-link').textContent=linked?'Linked · exact map export': 'Not linked · Import a review bound to the exact map export.';
+  if(linked)reviewFromMap();
+}
+function reviewFromMap(){
+  if(!linked)return;
+  $('review-step').value=$('step').value;
+  reviewRow();
+}
+function mapFromReview(){
+  reviewRow();
+  if(linked){pause();$('step').value=$('review-step').value;draw()}
 }
 function reviewRow(){
   const row=reviewData.rows[Number($('review-step').value)];
@@ -211,8 +239,8 @@ function reviewChart(){
     if(b.missing){g.fillStyle='#99aeba';g.fillRect(x,h-3,1,3)}
   });
 }
-$('review-step').oninput=reviewRow;
-$('review-first').onclick=()=>{$('review-step').value=reviewData.first;reviewRow()};
+$('review-step').oninput=mapFromReview;
+$('review-first').onclick=()=>{$('review-step').value=reviewData.first;mapFromReview()};
 $('review-open').onclick=()=>$('review-file').click();
 $('review-file').onchange=async e=>{
   const file=e.target.files[0];e.target.value='';if(!file)return;
@@ -226,8 +254,45 @@ $('review-file').onchange=async e=>{
     $('review-summary').textContent=data.matched+' / '+data.rows.length+' matched · threshold '+data.threshold+' m';
     $('review-step').max=data.rows.length-1;$('review-step').value=0;
     $('review-first').disabled=data.first<0;$('review-error').textContent='';
-    reviewRow();reviewChart();
+    syncLink();reviewRow();reviewChart();
   }catch(err){if(request===reviewLoad)$('review-error').textContent=err.message}
+};
+let live=false,liveEpoch=0,liveTimer,liveFetch;
+const livePanel=$('live-panel'), liveStatus=$('live-status'), liveButton=$('live-start');
+livePanel.hidden=!(location.protocol==='http:'&&location.hostname==='127.0.0.1');
+const liveLabels={ready:'Ready',accepted:'Accepted',rejected:'Rejected',reset:'Reset',
+  'relocalization-candidate':'Relocalization candidate (not applied)',
+  'relocalization-candidate-verified':'Candidate verified (not applied)'};
+const liveStates={stale:'Stale · no recent camera reply',partial:'Partial · waiting for complete reply',
+  invalid:'Invalid · metadata unavailable',waiting:'Waiting for first reply',unavailable:'Diagnostics unavailable'};
+async function pollLive(epoch){
+  if(!live||epoch!==liveEpoch)return;
+  const request=new AbortController();
+  liveFetch=request;
+  const timeout=setTimeout(()=>request.abort(),1400);
+  try{
+    const response=await fetch('/api/diagnostics',{cache:'no-store',redirect:'error',signal:request.signal});
+    if(!response.ok)throw Error('diagnostics unavailable');
+    const data=await response.json();
+    if(epoch!==liveEpoch)return;
+    if(data.schema!=='aerospatial.studio-diagnostics/1')throw Error('unknown diagnostic schema');
+    if(data.state==='current'&&Object.hasOwn(liveLabels,data.latest_status)&&Number.isSafeInteger(data.age_ms)&&data.age_ms>=0){
+      liveStatus.textContent=liveLabels[data.latest_status]+
+        (Number.isSafeInteger(data.segment)?' · segment '+data.segment:'')+
+        (Number.isSafeInteger(data.frames)?' · '+data.frames+' frames':'')+' · '+data.age_ms+' ms since log update';
+    }else if(Object.hasOwn(liveStates,data.state)){liveStatus.textContent=liveStates[data.state]}
+    else throw Error('invalid diagnostic result');
+  }catch(err){if(epoch===liveEpoch)liveStatus.textContent='Disconnected · no current diagnostic data'}
+  finally{
+    clearTimeout(timeout);
+    if(epoch===liveEpoch&&live)liveTimer=setTimeout(()=>pollLive(epoch),250);
+  }
+}
+liveButton.onclick=()=>{
+  live=!live;++liveEpoch;clearTimeout(liveTimer);liveFetch?.abort();
+  liveButton.textContent=live?'Stop diagnostics':'Start diagnostics';
+  liveStatus.textContent=live?'Connecting':'Stopped';
+  if(live)pollLive(liveEpoch);
 };
 window.addEventListener('resize',()=>{draw();reviewChart()});
 const points=Array.from({length:420},(_,i)=>{
