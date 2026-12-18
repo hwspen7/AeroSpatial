@@ -269,6 +269,7 @@ def verified_payloads(api,request,work):
                     'release manifest identity differs from request')
             unpacked=folder/f'unpacked-{role}'
             verifier.extract(archive,unpacked)
+            verifier.check_project_license(unpacked,revision,payload.get('project_license'))
             actual=(unpacked/library_paths[system]).resolve(strict=True)
             require(actual.is_relative_to(unpacked) and digest(actual)==pins['library_sha256'],
                     'SDK library digest mismatch before publication')

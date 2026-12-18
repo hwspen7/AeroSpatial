@@ -32,6 +32,11 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: a0929f934da5e2a516437254f87556d68eeb62e2
+          path: legacy-source
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -60,6 +65,11 @@ jobs:
         with:
           ref: ${{ github.sha }}
           fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: a0929f934da5e2a516437254f87556d68eeb62e2
+          path: legacy-source
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:

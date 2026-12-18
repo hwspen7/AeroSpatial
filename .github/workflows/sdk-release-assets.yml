@@ -110,9 +110,11 @@ jobs:
               -DBUILD_TESTING=OFF -DAEROSPATIAL_SHARED_SDK=ON -DCMAKE_INSTALL_PREFIX="$scratch/sdk-$role" "$@"
             cmake --build "$scratch/build-$role" --config Release --target aerospatial_native aerospatial_sdk --parallel 4
             cmake --install "$scratch/build-$role" --config Release
+            notices="$scratch/sdk-$role/share/licenses/aerospatial"
+            install -d "$notices"
+            # Canonical Git bytes avoid checkout-specific newline conversions.
+            git -C "$(dirname "$source")" cat-file blob HEAD:LICENSE > "$notices/LICENSE"
             if [[ "$RUNNER_OS" == Linux ]]; then
-              notices="$scratch/sdk-$role/share/licenses/aerospatial"
-              install -d "$notices"
               install -m 0644 Docs/Legal/GCC_RUNTIME_EXCEPTION.txt Docs/Legal/GCC_RUNTIME_GPL.txt "$notices/"
               install -m 0644 /usr/share/doc/libstdc++-11-dev/copyright "$notices/TOOLCHAIN_COPYRIGHT.txt"
             fi
