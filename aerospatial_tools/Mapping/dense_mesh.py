@@ -74,6 +74,7 @@ class Mesh:
     hits: np.ndarray
     backend_frames: tuple[tuple[str,int], ...] = ()
     dispatch_reasons: tuple[tuple[str,int], ...] = ()
+    maximum_sampled_cuda_used_bytes: int | None = None
 
     def save(self, path):
         with Path(path).open('x', encoding='ascii') as out:
@@ -89,7 +90,7 @@ class Mesh:
 
 def reconstruct(scene, frames, intrinsics, *, voxel_m=.025, max_jump_m=.12, step=2,
                 backend='cpu', max_vertices=500000, max_faces=1000000,
-                maximum_cuda_bytes=64*1024**2):
+                maximum_cuda_bytes=64*1024**2, maximum_cuda_observed_bytes=None):
     """Join every (nanosecond timestamp, depth) to the exact registered pose."""
     if (scene.get('schema') != 1 or scene.get('frame') != 'first-sensor-meters'
             or not 1 <= len(scene['trajectory']) <= 10000 or not .0001 <= voxel_m <= 1
@@ -100,6 +101,7 @@ def reconstruct(scene, frames, intrinsics, *, voxel_m=.025, max_jump_m=.12, step
     from aerospatial_tools.geometry_dispatch import dispatch_project
     voxels, sums, counts, faces = {}, [], [], {}
     backends, reasons = {}, {}
+    cuda_used = None
     last, shape = 0, None
     for pose, frame in zip_longest(scene['trajectory'], frames):
         if pose is None or frame is None:
@@ -109,7 +111,10 @@ def reconstruct(scene, frames, intrinsics, *, voxel_m=.025, max_jump_m=.12, step
             raise ValueError('depth and pose times disagree')
         last = stamp
         outcome = dispatch_project(depth,intrinsics,np.reshape(pose['rotation'],(3,3)),pose['xyz'],
-                                   step=step,preference=backend,maximum_cuda_bytes=maximum_cuda_bytes)
+                                   step=step,preference=backend,maximum_cuda_bytes=maximum_cuda_bytes,
+                                   maximum_cuda_observed_bytes=maximum_cuda_observed_bytes)
+        if outcome.cuda_observed_used_after_bytes is not None:
+            cuda_used=max(cuda_used or 0,outcome.cuda_observed_used_before_bytes,outcome.cuda_observed_used_after_bytes)
         points=outcome.points
         backends[outcome.backend]=backends.get(outcome.backend,0)+1
         reasons[outcome.reason]=reasons.get(outcome.reason,0)+1
@@ -170,7 +175,7 @@ def reconstruct(scene, frames, intrinsics, *, voxel_m=.025, max_jump_m=.12, step
     triangles = triangles[np.linalg.norm(np.cross(b-a, c-a), axis=1) > 1e-12]
     if not len(triangles):
         raise ValueError('degenerate surface')
-    return Mesh(vertices,triangles,hits,tuple(sorted(backends.items())),tuple(sorted(reasons.items())))
+    return Mesh(vertices,triangles,hits,tuple(sorted(backends.items())),tuple(sorted(reasons.items())),cuda_used)
 
 
 def main():
@@ -184,6 +189,7 @@ def main():
     parser.add_argument('--intrinsics', type=float, nargs=4, required=True)
     parser.add_argument('--backend', choices=['cpu','auto','cuda'], default='cpu')
     parser.add_argument('--max-cuda-mib',type=int,default=64)
+    parser.add_argument('--max-cuda-observed-mib',type=int,help='optional observed CUDA device occupancy budget')
     parser.add_argument('--backend-report',action='store_true',help='emit a JSON backend and mesh report')
     parser.add_argument('--step', type=int, default=2)
     parser.add_argument('--voxel', type=float, default=.025)
@@ -191,6 +197,9 @@ def main():
     args = parser.parse_args()
     if not 1<=args.max_cuda_mib<=65536:
         parser.error('CUDA workspace limit must be between 1 and 65536 MiB')
+    if args.max_cuda_observed_mib is not None and not 1<=args.max_cuda_observed_mib<=1048576:
+        parser.error('CUDA observed residency budget must be between 1 and 1048576 MiB')
+    observed=None if args.max_cuda_observed_mib is None else args.max_cuda_observed_mib*1024**2
     db = sqlite3.connect(args.database.resolve().as_uri() + '?mode=ro', uri=True)
     try:
         db.execute('BEGIN')
@@ -207,12 +216,17 @@ def main():
             yield stamp, np.load(path, allow_pickle=False, mmap_mode='r')
 
     mesh = reconstruct(scene, frames(), args.intrinsics, step=args.step, backend=args.backend,
-                       voxel_m=args.voxel,max_jump_m=args.max_jump,maximum_cuda_bytes=args.max_cuda_mib*1024**2)
+                       voxel_m=args.voxel,max_jump_m=args.max_jump,maximum_cuda_bytes=args.max_cuda_mib*1024**2,
+                       maximum_cuda_observed_bytes=observed)
     mesh.save(args.output)
     if args.backend_report:
-        print(json.dumps(dict(requested=args.backend,backend_frames=dict(mesh.backend_frames),
-                              dispatch_reasons=dict(mesh.dispatch_reasons),
-                              vertices=len(mesh.vertices),faces=len(mesh.faces))))
+        report=dict(requested=args.backend,backend_frames=dict(mesh.backend_frames),
+                    dispatch_reasons=dict(mesh.dispatch_reasons),
+                    vertices=len(mesh.vertices),faces=len(mesh.faces))
+        if observed is not None:
+            report.update(cuda_observed_residency_limit_bytes=observed,
+                          maximum_sampled_cuda_used_bytes=mesh.maximum_sampled_cuda_used_bytes)
+        print(json.dumps(report,allow_nan=False))
     else:
         actual=mesh.backend_frames[0][0] if len(mesh.backend_frames)==1 else 'mixed'
         print(f'{actual} {len(mesh.vertices)} vertices {len(mesh.faces)} faces')
