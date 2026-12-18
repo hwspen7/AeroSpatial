@@ -35,6 +35,24 @@ class MetricMapTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             MetricMap(self.path, 'other')
 
+    def test_read_only_export(self):
+        import json
+        from aerospatial_tools.scene_export import export_scene
+        with MetricMap(self.path, 'a') as m:
+            m.observe(2**60 + 1, self.p)
+        before = self.path.read_bytes()
+        target = self.path.with_suffix('.json')
+        export_scene(self.path, target)
+        scene = json.loads(target.read_text())
+        self.assertEqual(scene['trajectory'][0]['time'], str(2**60+1))
+        self.assertEqual(len(scene['points']), 16)
+        with self.assertRaises(FileExistsError):
+            export_scene(self.path, target)
+        ply = target.with_suffix('.ply')
+        export_scene(self.path, ply, ply=True)
+        self.assertIn('element vertex 16', ply.read_text())
+        self.assertEqual(self.path.read_bytes(), before)
+
     def test_degenerate_and_failed_update_are_atomic(self):
         with MetricMap(self.path, 'a', max_points=16) as m:
             line = {k: [int(k), 0, 0] for k in self.p}
