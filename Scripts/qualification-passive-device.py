@@ -216,6 +216,52 @@ def audit_iphone_endurance(doc):
 
 
 
+
+IPHONE_APP_TRACE='aerospatial.iphone-resource-trace/1'
+_IPHONE_SAMPLE_FIELDS={'thermal_state','battery_percent','charging','rss_mib','free_bytes','durable_records'}
+
+
+def _unique_trace_fields(fields):
+    value={}
+    for name,item in fields:
+        if name in value:
+            raise ValueError('duplicate iPhone resource-trace field')
+        value[name]=item
+    return value
+
+
+def bind_iphone_app_trace(raw, document):
+    """Match the observed app resource samples, with no claims of attestation."""
+    if not raw.endswith(b'\n') or len(raw)>4*1024*1024:
+        raise ValueError('incomplete or oversized iPhone resource trace')
+    samples=[]
+    events=[]
+    previous=0
+    for line in raw.split(b'\n')[:-1]:
+        if not line or len(line)>1024 or len(events)>=10000:
+            raise ValueError('iPhone trace line or sample capacity exceeded')
+        row=json.loads(line,object_pairs_hook=_unique_trace_fields)
+        if not isinstance(row,dict) or row.get('schema')!=IPHONE_APP_TRACE or row.get('source')!='ios-process':
+            raise ValueError('expected an iOS app resource trace, not simulator output')
+        event=row.get('event')
+        time=stamp(row.get('time_ns'))
+        if time is None or time<=previous:
+            raise ValueError('iPhone resource trace clock regressed')
+        previous=time
+        common={'event','schema','source','time_ns'}
+        if event=='sample' and row.keys()==common|_IPHONE_SAMPLE_FIELDS:
+            samples.append({key:row[key] for key in _IPHONE_SAMPLE_FIELDS|{'time_ns'}})
+        elif event not in ('start','stop','background','foreground') or row.keys()!=common:
+            raise ValueError('invalid iPhone resource event or fields')
+        events.append(event)
+    if len(events)<3 or events[0]!='start' or events[-1]!='stop' or events.count('start')!=1 or events.count('stop')!=1:
+        raise ValueError('expected one complete iPhone resource trace')
+    if (not isinstance(document,dict) or json.dumps(samples,sort_keys=True,allow_nan=False)
+            !=json.dumps(document.get('observations'),sort_keys=True,allow_nan=False)):
+        raise ValueError('observations differ from the exact iPhone app resource samples')
+    return len(samples)
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('kind',choices=('airpods','passive-camera','iphone-endurance'))
@@ -228,7 +274,16 @@ def main():
                 'iphone-endurance':audit_iphone_endurance}
         report=checks[args.kind](document)
         with args.raw_log.open('rb') as raw:
-            actual=hashlib.file_digest(raw,'sha256').hexdigest()
+            prefix=raw.read(1024) if args.kind=='iphone-endurance' else b''
+            raw.seek(0)
+            declared_app=(isinstance(document,dict)
+                          and document.get('raw_log_format')==IPHONE_APP_TRACE)
+            if args.kind=='iphone-endurance' and (declared_app or IPHONE_APP_TRACE.encode() in prefix):
+                content=raw.read(4*1024*1024+1)
+                report['exact_app_resource_rows']=bind_iphone_app_trace(content,document)
+                actual=hashlib.sha256(content).hexdigest()
+            else:
+                actual=hashlib.file_digest(raw,'sha256').hexdigest()
         if not isinstance(document,dict) or document.get('raw_log_sha256')!=actual:
             report['decision']='evidence-rejected'
             report['problems'].append('raw log digest mismatch')

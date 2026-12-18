@@ -17,6 +17,7 @@ struct DashboardView: View {
                     awarenessCard
                     diagnosticsCard
                     recordingCard
+                    EnduranceObservationCard(recorder: model.recorder)
                     Text("No flight commands are implemented. Maintain visual line of sight, obey applicable regulations, and keep the remote controller available.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)

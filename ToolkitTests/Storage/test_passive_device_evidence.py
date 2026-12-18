@@ -1,6 +1,7 @@
 """AirPods spatial audio offline test fixtures; no real hardware is exercised."""
 from copy import deepcopy
 import importlib.util
+import json
 from pathlib import Path
 import unittest
 
@@ -130,3 +131,25 @@ class IPhoneEnduranceAcceptance(unittest.TestCase):
         doc=self.fixture()
         del doc['observations'][20:24]
         self.assertNotEqual(kit.audit_iphone_endurance(doc)['decision'],'observation-gates-met')
+
+    def test_app_trace_checks_exact_rows_and_refuses_simulator_or_partial_file(self):
+        doc=self.fixture()
+        schema='aerospatial.iphone-resource-trace/1'
+        first=int(doc['observations'][0]['time_ns'])
+        last=int(doc['observations'][-1]['time_ns'])
+        rows=[dict(event='start',time_ns=str(first-1))]
+        rows.extend(dict(row,event='sample') for row in doc['observations'])
+        rows.append(dict(event='stop',time_ns=str(last+1)))
+        def raw(source='ios-process',lines=rows):
+            return b''.join(json.dumps(dict(row,schema=schema,source=source)).encode()+b'\n'
+                            for row in lines)
+        self.assertEqual(kit.bind_iphone_app_trace(raw(),doc),61)
+        for value in (raw('simulator'),raw()[:-1],raw(lines=rows[:-1]),
+                      raw(lines=[*rows[:32], rows[30], *rows[32:]]),
+                      raw().replace(b'"event": "start"',b'"event":"start","event":"start"',1)):
+            with self.assertRaises(ValueError):
+                kit.bind_iphone_app_trace(value,doc)
+        changed=deepcopy(doc)
+        changed['observations'][6]['rss_mib']-=1
+        with self.assertRaisesRegex(ValueError,'observations differ'):
+            kit.bind_iphone_app_trace(raw(),changed)
