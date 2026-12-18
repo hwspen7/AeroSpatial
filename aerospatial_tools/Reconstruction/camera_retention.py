@@ -170,7 +170,10 @@ def _unlink_windows_verified(path,expected):
     # DELETE | FILE_READ_ATTRIBUTES, no sharing, OPEN_EXISTING, no reparse traversal.
     handle=create(str(path.absolute()),0x10080,0,None,3,0x00200000,None)
     if handle==wintypes.HANDLE(-1).value:
-        raise ctypes.WinError(ctypes.get_last_error())
+        error=ctypes.get_last_error()
+        if error in (32,33):
+            raise OSError('checkpoint is busy with an open file handle; encrypted backup was retained')
+        raise ctypes.WinError(error)
     try:
         fd=msvcrt.open_osfhandle(handle,os.O_RDONLY|os.O_BINARY)
     except BaseException:

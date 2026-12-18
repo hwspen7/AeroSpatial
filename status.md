@@ -82,3 +82,15 @@ ERROR: Overcrowded folder: ToolkitTests/DeveloperContracts has 13 files (limit 1
 The first local layout check used the unstaged file set. The correction moves
 the retirement tests into the existing storage suite and adjusts the exact
 invocation. The file limit and all test assertions are unchanged.
+
+The Windows test reached the actual deny-sharing deletion path and reported:
+
+```text
+[WinError 32] The process cannot access the file because it is being used by another process.
+```
+
+Rollback did not close the legacy reader's Windows file handle. The updated
+test requires the first denial to preserve the source and backup, also checks
+the still-open handle after rollback on Windows, closes the handle explicitly,
+then verifies a fresh successful backup and retirement. The implementation
+maps the OS sharing failure to a precise busy error.
