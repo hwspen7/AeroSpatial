@@ -4,6 +4,7 @@ import AeroSpatialCore
 @MainActor
 extension AppModel {
     func announceDirection() {
+        calculateRelativePosition()
         guard let position = relativePosition else {
             show("Location, phone heading and valid aircraft GPS are required for a direction cue.")
             return
@@ -41,15 +42,31 @@ extension AppModel {
 
     func stopRecording() {
         guard recording else { return }
-        log("session_end", source: "app")
+        finishRecording(failure: nil)
+    }
+
+    func finishRecording(failure: Error?) {
+        guard recording else { return }
         recording = false
+        var issue = failure
+        if issue == nil {
+            do {
+                try recorder.write(SessionRecord(uptime: ProcessInfo.processInfo.systemUptime,
+                                                 kind: "session_end", source: "app"))
+            } catch { issue = error }
+        }
+        let interruption = issue?.localizedDescription
         recorder.stop { [weak self] outcome in
             guard let self else { return }
             switch outcome {
             case .success(let url):
                 self.latestSession = url
                 self.shareableSession = nil
-                self.show("Session saved. Export the JSONL log from the app.")
+                if let interruption {
+                    self.show("Incomplete session saved: \(interruption)")
+                } else {
+                    self.show("Session saved. Export the JSONL log from the app.")
+                }
             case .failure(let error):
                 self.show("Recording flush failed: \(error.localizedDescription)")
             }
@@ -86,7 +103,7 @@ extension AppModel {
                                    kind: kind, source: source, fields: fields, note: note)
         do { try recorder.write(record) }
         catch {
-            stopRecording()
+            finishRecording(failure: error)
             show("Recording halted after write failure: \(error.localizedDescription)")
         }
     }

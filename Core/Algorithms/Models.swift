@@ -56,6 +56,8 @@ public struct AircraftSnapshot: Codable, Equatable, Sendable {
     public var headingDegrees: Double?
     public var gimbalPitchDegrees: Double?
     public var batteryPercent: Int?
+    public var gimbalUptime: TimeInterval?
+    public var batteryUptime: TimeInterval?
 
     public init(
         uptime: TimeInterval,
@@ -81,6 +83,8 @@ public struct AircraftSnapshot: Codable, Equatable, Sendable {
 
     public var isValid: Bool {
         uptime.isFinite && uptime >= 0 &&
+        (gimbalUptime.map { $0.isFinite && $0 >= 0 && $0 <= uptime } ?? true) &&
+        (batteryUptime.map { $0.isFinite && $0 >= 0 && $0 <= uptime } ?? true) &&
         (position?.isValid ?? true) &&
         (altitudeMeters?.isFinite ?? true) &&
         (headingDegrees?.isFinite ?? true) &&

@@ -4,6 +4,7 @@ import AeroSpatialCore
 @MainActor
 protocol DroneAdapter: AnyObject {
     var title: String { get }
+    var pitchAuthorized: Bool { get }
     var snapshot: AircraftSnapshot { get }
     var onSnapshot: ((AircraftSnapshot) -> Void)? { get set }
     var onStatus: ((String) -> Void)? { get set }
@@ -16,6 +17,7 @@ protocol DroneAdapter: AnyObject {
 }
 
 extension DroneAdapter {
+    var pitchAuthorized: Bool { false }
     func attachVideoPublisher(_ publisher: VideoPacketPublisher?) {}
     func observeCapabilities(_ observer: @escaping (DeviceEvidence?) -> Void) {}
 }

@@ -21,7 +21,7 @@ extension DashboardView {
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(model.armed || !model.calibrated || !model.aircraft.connected ||
-                          (model.mode == .dji && !model.liveBenchEnabled))
+                          (model.mode == .dji && (!model.liveBenchEnabled || !model.adapter.pitchAuthorized)))
                 Button("STOP", role: .destructive) { model.disarm() }
                     .buttonStyle(.bordered)
                     .disabled(!model.armed)

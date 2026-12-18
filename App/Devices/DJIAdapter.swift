@@ -19,6 +19,45 @@ final class DJIAdapter: NSObject, DroneAdapter {
     private var videoReceiver: DJIEncodedVideoReceiver?
     private var onDeviceEvidence: ((DeviceEvidence?) -> Void)?
 
+    private var accepting = false
+    private(set) var connectionID = UUID()
+    private var modelName = ""
+    private var connectedAt = Double.infinity
+    private weak var currentAircraft: DJIAircraft?
+    private var review: BenchReview?
+    private var reviewedFirmware = ""
+    private var pendingID: UUID?
+
+    var pitchAuthorized: Bool {
+        let now = ProcessInfo.processInfo.systemUptime
+        return BenchSafety.allowsExperimentalGimbal && accepting && snapshot.connected &&
+            !snapshot.flying && currentAircraft?.gimbal != nil &&
+            ObservationPolicy.fresh(snapshot.uptime, at: now) &&
+            ObservationPolicy.fresh(snapshot.gimbalUptime, at: now, limit: 0.5) &&
+            snapshot.gimbalPitchDegrees != nil &&
+            review?.permits(session: connectionID, model: modelName,
+                            firmware: reviewedFirmware, now: now) == true
+    }
+
+    // Trusted bench harness only. No UI, fixture, model match or SDK registration can mint a grant.
+    func installBenchReview(_ candidate: BenchReview, measuredFirmware: String) -> Bool {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard BenchSafety.allowsExperimentalGimbal, accepting, snapshot.connected,
+              !snapshot.flying, currentAircraft?.gimbal != nil, currentAircraft?.flightController != nil,
+              candidate.observedAt >= connectedAt,
+              ObservationPolicy.fresh(snapshot.gimbalUptime, at: now, limit: 0.5),
+              ObservationPolicy.fresh(snapshot.uptime, at: now), snapshot.gimbalPitchDegrees != nil,
+              candidate.permits(session: connectionID, model: modelName,
+                                firmware: measuredFirmware, now: now),
+              let evidence = DeviceEvidence(identifier: modelName, firmware: measuredFirmware,
+                 observedAt: candidate.observedAt, axes: [.pitch], telemetry: true,
+                 video: false, verified: true) else { return false }
+        reviewedFirmware = measuredFirmware
+        review = candidate
+        onDeviceEvidence?(evidence)
+        return true
+    }
+
     func observeCapabilities(_ observer: @escaping (DeviceEvidence?) -> Void) {
         onDeviceEvidence = observer
     }
@@ -47,6 +86,7 @@ final class DJIAdapter: NSObject, DroneAdapter {
     }
 
     func connect() {
+        accepting = true
         guard let key = Bundle.main.object(forInfoDictionaryKey: "DJISDKAppKey") as? String,
               !key.isEmpty, !key.contains("REPLACE_") else {
             onStatus?("DJI App Key is missing. Add the key to App/Info.plist and match the bundle ID.")
@@ -57,6 +97,18 @@ final class DJIAdapter: NSObject, DroneAdapter {
     }
 
     func disconnect() {
+        accepting = false
+        clearConnection()
+    }
+
+    private func clearConnection() {
+        connectedAt = .infinity
+        currentAircraft = nil
+        connectionID = UUID()
+        pendingID = nil
+        review = nil
+        snapshot.gimbalUptime = nil
+        snapshot.batteryUptime = nil
         stopVideoFeed()
         onDeviceEvidence?(nil)
         pollTimer?.invalidate()
@@ -74,12 +126,12 @@ final class DJIAdapter: NSObject, DroneAdapter {
     }
 
     func setGimbalPitch(_ pitch: Double, completion: @escaping (Result<Void, Error>) -> Void) {
-        guard BenchSafety.allowsExperimentalGimbal, !snapshot.flying else {
+        guard pitchAuthorized, pitch.isFinite else {
             completion(.failure(AdapterError.unavailable("Hardware pitch control requires the explicit propeller-off bench build.")))
             return
         }
         guard snapshot.connected, let aircraft = DJISDKManager.product() as? DJIAircraft,
-              let gimbal = aircraft.gimbal else {
+              aircraft === currentAircraft, let gimbal = aircraft.gimbal else {
             completion(.failure(AdapterError.disconnected))
             return
         }
@@ -87,6 +139,8 @@ final class DJIAdapter: NSObject, DroneAdapter {
             completion(.failure(AdapterError.busy))
             return
         }
+        let ticket = UUID()
+        pendingID = ticket
         pendingPitchCommand = true
         let bounded = max(-85, min(0, pitch))
         let rotation = DJIGimbalRotation(
@@ -94,6 +148,8 @@ final class DJIAdapter: NSObject, DroneAdapter {
             time: 0.2, mode: .absoluteAngle, ignore: false)
         gimbal.rotate(with: rotation) { [weak self] error in
             Task { @MainActor [weak self] in
+                guard self?.pendingID == ticket else { return }
+                self?.pendingID = nil
                 self?.pendingPitchCommand = false
                 if let error = error {
                     completion(.failure(error))
@@ -114,7 +170,7 @@ final class DJIAdapter: NSObject, DroneAdapter {
         if !connected {
             // A missed SDK disconnect callback must not leave the old video feed
             // or device capability evidence alive.
-            disconnect()
+            clearConnection()
             onStatus?("Device link lost during telemetry polling. Camera and controls stopped.")
         } else {
             // A new SDK productConnected event must establish the exact model
@@ -132,7 +188,7 @@ extension DJIAdapter: DJISDKManagerDelegate {
 
     nonisolated func appRegisteredWithError(_ error: Error?) {
         Task { @MainActor [weak self] in
-            guard let self = self else { return }
+            guard let self = self, self.accepting else { return }
             if let error = error {
                 self.onStatus?("DJI registration failed: \(error.localizedDescription)")
             } else {
@@ -144,7 +200,8 @@ extension DJIAdapter: DJISDKManagerDelegate {
 
     nonisolated func productConnected(_ product: DJIBaseProduct?) {
         Task { @MainActor [weak self] in
-            guard let self = self else { return }
+            guard let self = self, self.accepting else { return }
+            self.clearConnection()
             guard let aircraft = product as? DJIAircraft else {
                 self.onStatus?("Connected device is not a DJI aircraft.")
                 return
@@ -158,6 +215,9 @@ extension DJIAdapter: DJISDKManagerDelegate {
                 self.onStatus?("Aircraft model is not the validated Mavic Air 2 adapter target. Telemetry and commands disabled until an explicit driver is added.")
                 return
             }
+            self.currentAircraft = aircraft
+            self.connectedAt = ProcessInfo.processInfo.systemUptime
+            self.modelName = model ?? ""
             self.snapshot.connected = true
             // Component presence is observable from the SDK but not a verified
             // hardware capability. Deliberately keep the verified bit false.
@@ -171,7 +231,7 @@ extension DJIAdapter: DJISDKManagerDelegate {
                                              verified: false) {
                 self.onDeviceEvidence?(evidence)
             }
-            self.onSnapshot?(self.snapshot)
+            // Wait for a flight-controller sample before publishing connected telemetry.
             self.onStatus?("Mavic Air 2 detected. SDK, firmware and gimbal remain unverified until physical bench acceptance.")
             aircraft.flightController?.delegate = self
             aircraft.gimbal?.delegate = self
@@ -186,7 +246,7 @@ extension DJIAdapter: DJISDKManagerDelegate {
 
     nonisolated func productDisconnected() {
         Task { @MainActor [weak self] in
-            self?.disconnect()
+            self?.clearConnection()
             self?.onStatus?("Aircraft disconnected. Gimbal commands inhibited.")
         }
     }
@@ -194,6 +254,7 @@ extension DJIAdapter: DJISDKManagerDelegate {
 
 extension DJIAdapter: DJIFlightControllerDelegate {
     nonisolated func flightController(_ fc: DJIFlightController, didUpdate state: DJIFlightControllerState) {
+        let received = ProcessInfo.processInfo.systemUptime
         let location = state.aircraftLocation
         let coordinate = location?.coordinate
         let locationSample = coordinate.map { GeoPoint(latitude: $0.latitude, longitude: $0.longitude) }
@@ -201,31 +262,44 @@ extension DJIAdapter: DJIFlightControllerDelegate {
         let heading = Double(state.attitude.yaw)
         let flying = state.isFlying
         Task { @MainActor [weak self] in
-            guard let self = self else { return }
-            self.snapshot.uptime = ProcessInfo.processInfo.systemUptime
+            guard let self = self, self.accepting else { return }
+            guard self.currentAircraft?.flightController === fc, received >= self.connectedAt,
+                  received > self.snapshot.uptime else { return }
+            if flying { self.review = nil }
+            self.snapshot.uptime = received
             self.snapshot.position = locationSample?.isValid == true ? locationSample : nil
             self.snapshot.altitudeMeters = altitude.isFinite ? Double(altitude) : nil
             self.snapshot.headingDegrees = heading.isFinite ? Angle.compassDegrees(heading) : nil
             self.snapshot.flying = flying
-            self.onSnapshot?(self.snapshot)
+            var observation = self.snapshot
+            observation.expireMeasurements(at: received)
+            self.onSnapshot?(observation)
         }
     }
 }
 
 extension DJIAdapter: DJIGimbalDelegate {
     nonisolated func gimbal(_ gimbal: DJIGimbal, didUpdate state: DJIGimbalState) {
+        let received = ProcessInfo.processInfo.systemUptime
         let pitch = Double(state.attitudeInDegrees.pitch)
         Task { @MainActor [weak self] in
-            self?.snapshot.gimbalPitchDegrees = pitch.isFinite ? pitch : nil
+            guard let self, self.currentAircraft?.gimbal === gimbal, received >= self.connectedAt,
+                  received > (self.snapshot.gimbalUptime ?? 0) else { return }
+            self.snapshot.gimbalUptime = received
+            self.snapshot.gimbalPitchDegrees = pitch.isFinite ? pitch : nil
         }
     }
 }
 
 extension DJIAdapter: DJIBatteryDelegate {
     nonisolated func battery(_ battery: DJIBattery, didUpdate state: DJIBatteryState) {
+        let received = ProcessInfo.processInfo.systemUptime
         let percent = Int(state.chargeRemainingInPercent)
         Task { @MainActor [weak self] in
-            self?.snapshot.batteryPercent = (0...100).contains(percent) ? percent : nil
+            guard let self, self.currentAircraft?.battery === battery, received >= self.connectedAt,
+                  received > (self.snapshot.batteryUptime ?? 0) else { return }
+            self.snapshot.batteryUptime = received
+            self.snapshot.batteryPercent = (0...100).contains(percent) ? percent : nil
         }
     }
 }
