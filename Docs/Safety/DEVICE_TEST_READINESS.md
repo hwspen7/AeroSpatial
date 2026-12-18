@@ -97,3 +97,36 @@ Use decimal-string host nanoseconds from a single monotonic timeline. Counts
 and thresholds are bench review gates, not an SDK guarantee. The checker
 proves ordering and file consistency only, not authenticity or device
 acceptance. Keep media, GPS, private IDs and keys out of the repository.
+
+## H-02: independent metric trajectory truth
+
+Use a civilian ground bench or passive hand-carried sensor rig. Record a
+private candidate trace from the exact tested commit and a simultaneous
+independent survey-grade optical tracker or Survey/RTK reference in the same
+capture. Measure capture timestamps and verify the common calibrated reference
+clock independently (no receipt-time substitution). Record each clock's
+uncertainty. Use surveyed control points to align both systems before comparing;
+do not fit, rescale or retime against the candidate trajectory being graded.
+Keep at least three independent held-out controls and their registration
+residual. An independent estimate of the same trajectory is necessary; a copy
+or postfit of the candidate is not truth.
+
+Copy the three blank objects in `Fixtures/h02-track-template.json` to separate
+private files. Use original decimal-string monotonic nanoseconds and metric XYZ
+rows. Record source identities, calibration evidence, registration observations,
+and hashes with the raw traces. Set the field-provenance flags only for real,
+calibrated measurements. Run from the repository root:
+
+```sh
+PYTHONPATH=. python Scripts/qualification-field-track.py candidate.json reference.json registration.json
+```
+
+This bench gate requires at least 20 seconds of common support, 100 distinct
+matches, 95% coverage of both traces, no gap above 0.5 second, at least 1 m of
+reference motion along an axis, and ≤5 ms combined pairing/clock uncertainty.
+Required residual position errors are RMSE ≤0.10 m,
+p95 ≤0.15 m and worst match ≤0.30 m; held-out alignment p95 ≤0.03 m. The script
+reports exact input SHA-256 and numerical results, never physical attestation.
+No reference instrument, real capture, or verified registration means pending
+acceptance. EuRoC regression is separate. Do not commit raw tracks, private
+locations or equipment identifiers.
