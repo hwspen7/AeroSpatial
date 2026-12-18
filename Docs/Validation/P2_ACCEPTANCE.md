@@ -6,14 +6,14 @@ hardware, real-world dataset and integration gates pass.
 
 | P2 capability | Portable implementation / tests | Still needed for product acceptance |
 | --- | --- | --- |
-| 19. Public developer SDK | Existing C ABI + Swift manifests + Python and ROS2 data contract tests | Released/versioned SDK, SemVer ABI compatibility tests, third-party integration sample |
-| 20. Algorithm lifecycle manager | Existing subprocess worker plus deploy/stop/quarantine lifecycle with SHA-256 recheck and explicit reset | Live iOS supervisor, model restart under true device load, code-signing and OS sandbox |
+| 19. Public developer SDK | Versioned CMake export, independent consumer, Python ABI negotiation and Swift manifests | Public distribution and cross-version binary matrix |
+| 20. Algorithm lifecycle manager | Existing subprocess worker plus deploy/stop/quarantine lifecycle with SHA-256 recheck and explicit reset | iOS inference quarantine and recovery implemented. Restart under device load, code-signing and OS sandbox |
 | 21. Model catalog | SHA-256 content check, constrained backend selection, Swift declaration tests | Core ML/Metal/ONNX model loading with measured memory and actual performance |
 | 22. Reproducible experiments | Dataset hash pinning, seeded errors, percentile and bootstrap CI, immutable report | Labeled real-device datasets and cross-GPU reproducibility campaigns |
 | 23. Simulation and HIL | Deterministic replay faults, delay, duplicate, drop and source clock integrity | Physical hardware-in-the-loop and controller/firmware simulator |
-| 24. Privacy and data retention | Existing AES-GCM and offline grants plus two-phase derived-record retention | iOS app-wide authorization, OS keychain integration, enforced live retention policy |
+| 24. Privacy and data retention | AES-GCM, offline grants, derived-record retention, new iOS session protection and backup exclusion | iOS app-wide authorization, OS keychain integration, enforced live retention policy |
 | 25. Developer diagnostics | Existing pipeline spans and metrics plus reproducible quality CLI | iOS live dashboard, thermal/power instrumentation, remote telemetry controls |
-| 26. Interoperability | Strict ROS2 PoseStamped payload mapping with verified frame/time | ROS2 runtime transport, bridge QoS, external client contract tests |
+| 26. Interoperability | Strict ROS2 PoseStamped payload mapping and local reliable ROS 2 middleware integration test | Multi-host discovery, field transport and lossy-network QoS |
 | 27. Shared spatial frames | Time-bounded Swift frame-graph revisions, uncertainty and clock-domain gates | Measured head/phone/camera/body extrinsics and physical accuracy |
 | 28. Evidence-based spatial memory | SQLite indexes, provenance and uncertainty-bound queries | Real-time camera localization, persistence integration and change-detection evaluation |
 | 29. Predictive human interaction | Native bounded yaw/pitch look-preview, Swift facade and outlier tests | Physical headset behavioral study, human factors and target relevance validation |

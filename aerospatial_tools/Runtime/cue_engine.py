@@ -1,13 +1,13 @@
 """Explicit local shared-library binding. Each cue uses host monotonic nanoseconds."""
 import ctypes as c
-from pathlib import Path
+from aerospatial_tools.native_abi import load_sdk
 from threading import Lock
 
 
 class CueEngine:
     def __init__(self, library):
         self._lock = Lock()
-        self._lib = c.CDLL(str(Path(library).resolve(strict=True)))
+        self._lib = load_sdk(library, features=1 << 4)
         self._lib.as_cue_engine_create.restype = c.c_void_p
         self._lib.as_cue_engine_create.argtypes = []
         self._lib.as_cue_engine_destroy.argtypes = [c.c_void_p]

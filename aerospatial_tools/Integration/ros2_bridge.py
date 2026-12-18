@@ -37,7 +37,7 @@ class ROSPosePublisher:
         p = value['pose']['position']
         q = value['pose']['orientation']
         for name in ('x', 'y', 'z'):
-            setattr(message.pose.position, name, p[name])
+            setattr(message.pose.position, name, float(p[name]))
         for name in ('x', 'y', 'z', 'w'):
-            setattr(message.pose.orientation, name, q[name])
+            setattr(message.pose.orientation, name, float(q[name]))
         self._publisher.publish(message)

@@ -50,6 +50,13 @@ jobs:
           cmake --build build-native --parallel 4
           ctest --test-dir build-native --output-on-failure
           ./build-native/aerospatial-work-bench 10000 1024
+      - name: Compile external consumer against the relocated SDK
+        run: |
+          cmake --install build-native --prefix "$RUNNER_TEMP/staging"
+          mv "$RUNNER_TEMP/staging" "$RUNNER_TEMP/relocated"
+          cmake -S Examples/Consumer -B build-consumer -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/relocated"
+          cmake --build build-consumer
+          ctest --test-dir build-consumer --output-on-failure
       - name: Fuzz smoke and bounded native resource soak
         run: |
           cmake -S Kernel -B build-native -DAEROSPATIAL_BUILD_FUZZ_SMOKE=ON -DAEROSPATIAL_BUILD_SOAK=ON
@@ -111,6 +118,10 @@ jobs:
           cmake -S Kernel -B build-native
           cmake --build build-native --config Release --parallel
           ctest --test-dir build-native -C Release --output-on-failure
+          cmake --install build-native --config Release --prefix "$env:RUNNER_TEMP/sdk"
+          cmake -S Examples/Consumer -B build-consumer "-DCMAKE_PREFIX_PATH=$env:RUNNER_TEMP/sdk"
+          cmake --build build-consumer --config Release
+          ctest --test-dir build-consumer -C Release --output-on-failure
 
   native-sanitizer:
     name: Native memory safety
@@ -289,3 +300,20 @@ jobs:
           python -m playwright install chromium --only-shell
       - name: Exercise desktop and mobile map flows
         run: PYTHONPATH=. python Studio/check.py
+
+  ros2-local:
+    name: ROS 2 reliable local pose delivery
+    runs-on: ubuntu-latest
+    container: ros:jazzy-ros-base
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Exercise the installed ROS 2 middleware with an independent subscriber
+        shell: bash
+        env:
+          ROS_AUTOMATIC_DISCOVERY_RANGE: LOCALHOST
+          ROS_DOMAIN_ID: '71'
+          PYTHONPATH: .
+        run: |
+          source /opt/ros/jazzy/setup.bash
+          python3 Examples/ros2_loopback.py

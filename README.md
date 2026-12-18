@@ -187,7 +187,7 @@ ingress and gimbal behavior still require real hardware verification. See
 ### Deliberately not claimed
 
 The iOS video path includes optional scene classification and a separate horizontal
-headphone cue. Sparse RGB-D mapping runs in Python. Measured AirPods alignment,
+headphone cue. Python supports RGB-D mapping, global loop refinement, native IMU replay and indexed mesh export. See the [engine guide](Docs/Development/ENGINE.md) for CPU and optional CUDA geometry. Measured AirPods alignment,
 DJI video timing, scene accuracy and physical performance are still open.
 No flight commands, navigation or mission execution are included.
 

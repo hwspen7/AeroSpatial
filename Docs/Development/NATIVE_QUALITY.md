@@ -28,7 +28,7 @@ calibration.
 
 ## P0: C ABI compatibility
 
-`as_native_abi_info` advertises ABI version 1.1, structure size and feature
+`as_native_abi_info` advertises ABI version 1.2, structure size and feature
 bits without altering existing C ABI layouts. Consumers should reject an
 unsupported major version or missing feature before calling extensions.
 

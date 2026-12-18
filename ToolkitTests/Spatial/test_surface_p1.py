@@ -230,3 +230,42 @@ class VisualInertialTests(unittest.TestCase):
         f.close()
         with self.assertRaises(RuntimeError):
             f.snapshot()
+
+    def test_complete_refined_map_imu_replay_and_mesh(self):
+        rng = np.random.default_rng(17)
+        xyz = rng.uniform([-1, -1, 1], [1, 1, 3], (90, 3))
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root)/'rig.db'
+            with MetricMap(path, 'demo', max_frames=64, loop_interval=16, tolerance_m=.04) as m:
+                for i in range(32):
+                    local = xyz - [.1*(i*.05)**2, 0, 0]
+                    if i:
+                        local += rng.normal(0, .001, xyz.shape)
+                        local[:10] += .5
+                    pose = m.observe(self.origin+50000000*i, {str(k):x for k,x in enumerate(local)})
+                    if i:
+                        self.assertEqual((pose.inliers, pose.rejected), (80, 10))
+                self.assertEqual(m.last_refinement.frames, 32)
+                self.assertLessEqual(m.last_refinement.after_m, m.last_refinement.before_m+1e-8)
+            with MetricMap(path, 'demo') as m:
+                with VisualInertial(os.environ['AEROSPATIAL_SDK'], m, calibration='demo',
+                        enu_from_body=np.eye(4), body_from_camera=np.eye(4),
+                        initial_std=[.1,.1,.1,.001,.001], noise=[.02,.01,.0001,.0001,.05],
+                        camera_offset_ns=0, position_std_m=.01, maximum_nis=16) as vio:
+                    for i in range(1,32):
+                        for j in range(5):
+                            vio.imu(self.origin+((i-1)*5+j+1)*10000000, [.2,0,9.80665], [0,0,0])
+                        vio.correct(self.origin+i*50000000)
+                        estimate = vio.snapshot()
+                        error = np.asarray(estimate.position_enu)-[.1*(i*.05)**2, 0, 0]
+                        self.assertLess(np.linalg.norm(error), .002)
+                    self.assertEqual((estimate.predicted, estimate.corrected, estimate.healthy), (155,31,True))
+                depth = np.full((120,160), 2., dtype=np.float32)
+                depth[20:45,60:90] = 3
+                depth[10:17,:] = np.nan
+                frames = ((self.origin+50000000*i,depth) for i in range(32))
+                mesh = reconstruct(m.scene(), frames, (160,160,80,60), step=4)
+                mesh.save(Path(root)/'mesh.ply')
+                self.assertGreater(len(mesh.faces), 1500)
+                self.assertLess(mesh.faces.max(), len(mesh.vertices))
+                self.assertLess(np.ptp(mesh.vertices[mesh.faces,2], axis=1).max(), .1)

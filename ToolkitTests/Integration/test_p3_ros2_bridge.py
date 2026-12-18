@@ -49,6 +49,8 @@ class ROSBridgeContractTests(unittest.TestCase):
             self.assertEqual(item.header.frame_id, 'map')
             self.assertEqual(item.header.stamp.sec, 1_700_000_000)
             self.assertEqual(item.header.stamp.nanosec, 123_000_000)
+            self.assertIs(type(item.pose.position.x), float)
+            self.assertIs(type(item.pose.orientation.w), float)
             self.assertEqual(item.pose.position.x, 1)
             self.assertEqual(item.pose.orientation.w, 1)
             self.assertEqual(node.args[-1], 5)
@@ -56,6 +58,8 @@ class ROSBridgeContractTests(unittest.TestCase):
                 bridge.publish({'unverified': True})
 
     def test_reject_unsafe_topic_or_bad_depth(self):
+        with self.assertRaises(ValueError):
+            VerifiedPose('map', (2**31)*1_000_000_000, (1, 2, 3), (0, 0, 0, 1), 7, True)
         with self.assertRaises(ValueError):
             ROSPosePublisher(Node(), topic='/commands/../flight')
         with self.assertRaises(ValueError):

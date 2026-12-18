@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import ctypes as c
 from dataclasses import dataclass
-from pathlib import Path
+from aerospatial_tools.native_abi import load_sdk
 from threading import Lock
 
 import numpy as np
@@ -40,7 +40,7 @@ class _Report(c.Structure):
 
 
 def _bind(library):
-    sdk = c.CDLL(str(Path(library).resolve(strict=True)))
+    sdk = load_sdk(library)
     signatures = {
         'create': (P, [D, _Pose, c.POINTER(D), _Noise]),
         'destroy': (None, [P]),

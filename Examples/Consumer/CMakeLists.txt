@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.16)
+project(AeroSpatialConsumer LANGUAGES CXX)
+find_package(AeroSpatial 1.2 CONFIG REQUIRED)
+add_executable(consumer main.cpp)
+target_link_libraries(consumer PRIVATE AeroSpatial::Engine)
+enable_testing()
+add_test(NAME installed_engine COMMAND consumer)
