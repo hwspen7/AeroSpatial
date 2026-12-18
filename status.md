@@ -365,3 +365,72 @@ OK
 ```
 
 The exact macOS runner must finish the complete package step on this revision.
+
+## Formal release request and scheduled resource admission
+
+Packaging source: `619408ec8e1626d1a4688aebbdb0f594cdab2e02`.
+The exact three-platform package jobs succeeded, including the macOS
+retry after the original queued job was cancelled without steps. The same
+old-header client executed against both package generations on all platforms.
+Foundation passed all 16 jobs; the exact iPhone simulator logged
+`Executed 19 tests, with 0 failures (0 unexpected)` and
+`** TEST SUCCEEDED **`; the DJI-linked application compilation passed.
+See [packaging](https://github.com/hwspen7/AeroSpatial/actions/runs/50391372441)
+and [simulator output](https://github.com/hwspen7/AeroSpatial/actions/runs/50391372477/job/155469940249).
+
+The [controlled publication run](https://github.com/hwspen7/AeroSpatial/actions/runs/50394295329)
+for `12d71dc721219b1c9e681922388938b6138feeaf` passed read-only preflight and
+revalidated the packages in the publishing job. The publishing job returned:
+
+```text
+SDK publication gate: GitHub API POST failed with HTTP 403
+```
+
+Both target SDK tag refs were absent after the denied call; the post-publication
+download matrix did not run. The tag write is required before either a formal
+release or a prerelease. A repository principal authorized to create the exact
+tags and releases is required. Do not create substitute tags to evade policy.
+
+A clean checkout of the packaging source, with newly installed dependencies
+and the signed Swift release, ran `bash Scripts/run-checks.sh`:
+
+```text
+Stage naming matches: 0
+100% tests passed out of 41
+runtime soak passed: 3 x 25000 iterations
+Executed 158 tests, with 0 failures (0 unexpected)
+Ran 419 tests in 93.772s
+OK
+```
+
+Both installed consumers also passed from a freshly relocated installation
+through `ctest --test-dir build-consumer --output-on-failure --no-tests=error`;
+they are distinct from in-tree graph and timing tests. The exact clean-browser
+commands completed their graph and map flows and logged six live Studio cases
+plus one device-ingress browser case with no failures. An extra invocation of
+the strict Python wrapper without the documented `PYTHONPATH=.` returned
+three child script import failures; the native/Swift/strict-standard result
+above was produced with the standard script's exported path.
+
+The scheduled ONNX tests first reported
+`TypeError: ScheduledONNXRunner.__init__() got an unexpected keyword argument 'resource_budget'`.
+The scheduler used private per-operation hints and the evidence indexer
+did not pass one budget to real decoding, inference and indexing. The
+production pipeline now uses one shared host budget and commits all observation
+rows together. Lease release, an actual MJPEG decoder, actual ONNX CPU output,
+a real late SQLite conflict and unverified device refusal are covered.
+
+```text
+PYTHONPATH=. python -m unittest ToolkitTests.Integration.test_accelerator_scheduler ToolkitTests.Integration.test_video_evidence ToolkitTests.Integration.test_onnx_inference ToolkitTests.Storage.test_unified_resource_budget -v
+Ran 24 tests in 1.321s
+OK
+PYTHONPATH=. python Scripts/Validation/run-regression-suite.py all
+Ran 422 tests in 96.850s
+OK
+```
+
+The NVIDIA scheduler requires the physical device and kernel authority under
+shared admission, and refuses a shared NPU request without equivalent device
+memory authority. Physical accelerator allocation and placement are separate
+from this software evidence. Re-run hosted verification for this exact commit
+before changing the candidate's acceptance states.

@@ -1,4 +1,5 @@
 """Ordered CPU/GPU/NPU scheduling for local, trusted ONNX vision work."""
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, replace
 from hashlib import sha256
 import json
@@ -9,6 +10,9 @@ from threading import Lock
 from time import perf_counter_ns
 
 from aerospatial_tools.onnx_inference import VerifiedONNXRunner
+from aerospatial_tools.process_memory import (
+    HardResourceLimitUnavailable, ResourceBudgetExceeded, budget_allocation, check_host_budgets,
+)
 
 _PROVIDERS={
     'gpu':('CUDAExecutionProvider',{}),
@@ -56,12 +60,16 @@ class ScheduledONNXRunner:
     Uses OpenCV for CPU and optional ONNX Runtime CUDA/Qualcomm HTP for
     accelerator execution. A receipt reflects runtime-attributed placement;
     external device timing, power and thermal evidence is a separate check.
+    A supplied shared budget holds host admission through preprocessing,
+    model load, execution and publication. Shared accelerator admission
+    requires an enforceable, selected-device authority; an ONNX Runtime
+    arena preference alone is not a device-wide limit.
     """
 
     def __init__(self,catalog,artifact,*,channels,height,width,
                  preference=('gpu','npu','cpu'),host_workspace_bytes=256*1024**2,
                  device_workspace_bytes=256*1024**2,max_output_elements=1_000_000,
-                 deadline_ms=1000.0):
+                 deadline_ms=1000.0,resource_budget=None):
         if (not isinstance(preference,(tuple,list)) or not preference or
                 any(type(kind) is not str or kind not in _BACKENDS for kind in preference) or
                 len(set(preference))!=len(preference) or
@@ -86,20 +94,20 @@ class ScheduledONNXRunner:
         self._output_limit=max_output_elements
         self._lock=Lock()
         self._last=None
+        self._resources=resource_budget
+        budget_allocation(self._resources,'scheduled inference',
+                          self._host_workspace if self._resources is not None else None)
 
     @property
     def last_dispatch(self):
         return self._last
 
+    @property
+    def resource_budget(self):
+        return self._resources
+
     def infer_video_frame(self,image):
-        import cv2
-        import numpy as np
-        channels,height,width=self._shape
-        if (type(image) is not np.ndarray or image.dtype!=np.uint8 or image.ndim!=3 or
-                image.shape[2]!=3 or not 1<=min(image.shape[:2])<=max(image.shape[:2])<=4096):
-            raise ValueError('invalid decoded BGR frame')
-        resized=cv2.resize(image,(width,height))
-        return self.infer(cv2.cvtColor(resized,cv2.COLOR_BGR2GRAY if channels==1 else cv2.COLOR_BGR2RGB))
+        return self._submit(image,decoded=True)
 
     def _remaining(self,started):
         ns=self._deadline-(perf_counter_ns()-started)
@@ -115,7 +123,50 @@ class ScheduledONNXRunner:
         self._remaining(started)
         return runner.infer(image)
 
-    def _accelerated(self,kind,image,model,started):
+    @contextmanager
+    def _device_admission(self,kind):
+        if self._resources is None:
+            yield None
+            return
+        if kind!='gpu' or self._resources.hard_device_uuid is None:
+            raise _Unavailable('no enforceable shared memory authority for the provider')
+        from aerospatial_tools.geometry_dispatch import (
+            AcceleratorUnavailable, AcceleratorBudgetViolation, CUDAResidencyBudget,
+            _CUDA, _physical_cuda, _pinned_cuda_context,
+        )
+        expected=self._resources.hard_device_uuid
+        observed=self._resources.maximum_device_observed_bytes
+        policy=None if observed is None else CUDAResidencyBudget(observed)
+        with _CUDA, ExitStack() as lease:
+            try:
+                lease.enter_context(self._resources.reserve(
+                    'scheduled CUDA inference',host_bytes=0,device_bytes=self._device_workspace))
+                cap=self._resources.check_device()
+                device=lease.enter_context(_pinned_cuda_context(expected))
+                reason,before=_physical_cuda()
+                if (type(device) is not int or device<0 or reason!='physical-cuda'
+                        or not before.accounting_valid or before.uuid.casefold()!=expected.casefold()
+                        or before.total_bytes>cap.limit_bytes or before.free_bytes<self._device_workspace
+                        or policy is not None and policy.preflight(before,self._device_workspace)):
+                    raise _Unavailable('CUDA provider device identity or memory could not be admitted')
+            except (AcceleratorUnavailable,HardResourceLimitUnavailable,ResourceBudgetExceeded) as exc:
+                raise _Unavailable('CUDA kernel memory authority or headroom is unavailable') from exc
+            yield device
+            # A lost authority rejects executed work, rather than silently
+            # rerunning it on the CPU or publishing an unaccounted result.
+            try:
+                final=self._resources.check_device()
+                reason,after=_physical_cuda()
+                if (reason!='physical-cuda' or not after.accounting_valid
+                        or after.uuid.casefold()!=expected.casefold()
+                        or after.total_bytes!=before.total_bytes or after.total_bytes>final.limit_bytes):
+                    raise HardResourceLimitUnavailable('provider device accounting changed')
+                if policy is not None:
+                    policy.confirm(before,after)
+            except HardResourceLimitUnavailable as exc:
+                raise AcceleratorBudgetViolation('CUDA memory authority lost after scheduled inference') from exc
+
+    def _accelerated(self,kind,image,model,started,device=None):
         import numpy as np
         try:
             import onnxruntime as ort
@@ -127,6 +178,8 @@ class ScheduledONNXRunner:
         options=dict(provider_config)
         if kind=='gpu':
             options['gpu_mem_limit']=str(self._device_workspace)
+            if device is not None:
+                options['device_id']=str(device)
         channels,height,width=self._shape
         with TemporaryDirectory(prefix='aerospatial-provider-') as directory:
             session_options=ort.SessionOptions()
@@ -142,6 +195,11 @@ class ScheduledONNXRunner:
             session.disable_fallback()
             if tuple(session.get_providers()) not in ((provider,),(provider,'CPUExecutionProvider')):
                 raise _Unavailable(f'{provider} was not selected during initialization')
+            if device is not None:
+                actual=session.get_provider_options().get(provider,{})
+                if (actual.get('device_id')!=str(device)
+                        or actual.get('gpu_mem_limit')!=str(self._device_workspace)):
+                    raise _Unavailable('CUDA provider did not honor the pinned device and arena policy')
             inputs=session.get_inputs()
             if (len(inputs)!=1 or inputs[0].type!='tensor(float)' or
                     tuple(inputs[0].shape)!=(1,channels,height,width) or len(session.get_outputs())!=1):
@@ -173,49 +231,76 @@ class ScheduledONNXRunner:
                               output_minimum=float(values.min()),output_maximum=float(values.max())),provider,count
 
     def infer(self,image):
-        import numpy as np
+        return self._submit(image,decoded=False)
+
+    def _submit(self,image,*,decoded):
         if not self._lock.acquire(blocking=False):
             raise RuntimeError('scheduled ONNX worker is busy')
         self._last=None
         started=perf_counter_ns()
         try:
-            channels,height,width=self._shape
-            if (type(image) is not np.ndarray or image.dtype!=np.uint8 or
-                    image.shape!=((height,width) if channels==1 else (height,width,channels))):
-                raise ValueError('input image must match the declared uint8 layout')
-            size=self._artifact.memory_bytes
-            # Reserve declared model workspace, a float32 input and the source frame.
-            if self._host_workspace<size+5*image.size or size<4*image.size:
-                raise MemoryError('input and model exceed the declared host workspace')
-            with self._catalog._file(self._artifact).open('rb') as handle:
-                model=handle.read(min(_MAX_MODEL_BYTES,self._host_workspace-size-5*image.size)+1)
-            if len(model)>min(_MAX_MODEL_BYTES,self._host_workspace-size-5*image.size):
-                raise MemoryError('trusted model bytes exceed the host workspace')
-            if sha256(model).hexdigest()!=self._artifact.sha256:
-                raise ValueError('ONNX artifact changed after deployment')
-            unavailable=[]
-            for kind in self._preference:
-                self._remaining(started)
-                if kind=='cpu':
-                    result,summary=self._cpu(image,started)
-                    provider='OpenCV CPU'
-                    count=0
-                else:
-                    if self._device_workspace<size:
-                        unavailable.append(kind)
-                        continue
-                    try:
-                        result,summary,provider,count=self._accelerated(kind,image,model,started)
-                    except _Unavailable:
-                        unavailable.append(kind)
-                        continue
-                self._remaining(started)
-                if not self._catalog.verify(self._artifact):
-                    raise ValueError('ONNX artifact changed during execution')
-                self._remaining(started)
-                elapsed=perf_counter_ns()-started
-                self._last=DispatchReceipt(kind,provider,tuple(unavailable),count,elapsed)
-                return result,replace(summary,elapsed_ns=elapsed)
-            raise RuntimeError(f'no compatible admitted backend: {", ".join(unavailable)}')
+            scope=self._host_workspace if self._resources is not None else None
+            with budget_allocation(self._resources,'scheduled inference',scope):
+                return self._prepare(image,decoded,started)
         finally:
             self._lock.release()
+
+    def _prepare(self,image,decoded,started):
+        import numpy as np
+        self._remaining(started)
+        channels,height,width=self._shape
+        if decoded:
+            import cv2
+            if (type(image) is not np.ndarray or image.dtype!=np.uint8 or image.ndim!=3 or
+                    image.shape[2]!=3 or not 1<=min(image.shape[:2])<=max(image.shape[:2])<=4096):
+                raise ValueError('invalid decoded BGR frame')
+            # Include the BGR image and deterministic preprocessing work within
+            # host admission before using the native resize/conversion paths.
+            if image.nbytes+(3+channels)*height*width+self._artifact.memory_bytes>self._host_workspace:
+                raise MemoryError('decoded input and model exceed the declared host workspace')
+            resized=cv2.resize(image,(width,height))
+            image=cv2.cvtColor(resized,cv2.COLOR_BGR2GRAY if channels==1 else cv2.COLOR_BGR2RGB)
+            del resized
+        if (type(image) is not np.ndarray or image.dtype!=np.uint8 or
+                image.shape!=((height,width) if channels==1 else (height,width,channels))):
+            raise ValueError('input image must match the declared uint8 layout')
+        return self._run_admitted(image,started)
+
+    def _run_admitted(self,image,started):
+        size=self._artifact.memory_bytes
+        # Reserve declared model workspace, a float32 input and the source frame.
+        if self._host_workspace<size+5*image.size or size<4*image.size:
+            raise MemoryError('input and model exceed the declared host workspace')
+        with self._catalog._file(self._artifact).open('rb') as handle:
+            model=handle.read(min(_MAX_MODEL_BYTES,self._host_workspace-size-5*image.size)+1)
+        if len(model)>min(_MAX_MODEL_BYTES,self._host_workspace-size-5*image.size):
+            raise MemoryError('trusted model bytes exceed the host workspace')
+        if sha256(model).hexdigest()!=self._artifact.sha256:
+            raise ValueError('ONNX artifact changed after deployment')
+        unavailable=[]
+        for kind in self._preference:
+            self._remaining(started)
+            if kind=='cpu':
+                result,summary=self._cpu(image,started)
+                provider='OpenCV CPU'
+                count=0
+            else:
+                if self._device_workspace<size:
+                    unavailable.append(kind)
+                    continue
+                try:
+                    with self._device_admission(kind) as device:
+                        result,summary,provider,count=self._accelerated(kind,image,model,started,device)
+                except _Unavailable:
+                    unavailable.append(kind)
+                    continue
+            self._remaining(started)
+            if not self._catalog.verify(self._artifact):
+                raise ValueError('ONNX artifact changed during execution')
+            self._remaining(started)
+            check_host_budgets(None,self._resources)
+            self._remaining(started)
+            elapsed=perf_counter_ns()-started
+            self._last=DispatchReceipt(kind,provider,tuple(unavailable),count,elapsed)
+            return result,replace(summary,elapsed_ns=elapsed)
+        raise RuntimeError(f'no compatible admitted backend: {", ".join(unavailable)}')

@@ -18,6 +18,19 @@ outstanding host allowances; some allocated pages may be counted twice.
 Workspace declarations are charged reservations, not actual library heap
 allocations or hard controls.
 
+Supply the same budget to `ScheduledONNXRunner` and
+`index_video_evidence`. The runner uses its declared
+`host_workspace_bytes` for conversion, model loading, execution and result
+checks. The pipeline independently declares `decode_workspace_bytes` and
+`index_workspace_bytes`, charges each lane while it is active, and rolls
+back all writes from a recording on any error. A configured runner using
+a different budget is rejected before decoding. For shared CUDA inference
+the scheduler requires verified NVIDIA kernel authority, pins the exact
+CUDA device ordinal, and rechecks accounting before publication. The
+provider arena setting is not treated as a hard limit. Shared QNN inference
+is not admitted without a supported hard device-memory authority; CPU
+fallback still requires explicit policy and shared host admission.
+
 For Linux, a supervisor may set a finite hard and soft process address-space
 limit before starting the worker. Construct the budget with
 `hard_address_space_bytes` to require that the kernel already enforces a
@@ -43,7 +56,8 @@ cap qualification require separate evidence.
 PYTHONPATH=. OPENBLAS_NUM_THREADS=1 python -m unittest \
   ToolkitTests.Storage.test_unified_resource_budget \
   ToolkitTests.Storage.test_process_memory_budget \
-  ToolkitTests.Storage.test_geometry_dispatch -v
+  ToolkitTests.Storage.test_geometry_dispatch \
+  ToolkitTests.Integration.test_accelerator_scheduler -v
 ```
 
 ## Linux jobs managed by an external allocator
