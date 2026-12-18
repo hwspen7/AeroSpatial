@@ -14,9 +14,16 @@ public final class SpatialBus: @unchecked Sendable {
     private let native: OpaquePointer
     private let publishers: [SpatialStream: OpaquePointer]
 
-    public init(payloadBudgetBytes: UInt64 = 64 * 1024 * 1024) throws {
+    public init(payloadBudgetBytes: UInt64 = 64 * 1024 * 1024,
+                sharedBudget: NativeResourceBudget? = nil) throws {
         var configuration = ASBusConfig(max_topics: 5, max_subscribers_per_topic: 16)
-        guard let created = as_bus_create(&configuration) else {
+        let bus: OpaquePointer?
+        if let sharedBudget {
+            bus = as_bus_create_budgeted(&configuration, sharedBudget.handle)
+        } else {
+            bus = as_bus_create(&configuration)
+        }
+        guard let created = bus else {
             throw SpatialBusError.invalidConfiguration
         }
         let topics: [(SpatialStream, UInt32, UInt32, UInt32)] = [

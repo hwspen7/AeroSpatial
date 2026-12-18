@@ -233,3 +233,47 @@ extension IntegrationTests {
         XCTAssertEqual(data.suffix(34), Data(repeating: 23, count: 34))
     }
 }
+
+extension IntegrationTests {
+    func testLumaRecorderSharesBusBudgetAndRecoversWithoutStaleState() throws {
+        let budget = try XCTUnwrap(NativeResourceBudget(limitBytes: 65536))
+        var bus: SpatialBus? = try SpatialBus(sharedBudget: budget)
+        _ = bus?.publish(stream: .video, timestampNanoseconds: 1, payload: Data(repeating: 5, count: 65535))
+        XCTAssertEqual(budget.usage?.liveBytes, 65535)
+
+        let writer = LumaCapture(budget: budget)
+        let url = try writer.start()
+        defer { try? FileManager.default.removeItem(at: url) }
+        var buffer: CVPixelBuffer?
+        XCTAssertEqual(CVPixelBufferCreate(nil, 34, 24, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+                                           nil, &buffer), kCVReturnSuccess)
+        let image = try XCTUnwrap(buffer)
+        writer.submit(image, stamp: 101) // Process-wide logical budget rejects before queueing.
+        XCTAssertEqual(budget.usage?.liveBytes, 65535)
+        XCTAssertEqual(budget.usage?.rejected, 1)
+        bus = nil
+        XCTAssertEqual(budget.usage?.liveBytes, 0)
+        writer.submit(image, stamp: 101) // Exact retry must still succeed.
+        XCTAssertEqual(writer.stop(), 1)
+        XCTAssertEqual(budget.usage?.liveBytes, 0)
+        let data = try Data(contentsOf: url)
+        XCTAssertEqual(data.count, 32 + 34*24)
+        XCTAssertEqual(data[8], 101)
+    }
+
+    func testLumaRecorderReleasesPermitOnRejectedTimestampAndMissingBudget() throws {
+        let budget = try XCTUnwrap(NativeResourceBudget(limitBytes: 65536))
+        let writer = LumaCapture(budget: budget)
+        let url = try writer.start()
+        defer { try? FileManager.default.removeItem(at: url) }
+        var buffer: CVPixelBuffer?
+        XCTAssertEqual(CVPixelBufferCreate(nil, 34, 24, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+                                           nil, &buffer), kCVReturnSuccess)
+        writer.submit(try XCTUnwrap(buffer), stamp: 0)
+        XCTAssertEqual(writer.stop(), 1)
+        XCTAssertGreaterThan(try XCTUnwrap(budget.usage).highWaterBytes, 0)
+        XCTAssertEqual(budget.usage?.liveBytes, 0)
+        XCTAssertEqual(try Data(contentsOf: url).count, 0)
+        XCTAssertThrowsError(try LumaCapture(budget: nil).start())
+    }
+}

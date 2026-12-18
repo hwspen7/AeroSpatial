@@ -1,5 +1,6 @@
 #include "include/aerospatial_runtime.h"
 #include <algorithm>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <new>
@@ -63,4 +64,20 @@ extern "C" int as_resource_governor_report(const ASResourceGovernor *g, ASResour
     std::lock_guard<std::mutex> lock(g->state->mutex);
     *out = g->state->report;
     return 1;
+}
+
+
+extern "C" uint64_t as_resource_luma_capture_bytes(uint64_t width, uint64_t height,
+    uint64_t luma_stride, uint64_t luma_rows, uint64_t chroma_stride,
+    uint64_t chroma_rows, uint64_t reported_allocation) {
+    constexpr auto max = std::numeric_limits<uint64_t>::max();
+    if (!width || !height || width > 4096 || height > 2160 ||
+        luma_stride < width || luma_rows < height ||
+        chroma_stride < 2 * ((width + 1) / 2) || chroma_rows < (height + 1) / 2 ||
+        luma_stride > max / luma_rows || chroma_stride > max / chroma_rows) return 0;
+    const auto luma = luma_stride * luma_rows, chroma = chroma_stride * chroma_rows;
+    if (luma > max - chroma) return 0;
+    const auto pinned = std::max(reported_allocation, luma + chroma);
+    const auto write = 32 + width * height;
+    return pinned > max - write ? 0 : pinned + write;
 }

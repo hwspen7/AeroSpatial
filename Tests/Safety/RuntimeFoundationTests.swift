@@ -182,3 +182,25 @@ extension RuntimeFoundationTests {
         XCTAssertEqual(pose.pose.yaw, 1)
     }
 }
+
+extension RuntimeFoundationTests {
+    func testLumaBudgetCountsPaddedStorageAndReleasesExactlyOnce() throws {
+        let budget = try XCTUnwrap(NativeResourceBudget(limitBytes: 5000))
+        let bus = try SpatialBus(sharedBudget: budget)
+        _ = bus.publish(stream: .video, timestampNanoseconds: 1, payload: Data(repeating: 7, count: 1700))
+        XCTAssertEqual(budget.usage?.liveBytes, 1700)
+        let permit = try XCTUnwrap(budget.reserveLumaCapture(
+            width: 34, height: 24, lumaStride: 64, lumaRows: 24, chromaStride: 64,
+            chromaRows: 12, allocationBytes: 0))
+        XCTAssertEqual(budget.usage?.liveBytes, 4852)
+        XCTAssertNil(budget.reserveLumaCapture(
+            width: 34, height: 24, lumaStride: 64, lumaRows: 24, chromaStride: 64,
+            chromaRows: 12, allocationBytes: 0))
+        XCTAssertEqual(budget.usage?.rejected, 1)
+        DispatchQueue.concurrentPerform(iterations: 16) { _ in permit.release() }
+        XCTAssertEqual(budget.usage?.liveBytes, 1700)
+        XCTAssertEqual(budget.usage?.highWaterBytes, 4852)
+        XCTAssertNil(budget.reserveLumaCapture(width: -1, height: 24, lumaStride: 64,
+            lumaRows: 24, chromaStride: 64, chromaRows: 12, allocationBytes: 0))
+    }
+}

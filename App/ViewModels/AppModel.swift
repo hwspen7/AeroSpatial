@@ -60,7 +60,7 @@ final class AppModel: ObservableObject {
         didSet { listenerHeight = nil }
     }
     let perception = LivePerception()
-    let luma = LumaCapture()
+    let luma: LumaCapture
     @Published private(set) var clipURL: URL?
     @Published var captureLuma = false {
         didSet {
@@ -79,7 +79,7 @@ final class AppModel: ObservableObject {
         didSet { perception.configure(enabled: classifyVideo && mode == .dji && aircraft.connected) }
     }
     let recorder = SessionRecorder()
-    let spatialBus = try? SpatialBus()
+    let spatialBus: SpatialBus?
     lazy var ingressPublisher = spatialBus.map { SpatialIngressPublisher(bus: $0) }
     var videoPacketPublisher: VideoPacketPublisher?
     let videoDecoder = H264VideoDecodePipeline()
@@ -99,6 +99,9 @@ final class AppModel: ObservableObject {
     var started = false
 
     init() {
+        let payloadBudget = NativeResourceBudget(limitBytes: 128 * 1024 * 1024)
+        luma = LumaCapture(budget: payloadBudget)
+        spatialBus = payloadBudget.flatMap { try? SpatialBus(sharedBudget: $0) }
         // The model does not claim frames are georeferenced or carry camera PTS.
         // Its first live decoded-frame consumer is a bounded metadata monitor.
         videoDecoder.onDecodedFrame = { [decodedFrameEvidence, perception, spatialBus, decodeLatency, luma] pixels, timestamp in

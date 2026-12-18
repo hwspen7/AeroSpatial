@@ -5,11 +5,33 @@
 #include "aerospatial_work_queue.h"
 #include <array>
 #include <atomic>
+#include <limits>
 #include <thread>
 #include <vector>
 
 int main() {
     REQUIRE(as_resource_governor_create(0) == nullptr);
+    REQUIRE(as_resource_luma_capture_bytes(34,24,64,24,64,12,0) == 64*36+32+34*24);
+    REQUIRE(as_resource_luma_capture_bytes(35,25,64,32,64,16,4096) == 4096+32+35*25);
+    REQUIRE(as_resource_luma_capture_bytes(4096,2160,4096,2160,4096,1080,0) ==
+            4096ULL*5400+32);
+    REQUIRE(!as_resource_luma_capture_bytes(35,25,64,24,64,13,0));
+    REQUIRE(!as_resource_luma_capture_bytes(35,25,64,25,35,13,0));
+    REQUIRE(!as_resource_luma_capture_bytes(35,25,64,25,64,12,0));
+    REQUIRE(!as_resource_luma_capture_bytes(4097,25,8192,25,8192,13,0));
+    REQUIRE(!as_resource_luma_capture_bytes(0,25,64,25,64,13,0));
+    constexpr auto max = std::numeric_limits<uint64_t>::max();
+    REQUIRE(!as_resource_luma_capture_bytes(16,10,max,10,16,5,0));
+    REQUIRE(!as_resource_luma_capture_bytes(16,1,max-15,1,16,1,0));
+    REQUIRE(!as_resource_luma_capture_bytes(16,10,16,10,16,5,max));
+    // Verify the boundary independent of the publication/lease tests below.
+    for (uint64_t w=1; w<=80; ++w) {
+        for (uint64_t h=1; h<=80; ++h) {
+            const auto chroma = ((w+1)&~uint64_t{1})*((h+1)/2);
+            REQUIRE(as_resource_luma_capture_bytes(w,h,w,h,(w+1)&~uint64_t{1},(h+1)/2,0)
+                    == w*h*2+chroma+32);
+        }
+    }
     auto *governor = as_resource_governor_create(300);
     REQUIRE(governor);
     auto *audit = as_resource_governor_retain(governor);
