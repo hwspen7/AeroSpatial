@@ -26,6 +26,7 @@ class DeviceAcceptanceTests(unittest.TestCase):
 
     def test_explicit_complete_record_passes_structural_gate(self):
         self.assertEqual(mod.audit(self.example()), [])
+        self.assertTrue(mod.audit(dict(self.example(), peak_rss_mb=0)))
 
     def test_simulation_flag_and_raw_log_digest(self):
         import hashlib

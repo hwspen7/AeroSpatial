@@ -60,6 +60,21 @@ final class AppModel: ObservableObject {
         didSet { listenerHeight = nil }
     }
     let perception = LivePerception()
+    let luma = LumaCapture()
+    @Published private(set) var clipURL: URL?
+    @Published var captureLuma = false {
+        didSet {
+            guard captureLuma != oldValue else { return }
+            if captureLuma {
+                clipURL = nil
+                do { clipURL = try luma.start() }
+                catch { captureLuma = false; show("Cannot open protected video clip.") }
+            } else {
+                let losses = luma.stop()
+                if losses > 0 { show("Clip incomplete. Dropped or interrupted frames: \(losses)") }
+            }
+        }
+    }
     @Published var classifyVideo = false {
         didSet { perception.configure(enabled: classifyVideo && mode == .dji && aircraft.connected) }
     }
@@ -86,7 +101,7 @@ final class AppModel: ObservableObject {
     init() {
         // The model does not claim frames are georeferenced or carry camera PTS.
         // Its first live decoded-frame consumer is a bounded metadata monitor.
-        videoDecoder.onDecodedFrame = { [decodedFrameEvidence, perception, spatialBus, decodeLatency] pixels, timestamp in
+        videoDecoder.onDecodedFrame = { [decodedFrameEvidence, perception, spatialBus, decodeLatency, luma] pixels, timestamp in
             let time = timestamp.convertScale(1_000_000_000, method: .default)
             let stamp: UInt64 = time.isValid && time.value > 0 ? UInt64(time.value) : 0
             let decoded = DispatchTime.now().uptimeNanoseconds
@@ -94,6 +109,7 @@ final class AppModel: ObservableObject {
                 height: CVPixelBufferGetHeight(pixels), receivedAtNanoseconds: stamp,
                 decodedAtNanoseconds: decoded) {
                 _ = decodeLatency?.record(decoded - stamp)
+                luma.submit(pixels, stamp: stamp)
                 perception.submit(pixels, receipt: stamp, bus: spatialBus)
             }
         }
@@ -174,6 +190,7 @@ final class AppModel: ObservableObject {
         pilot.stop()
         audio.silence()
         beacon.stop()
+        captureLuma = false
         classifyVideo = false
         controlCadence?.stop()
         controlCadence = nil
@@ -192,6 +209,7 @@ final class AppModel: ObservableObject {
         motion.stop()
         adapter.disconnect()
         relativePosition = nil
+        captureLuma = false
         classifyVideo = false
         tracking.reset()
         calibrated = false
@@ -226,7 +244,7 @@ final class AppModel: ObservableObject {
                 onAccessUnit: { [videoDecoder] unit, timestamp, _ in
                     videoDecoder.accept(unit, receivedAtNanoseconds: timestamp)
                 },
-                onDiscontinuity: { [videoDecoder] in videoDecoder.markDiscontinuity() })
+                onDiscontinuity: { [videoDecoder, luma] in videoDecoder.markDiscontinuity(); luma.interrupt() })
         } : nil
         adapter = DroneAdapterFactory.make(mode)
         adapter.attachVideoPublisher(videoPacketPublisher)
@@ -260,6 +278,7 @@ final class AppModel: ObservableObject {
                 self.spatialCalibrated = false
                 self.audio.silence()
                 self.beacon.stop()
+                self.captureLuma = false
                 self.classifyVideo = false
                 for alert in self.advisor.observe(snapshot) {
                     self.latestAdvisory = alert
