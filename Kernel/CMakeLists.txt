@@ -134,5 +134,5 @@ install(EXPORT AeroSpatialTargets NAMESPACE AeroSpatial:: DESTINATION "${package
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/AeroSpatialConfig.cmake"
     "${CMAKE_CURRENT_BINARY_DIR}/AeroSpatialConfigVersion.cmake" DESTINATION "${package_dir}")
 if(BUILD_TESTING)
-    add_test(NAME engine_sensor_fusion COMMAND aerospatial-engine)
+    add_test(NAME engine_sensor_fusion COMMAND aerospatial-engine --functional-test)
 endif()
