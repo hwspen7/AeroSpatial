@@ -20,12 +20,13 @@ final class CompactHeadTests: XCTestCase {
         XCTAssertEqual(CompactHeadCodec.decode(event.payload), sample)
     }
     func testHeadClockAndQualityAgreeAcrossEncodings() throws {
-        let bus = try SpatialBus()
-        let subscription = try XCTUnwrap(bus.subscribe(.head, latest: false))
         for (simulated, domain, uptime) in [
             (false, SensorClock.headphones, 12.25),
             (true, SensorClock.host, 16.5)
         ] {
+            // The bus pins a topic to one clock domain for its entire lifetime.
+            let bus = try SpatialBus()
+            let subscription = try XCTUnwrap(bus.subscribe(.head, latest: false))
             let sample = HeadSample(uptime: uptime,
                                     pose: HeadPose(yaw: 10, pitch: -20, roll: 5))
             XCTAssertTrue(bus.publish(head: sample, simulated: simulated))
@@ -44,6 +45,9 @@ final class CompactHeadTests: XCTestCase {
             XCTAssertEqual(compact.kind, CompactHeadCodec.messageKind)
             XCTAssertEqual(try JSONDecoder().decode(HeadSample.self, from: json.payload), sample)
             XCTAssertEqual(CompactHeadCodec.decode(compact.payload), sample)
+            XCTAssertFalse(bus.publish(head: sample, simulated: !simulated))
+            XCTAssertFalse(bus.publishCompact(head: sample, simulated: !simulated))
+            XCTAssertNil(try subscription.next())
         }
     }
 }
