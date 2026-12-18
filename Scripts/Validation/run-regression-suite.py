@@ -44,12 +44,16 @@ SUITES = {
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("suite", choices=SUITES)
+    parser.add_argument("suite", choices=("all", *SUITES))
     args = parser.parse_args()
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-    tests = unittest.defaultTestLoader.loadTestsFromNames(SUITES[args.suite])
+    loader = unittest.defaultTestLoader
+    tests = loader.discover("ToolkitTests") if args.suite == "all" else loader.loadTestsFromNames(SUITES[args.suite])
+    count = tests.countTestCases()
     result = unittest.TextTestRunner(verbosity=2).run(tests)
-    return 0 if tests.countTestCases() and result.wasSuccessful() else 1
+    if result.skipped:
+        print(f"Required regression skipped {len(result.skipped)} tests", file=sys.stderr)
+    return 0 if count and result.wasSuccessful() and not result.skipped else 1
 
 
 if __name__ == "__main__":

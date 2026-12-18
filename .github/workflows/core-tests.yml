@@ -99,7 +99,7 @@ jobs:
           "$RUNNER_TEMP/wheel-venv/bin/python" -m pip install "$RUNNER_TEMP"/wheels/aerospatial_tools-*.whl
           (cd "$RUNNER_TEMP" && "$RUNNER_TEMP/wheel-venv/bin/python" -c "import aerospatial_tools.cli, aerospatial_tools.frames, aerospatial_tools.evidence_pipeline; print('packaged imports OK')")
       - name: Install mapping and privacy test dependencies
-        run: python -m pip install -e '.[mapping,privacy]' 'numba>=0.60'
+        run: python -m pip install -e '.[mapping,privacy]' 'numba>=0.60' onnx onnxruntime
       - name: Unit and cross-language tests
         env:
           PYTHONPATH: .
@@ -107,7 +107,8 @@ jobs:
           AEROSPATIAL_SDK: ${{ github.workspace }}/build-native/libaerospatial_sdk.so
           AEROSPATIAL_WIRE_PROBE: ${{ github.workspace }}/build-native/aerospatial-wire-probe
           AEROSPATIAL_QOS_PROBE: ${{ github.workspace }}/build-native/aerospatial-qos-probe
-        run: python -m unittest discover -s ToolkitTests -v
+          NUMBA_ENABLE_CUDASIM: '1'
+        run: python Scripts/Validation/run-regression-suite.py all
       - name: Python stream benchmark smoke test
         env:
           PYTHONPATH: .
@@ -259,6 +260,7 @@ jobs:
         env:
           AEROSPATIAL_SDK: ${{ github.workspace }}/build-spatial/libaerospatial_sdk.so
           PYTHONPATH: .
+          NUMBA_ENABLE_CUDASIM: '1'
         run: |
           python Scripts/Validation/run-regression-suite.py spatial
           python -m aerospatial_tools spatial-demo --seed 42
@@ -349,9 +351,17 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+      - name: Install mapping and privacy dependencies for the required suite
+        run: python -m pip install -e '.[mapping,privacy]'
+      - name: Build the native SDK for typed client assertions
+        run: |
+          cmake -S Kernel -B build-developer -DCMAKE_BUILD_TYPE=Release -DAEROSPATIAL_SHARED_SDK=ON
+          cmake --build build-developer --target aerospatial_sdk --parallel 4
       - name: Test content identity, experimental determinism and retention policies
         env:
           PYTHONPATH: .
+          OPENBLAS_NUM_THREADS: '1'
+          AEROSPATIAL_SDK: ${{ github.workspace }}/build-developer/libaerospatial_sdk.so
         run: |
           python Scripts/Validation/run-regression-suite.py developer
           python -m aerospatial_tools --help
@@ -365,7 +375,7 @@ jobs:
         with:
           python-version: '3.11'
       - name: Install tested offline vision dependencies
-        run: python -m pip install -e '.[vision,privacy]'
+        run: python -m pip install -e '.[vision,privacy]' onnx onnxruntime
       - name: Test real ONNX execution, image evidence, ROS observation interface and gates
         env:
           PYTHONPATH: .

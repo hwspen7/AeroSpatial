@@ -144,3 +144,21 @@ OK
 
 The generated session audit reported zero errors. Hosted exact-commit
 acceptance remains a distinct gate.
+
+The hosted developer suite first failed with `ModuleNotFoundError: No module
+named 'cv2'` during the named camera-checkpoint cases. The job previously used
+discovery, which could silently skip those cases while dependencies were
+absent. The correction provisions real mapping and privacy packages and builds
+the shared SDK for typed-client assertions. Required named and full suites
+now fail on any skipped case; software CUDA parity is explicitly configured.
+
+The corrected hosted commands were run locally with the real dependency set,
+the built shared SDK and an explicitly labeled CUDA software simulator:
+
+```text
+developer: Ran 100 tests in 51.555s; OK
+spatial: Ran 61 tests in 16.517s; OK
+integration: Ran 15 tests in 0.400s; OK
+```
+
+No cases skipped. The hosted run on the exact repaired commit remains required.
