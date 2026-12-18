@@ -49,6 +49,9 @@ extension DashboardView {
             Text("Direction is relative to the phone compass. This is not head-locked 3D audio or a replacement for visual observation.")
                 .font(.caption).foregroundStyle(.secondary)
             Button("Enable pilot location") { model.enableLocation() }
+            TextField("Ear height above takeoff plane (m, optional)", text: $model.measuredHeight)
+                .textFieldStyle(.roundedBorder)
+                .autocorrectionDisabled()
             Button("Calibrate head-relative direction") { model.calibrateSpatialAudio() }
                 .disabled(model.head == nil || model.phoneHeading == nil)
             if let cue = model.headRelativeCue {
@@ -57,7 +60,7 @@ extension DashboardView {
             }
             Button("Play directional headphone cue") { model.previewBeacon() }
                 .disabled(model.headRelativeCue == nil)
-            Text("Align phone and head forward. The headphone cue uses horizontal bearing only.")
+            Text("Align phone and head forward and level. Leave height empty for horizontal audio. For elevation, enter measured ear height relative to takeoff, recalibrate, and stay stationary with head level.")
                 .font(.caption).foregroundStyle(.secondary)
                 .buttonStyle(.bordered)
             Button("Mark camera position in recording") { model.markCameraLocation() }

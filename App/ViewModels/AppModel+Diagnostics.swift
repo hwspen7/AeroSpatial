@@ -13,6 +13,7 @@ extension AppModel {
         let clock = controlCadence?.diagnostic()
         let report: [String: Any] = [
             "schema": 1,
+            "session_profile": profile.report,
             "evidence_class": "device_observation_not_attestation",
             "includes_camera_capture_time": false,
             "source": mode.rawValue,

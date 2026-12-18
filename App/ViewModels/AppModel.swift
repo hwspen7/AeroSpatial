@@ -53,6 +53,11 @@ final class AppModel: ObservableObject {
     let pilot = PilotLocationService()
     let audio = AudioCueService()
     let beacon = SpatialBeacon()
+    var profile = SessionProfile()
+    @Published var listenerHeight: ListenerHeight?
+    @Published var measuredHeight = "" {
+        didSet { listenerHeight = nil }
+    }
     let perception = LivePerception()
     @Published var classifyVideo = false {
         didSet { perception.configure(enabled: classifyVideo && mode == .dji && aircraft.connected) }
@@ -112,6 +117,7 @@ final class AppModel: ObservableObject {
                 self.headSource = "None"
                 self.tracking.reset()
                 self.calibrated = false
+                self.measuredHeight = ""
                 self.spatialAwareness.reset()
                 self.spatialCalibrated = false
                 self.headRelativeCue = nil
@@ -139,6 +145,7 @@ final class AppModel: ObservableObject {
 
     func start() {
         guard !started else { return }
+        profile = SessionProfile()
         started = true
         adapter.connect()
         let cadence = ControlCadence()
@@ -159,6 +166,7 @@ final class AppModel: ObservableObject {
         synchronizer.reset()
         synchronized = false
         relativePosition = nil
+        measuredHeight = ""
         spatialAwareness.reset()
         spatialCalibrated = false
         headRelativeCue = nil
@@ -195,11 +203,13 @@ final class AppModel: ObservableObject {
         headStreamQuality = nil
         aircraftStreamQuality = nil
         synchronized = false
+        measuredHeight = ""
         spatialAwareness.reset()
         spatialCalibrated = false
         headRelativeCue = nil
         advisor.reset()
         latestAdvisory = nil
+        profile = SessionProfile()
         mode = newMode
         configureAdapter()
         if started { adapter.connect() }
@@ -241,6 +251,7 @@ final class AppModel: ObservableObject {
                 self.synchronized = false
                 self.relativePosition = nil
                 self.headRelativeCue = nil
+                self.measuredHeight = ""
                 self.spatialAwareness.reset()
                 self.spatialCalibrated = false
                 self.audio.silence()

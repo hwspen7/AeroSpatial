@@ -85,4 +85,44 @@ final class IntegrationTests: XCTestCase {
         model.stopRecording()
         XCTAssertFalse(model.recording)
     }
+
+    @MainActor func testElevationRequiresSharedDatumAndStationaryFreshFix() async throws {
+        let origin = GeoPoint(latitude: 40, longitude: -83)
+        let reference = try XCTUnwrap(ListenerHeight(meters: 2, time: 5, origin: origin))
+        var target = AircraftSnapshot(uptime: 6, source: .dji, connected: true, flying: true,
+                                      altitudeMeters: 12)
+        XCTAssertEqual(try XCTUnwrap(reference.elevation(now: 6, location: origin,
+            aircraft: target, distance: 10)), 45, accuracy: 1e-6)
+        XCTAssertNil(reference.elevation(now: 6, location: GeoPoint(latitude: 40.001, longitude: -83),
+                                         aircraft: target, distance: 10))
+        XCTAssertNil(reference.elevation(now: 9, location: origin, aircraft: target, distance: 10))
+        target.uptime = 126
+        XCTAssertNil(reference.elevation(now: 126, location: origin, aircraft: target, distance: 10))
+        XCTAssertNil(ListenerHeight(meters: .nan, time: 5, origin: origin))
+        let model = AppModel()
+        model.measuredHeight = "2"
+        model.listenerHeight = reference
+        model.switchMode(.dji)
+        XCTAssertNil(model.listenerHeight)
+        XCTAssertTrue(model.measuredHeight.isEmpty)
+    }
+
+    @MainActor func testDiagnosticSamplingAndPrivacy() async throws {
+        let model = AppModel()
+        for now in [5.0, 5.1, 6.0, 9.0] {
+            model.profile.sample(now: now, pairedFresh: true, gimbalFresh: false)
+        }
+        model.prepareDeviceDiagnosticSummary()
+        let url = try XCTUnwrap(model.deviceDiagnosticsURL)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let data = try Data(contentsOf: url)
+        let json = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let profile = try XCTUnwrap(json["session_profile"] as? [String: Any])
+        XCTAssertEqual(profile["paired_fresh_samples"] as? Int, 3)
+        XCTAssertEqual(profile["max_sample_gap_s"] as? Double, 3)
+        XCTAssertEqual(profile["duration_s"] as? Double, 4)
+        XCTAssertNotNil(profile["mean_cpu_cores"])
+        XCTAssertNil(json["location"])
+        XCTAssertNil(json["measuredHeight"])
+    }
 }

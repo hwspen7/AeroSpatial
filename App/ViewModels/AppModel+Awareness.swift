@@ -9,7 +9,18 @@ extension AppModel {
             show("Fresh location and head alignment required.")
             return
         }
-        do { try beacon.play(azimuth: cue.relativeBearingDegrees) }
+        var elevation = 0.0
+        if !measuredHeight.isEmpty {
+            guard let location, let angle = listenerHeight?.elevation(
+                now: ProcessInfo.processInfo.systemUptime, location: location,
+                aircraft: aircraft, distance: cue.distanceMeters) else {
+                listenerHeight = nil
+                show("Recalibrate stationary height with fresh altitude, or clear the height field.")
+                return
+            }
+            elevation = angle
+        }
+        do { try beacon.play(azimuth: cue.relativeBearingDegrees, elevation: elevation) }
         catch { show(error.localizedDescription) }
     }
 
@@ -25,6 +36,17 @@ extension AppModel {
             show("Spatial alignment needs fresh head motion and a compass accuracy of 20° or better.")
             return
         }
+        listenerHeight = nil
+        if !measuredHeight.isEmpty {
+            guard let meters = Double(measuredHeight), let location,
+                  aircraft.connected, ObservationPolicy.fresh(aircraft.uptime, at: now),
+                  ObservationPolicy.fresh(pilot.lastPositionUptime, at: now),
+                  let reference = ListenerHeight(meters: meters, time: now, origin: location) else {
+                show("Enter a measured height in meters with fresh positions, or clear for horizontal cues.")
+                return
+            }
+            listenerHeight = reference
+        }
         spatialAwareness.setCalibration(calibration)
         spatialCalibrated = true
         calculateHeadRelativeCue()
@@ -36,9 +58,13 @@ extension AppModel {
     func calculateHeadRelativeCue() {
         guard aircraft.connected, let head = head, let pilotFix = location, let target = aircraft.position,
               let pilotUptime = pilot.lastPositionUptime else {
+            listenerHeight = nil
             headRelativeCue = nil
             return
         }
+        let now = ProcessInfo.processInfo.systemUptime
+        if let reference = listenerHeight, !reference.valid(now: now, location: pilotFix,
+            aircraft: aircraft) { listenerHeight = nil }
         headRelativeCue = spatialAwareness.cue(
             head: head, now: ProcessInfo.processInfo.systemUptime,
             pilot: pilotFix, pilotFixUptime: pilotUptime,
