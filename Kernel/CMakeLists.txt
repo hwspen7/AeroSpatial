@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(AeroSpatialNative VERSION 1.3.0 LANGUAGES CXX)
+project(AeroSpatialNative VERSION 1.4.0 LANGUAGES CXX)
 include(CMakePackageConfigHelpers)
 include(CTest)
 find_package(Threads REQUIRED)

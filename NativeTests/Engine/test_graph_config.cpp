@@ -2,6 +2,7 @@
 #include "test_common.h"
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <random>
 #include <stdexcept>
 #include <thread>
@@ -200,4 +201,48 @@ int main() {
             }
         }
     }
+    {
+        using namespace std::chrono_literals;
+        struct Context {
+            std::atomic<int> refs{0};
+            std::atomic<bool> entered{false}, allow_return{false};
+            std::atomic<int> reentry{-1};
+            ASGraphV1* graph=nullptr;
+        } state;
+        const char manifest[]="AeroSpatialGraph 1\nsource 7 2 4 3 3 1 1\nnode b blocked 1 0 0\n";
+        const ASGraphPortV1 port{4,3,3,1,1};
+        ASGraphHostModuleV1 impl{};
+        impl.key="blocked"; impl.key_size=7; impl.version=1; impl.inputs=&port;
+        impl.input_count=1; impl.output=port; impl.context=&state;
+        impl.retain=[](void* context){++static_cast<Context*>(context)->refs;};
+        impl.release=[](void* context){--static_cast<Context*>(context)->refs;};
+        impl.process=[](void* context,const double* const* in,const size_t*,size_t,double* out,size_t) {
+            auto& s=*static_cast<Context*>(context);
+            ASGraphStampV1 stamp{};
+            ASGraphPortV1 port{};
+            double val[3]{};
+            uint64_t epoch=0;
+            s.reentry=as_graph_read_v1(s.graph,"b",1,0,&stamp,&port,val,3,&epoch);
+            s.entered=true;
+            while(!s.allow_return) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            std::copy_n(in[0],3,out);
+            return 1;
+        };
+        REQUIRE(as_graph_open_host_v1(manifest,sizeof(manifest)-1,&impl,1,25'000'000,&state.graph)==AS_GRAPH_OK_V1);
+        REQUIRE(state.refs==1);
+        ASGraphStampV1 stamp{7,2,1,1000,1000,1001,0};
+        const double val[3]{1,2,3};
+        REQUIRE(as_graph_push_v1(state.graph,&stamp,&port,val,3)==AS_GRAPH_DEADLINE_V1);
+        const auto before_close=std::chrono::steady_clock::now()+2s;
+        while (!state.entered && std::chrono::steady_clock::now()<before_close) std::this_thread::sleep_for(1ms);
+        REQUIRE(state.entered && state.reentry==AS_GRAPH_BUSY_V1);
+        // Closing a retired graph must not free context while its callback runs.
+        as_graph_close_v1(state.graph);
+        REQUIRE(state.refs==1);
+        state.allow_return=true;
+        const auto drained=std::chrono::steady_clock::now()+2s;
+        while (state.refs && std::chrono::steady_clock::now()<drained) std::this_thread::sleep_for(1ms);
+        REQUIRE(state.refs==0);
+    }
+
 }

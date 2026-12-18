@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>AeroSpatial Studio | Graph editor</title>
+<style>
+:root { color-scheme: light; font-family: system-ui,sans-serif; background:#edf1f5; color:#142737 }
+* { box-sizing:border-box }
+body { margin:0; padding:clamp(.75rem,3vw,2rem); max-width:80rem; margin-inline:auto }
+h1 { font-size:clamp(1.75rem,4vw,2.75rem); margin:.6rem 0 }
+h2 { font-size:1.16rem; margin:.3rem 0 .8rem }
+p { line-height:1.45; margin:.35rem 0 .85rem }
+a { color:#165d89 }
+section { padding:1rem; background:white; border:1px solid #b9cad5; border-radius:.7rem; margin-top:1rem; min-width:0 }
+#nodes { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr)); gap:.7rem; margin:.7rem 0 }
+.card { padding:.65rem; border:1px solid #b9cad5; border-radius:.55rem; overflow-wrap:anywhere; min-width:0 }
+.card strong { display:block; min-height:1.5rem }
+.controls { display:flex; gap:.45rem; flex-flow:row wrap; align-items:flex-end }
+.controls label { flex:1 1 9rem; min-width:0 }
+label { display:block }
+input, select, button, textarea { font:inherit; max-width:100%; border:1px solid #92a9b8; color:#142737; padding:.4rem .55rem; border-radius:.35rem }
+input, select, textarea { width:100%; background:#fff }
+textarea { resize:vertical; min-height:7rem; font-family:ui-monospace,monospace }
+button { background:#edf6fc; cursor:pointer; min-height:2rem }
+button[data-output] { cursor:grab }
+[data-input].over { outline:2px solid #165d89 }
+#status { min-height:1.45rem; font-weight:600; overflow-wrap:anywhere }
+#status[data-error="true"] { color:#8b2121 }
+#sources, .parents { margin:.5rem 0; padding-left:1.05rem }
+.parents button { margin-left:.35rem; padding:.2rem .4rem }
+</style>
+<header><a href="index.html">← Map and trajectory studio</a><h1>Graph editor</h1>
+<p>Connect processing modules and export a native V1 manifest. This editor does not load or execute module code.</p></header>
+<main>
+<section aria-labelledby="sh"><h2 id="sh">Declared sensor inputs</h2><ul id="sources"></ul>
+<p>To change clock domains, typed ports or source routing, edit and import the manifest below.</p></section>
+<section aria-labelledby="gh"><h2 id="gh">Processing graph</h2>
+<div class="controls">
+<label>New module name<input id="node-name" maxlength="96" placeholder="normalize"></label>
+<label>Registered implementation<input id="impl-name" maxlength="96" placeholder="relay"></label>
+<label>Version<input id="impl-version" type="number" min="1" max="4294967295" value="1"></label>
+<button id="add-node" type="button">Add module</button>
+</div>
+<div id="nodes"></div>
+<p>Drag a module’s output onto another module’s input. Or select a parent and child below. Parent order is preserved.</p>
+<div class="controls">
+<label>Parent<select id="parent"></select></label><label>Child<select id="child"></select></label>
+<button id="connect" type="button">Connect</button>
+</div>
+<p id="status" role="status" aria-live="polite"></p>
+</section>
+<section><h2>Import or export</h2>
+<label>Manifest draft<textarea id="draft" spellcheck="false"></textarea></label>
+<div class="controls"><button id="import" type="button">Import draft</button><button id="export" type="button">Download manifest</button></div>
+<label>Current validated structure<textarea id="manifest" readonly spellcheck="false"></textarea></label>
+<p>Structural checks do not verify installed implementations or edge compatibility. The native host applies those checks on startup.</p>
+</section>
+</main>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const ident=/^[A-Za-z0-9_.-]{1,96}$/;
+function integer(s) {
+  if(typeof s!=="string" || !/^(0|[1-9][0-9]{0,9})$/.test(s) || Number(s)>4294967295) throw Error("Invalid integer");
+  return Number(s);
+}
+function validPort(s) {
+  const [stream,domain,kind,components,unit,frame,version]=s;
+  return stream>0&&domain>=1&&domain<=3&&frame>0&&version>0&&
+    (kind===1&&components===6&&unit===2 || kind===2&&components===4&&unit===0 ||
+     kind===3&&components===7&&unit===1 || kind===4&&components===3&&(unit===3||unit===4) ||
+     kind===5&&components===3&&unit===5 || kind===6&&components>=1&&components<=16&&unit===6);
+}
+function validate(g) {
+  if(!g.sources.length||!g.nodes.size||g.sources.length>64||g.nodes.size>64) throw Error("Use 1–64 inputs and modules");
+  const streams=new Set();
+  for(const s of g.sources) {
+    if(!validPort(s)||streams.has(s[0])) throw Error("Invalid or duplicate source");
+    streams.add(s[0]);
+  }
+  const pending=new Set(), done=new Set();
+  function visit(name) {
+    if(done.has(name)) return;
+    if(pending.has(name)) throw Error("Connection would create a cycle");
+    const n=g.nodes.get(name);
+    if(!n) throw Error("Unknown parent: "+name);
+    if(!ident.test(name)||!ident.test(n.impl)||!n.version||n.parents.length>63||
+       new Set(n.parents).size!==n.parents.length||
+       n.routes.some(s=>!streams.has(s))||new Set(n.routes).size!==n.routes.length) throw Error("Invalid node or duplicate edge");
+    pending.add(name);
+    for(const p of n.parents) visit(p);
+    pending.delete(name);
+    done.add(name);
+  }
+  for(const name of g.nodes.keys()) visit(name);
+}
+function parse(text) {
+  if(text.length>262144||!/^[\x20-\x7e\n]+$/.test(text)||!text.endsWith("\n")) throw Error("Invalid V1 text or size");
+  const lines=text.slice(0,-1).split("\n");
+  if(lines.shift()!=="AeroSpatialGraph 1"||lines.length>128) throw Error("Invalid V1 header or record count");
+  const g={sources:[],nodes:new Map()};
+  for(const line of lines) {
+    const a=line.split(" ");
+    if(line.length>8192||a.some(x=>!x)) throw Error("Malformed record");
+    if(a[0]==="source"&&a.length===8) g.sources.push(a.slice(1).map(integer));
+    else if(a[0]==="node"&&a.length>=6) {
+      const [_,name,impl,version]=a,n=integer(a[4]);
+      if(n>64||a.length<6+n||g.nodes.has(name)) throw Error("Invalid or duplicate node");
+      const m=integer(a[5+n]);
+      if(m>63||a.length!==6+n+m) throw Error("Invalid parent list");
+      g.nodes.set(name,{impl,version:integer(version),routes:a.slice(5,5+n).map(integer),parents:a.slice(6+n)});
+    } else throw Error("Unknown or malformed record");
+  }
+  validate(g);
+  return g;
+}
+const ordinal=(a,b)=>a<b?-1:a>b?1:0;
+function serialize(g) {
+  return ["AeroSpatialGraph 1",...[...g.sources].sort((a,b)=>a[0]-b[0]).map(s=>"source "+s.join(" ")),
+    ...[...g.nodes.keys()].sort(ordinal).map(name=>{
+      const n=g.nodes.get(name),r=[...n.routes].sort((a,b)=>a-b);
+      return ["node",name,n.impl,n.version,r.length,...r,n.parents.length,...n.parents].join(" ");
+    })].join("\n")+"\n";
+}
+let graph=parse("AeroSpatialGraph 1\nsource 1 2 6 3 6 17 1\nnode a input 1 0 0\nnode b relay 1 0 1 a\n");
+let from=null;
+function text(tag,value) { const e=document.createElement(tag); e.textContent=value; return e; }
+function status(msg,error=false) { $("status").textContent=msg; $("status").dataset.error=String(error); }
+function revise(fn) {
+  try {
+    const next=parse(serialize(graph));
+    fn(next); validate(next); graph=next;
+    render(); status("Graph updated.");
+  } catch(e) { status(e.message,true); }
+}
+function connect(parent,child) {
+  revise(g=>{
+    const node=g.nodes.get(child);
+    if(!node||!g.nodes.has(parent)) throw Error("Select two modules");
+    if(node.parents.includes(parent)) throw Error("Connection already exists");
+    node.parents.push(parent);
+  });
+}
+function render() {
+  const list=$("nodes"); list.replaceChildren();
+  $("sources").replaceChildren(...graph.sources.map(s=>text("li","Stream "+s[0]+" · clock "+s[1]+" · kind "+s[2]+" · frame "+s[5])));
+  const previous=[$("parent").value,$("child").value];
+  $("parent").replaceChildren();$("child").replaceChildren();
+  for(const [name,n] of graph.nodes) {
+    for(const id of ["parent","child"]) $(id).add(new Option(name,name));
+    const card=text("article","");card.className="card";
+    card.append(text("strong",name),text("p",n.impl+" v"+n.version));
+    const out=text("button","Drag output"),input=text("button","Drop input"),remove=text("button","Remove");
+    out.dataset.output=name;input.dataset.input=name;out.draggable=true;
+    out.addEventListener("dragstart",e=>{from=name;e.dataTransfer.setData("text/plain",name);e.dataTransfer.effectAllowed="link";});
+    out.addEventListener("dragend",()=>{from=null;});
+    input.addEventListener("dragover",e=>{if(from!==null){e.preventDefault();e.dataTransfer.dropEffect="link";input.classList.add("over");}});
+    input.addEventListener("dragleave",()=>input.classList.remove("over"));
+    input.addEventListener("drop",e=>{e.preventDefault();input.classList.remove("over");const p=from;from=null;
+      if(p!==null&&e.dataTransfer.getData("text/plain")===p) connect(p,name);});
+    out.addEventListener("click",()=>$("parent").value=name);
+    input.addEventListener("click",()=>$("child").value=name);
+    remove.addEventListener("click",()=>revise(g=>{
+      g.nodes.delete(name);
+      for(const child of g.nodes.values()) child.parents=child.parents.filter(p=>p!==name);
+    }));
+    const row=text("div","");row.className="controls";row.append(out,input,remove);card.append(row);
+    const parents=text("ol","");parents.className="parents";
+    for(const p of n.parents) {
+      const li=text("li",p),unlink=text("button","Disconnect");
+      unlink.addEventListener("click",()=>revise(g=>{const child=g.nodes.get(name);child.parents=child.parents.filter(k=>k!==p);}));
+      li.append(unlink);parents.append(li);
+    }
+    card.append(parents);list.append(card);
+  }
+  if(graph.nodes.has(previous[0])) $("parent").value=previous[0];
+  if(graph.nodes.has(previous[1])) $("child").value=previous[1];
+  $("manifest").value=serialize(graph);
+}
+$("add-node").addEventListener("click",()=>revise(g=>{
+  const name=$("node-name").value;
+  if(g.nodes.has(name)) throw Error("Module name already exists");
+  g.nodes.set(name,{impl:$("impl-name").value,version:integer($("impl-version").value),routes:[],parents:[]});
+}));
+$("connect").addEventListener("click",()=>connect($("parent").value,$("child").value));
+$("import").addEventListener("click",()=>{
+  try { const next=parse($("draft").value); graph=next;render();status("Manifest imported."); }
+  catch(e) { status(e.message,true); }
+});
+$("export").addEventListener("click",()=>{
+  const url=URL.createObjectURL(new Blob([serialize(graph)],{type:"text/plain"}));
+  const a=text("a","");a.href=url;a.download="aerospatial.graph";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+});
+render();$("draft").value=serialize(graph);
+</script>
+</html>

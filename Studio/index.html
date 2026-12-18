@@ -6,7 +6,7 @@
 <style>
 *{box-sizing:border-box}body{margin:0;background:#0d141c;color:#e9f0f6;font:14px system-ui,sans-serif;--line:#283743;--mint:#75efd0;--dim:#99aeba}
 header,footer,.bar{display:flex;gap:12px;align-items:center;flex-wrap:wrap}header{padding:18px 26px;border-bottom:1px solid var(--line)}
-header b{font-size:19px;letter-spacing:-.6px}header b span,output{color:var(--mint)}header small{color:var(--dim);margin-right:auto}
+header a{color:var(--mint)}header b{font-size:19px;letter-spacing:-.6px}header b span,output{color:var(--mint)}header small{color:var(--dim);margin-right:auto}
 button,input[type=text]{font:inherit;border-radius:7px;border:1px solid #394956;background:#192633;color:inherit;padding:9px 14px}
 button{cursor:pointer}button:hover{border-color:var(--mint)}button.primary{color:#09251f;background:var(--mint);font-weight:650}input{accent-color:var(--mint);max-width:100%}
 main{display:grid;grid-template-columns:1fr 310px;min-height:calc(100dvh - 81px)}
@@ -25,7 +25,7 @@ p{font-size:12px;line-height:1.6}label{display:flex;align-items:center;gap:8px;m
 @media(max-width:760px){main{display:block}section{height:55dvh;min-height:310px}aside{border-top:1px solid var(--line)}header{padding:14px}header small{width:100%}}
 </style>
 <header><b>AeroSpatial <span>Studio</span></b><small id="source">Synthetic scene · local only</small>
-<input id="file" type="file" accept=".json" hidden><button id="open">Open map</button><button id="save" class="primary">Save copy ↓</button></header>
+<input id="file" type="file" accept=".json" hidden><button id="open">Open map</button><a href="graph.html">Graph editor</a><button id="save" class="primary">Save copy ↓</button></header>
 <main><article><section>
 <canvas id="view" aria-label="Orbit view of metric landmarks and sensor path"></canvas>
 <div class="legend"><i></i>Trajectory <i></i>Landmarks <i></i>Selected</div>

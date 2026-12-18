@@ -365,7 +365,9 @@ jobs:
           python -m pip install playwright numpy
           python -m playwright install chromium --only-shell
       - name: Exercise desktop and mobile map flows
-        run: PYTHONPATH=. python Studio/check.py
+        run: |
+          PYTHONPATH=. python Studio/check.py
+          PYTHONPATH=. python Studio/graph_check.py
 
   ros2-local:
     name: ROS 2 reliable local pose delivery
