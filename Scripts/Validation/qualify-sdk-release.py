@@ -10,6 +10,7 @@ import platform
 import re
 from urllib.error import HTTPError
 import shutil
+import struct
 import subprocess
 import sys
 import tarfile
@@ -153,6 +154,48 @@ def check_linux_runtime(library):
     return dict(LINUX_RUNTIME)
 
 
+def macho_macos_minimum(stream, architecture):
+    """Read the pinned dylib's declared macOS minimum without loading it."""
+    header=stream.read(32)
+    cpus={'x86_64':0x01000007,'arm64':0x0100000c}
+    require(len(header)==32 and architecture in cpus,'invalid macOS SDK header or architecture')
+    magic,cpu,_,kind,count,length,_,_=struct.unpack('<8I',header)
+    require(magic==0xfeedfacf and cpu==cpus[architecture] and kind==6,
+            'expected a thin Mach-O dylib matching the SDK architecture')
+    require(0<count<=65536 and 8*count<=length<=8*1024**2,'invalid Mach-O load-command table')
+    commands=stream.read(length)
+    require(len(commands)==length,'truncated Mach-O load-command table')
+    minima=[]
+    offset=0
+    for _ in range(count):
+        require(offset+8<=length,'truncated Mach-O load command')
+        command,size=struct.unpack_from('<II',commands,offset)
+        require(8<=size<=length-offset and size%8==0,'invalid Mach-O load-command size')
+        if command==0x32:  # LC_BUILD_VERSION
+            require(size>=24,'invalid Mach-O build-version command')
+            platform,version,_,tools=struct.unpack_from('<4I',commands,offset+8)
+            require(platform==1 and size==24+8*tools,'invalid macOS build-version provenance')
+            minima.append(version)
+        elif command==0x24:  # LC_VERSION_MIN_MACOSX
+            require(size==16,'invalid macOS minimum-version command')
+            minima.append(struct.unpack_from('<I',commands,offset+8)[0])
+        offset+=size
+    require(offset==length and len(minima)==1 and minima[0]>0,
+            'expected one unambiguous Mach-O macOS deployment target')
+    minimum=minima[0]
+    version=f'{minimum>>16}.{(minimum>>8)&255}.{minimum&255}'
+    require(minimum<=(13<<16),f'macOS SDK deployment target {version} exceeds supported 13.0.0')
+    return version
+
+
+def check_macos_runtime(library):
+    system,architecture=host()
+    if system!='Darwin':
+        return None
+    with library.open('rb') as stream:
+        return macho_macos_minimum(stream,architecture)
+
+
 def bundle(prefix,output,tag,revision,minor):
     expectation(tag,revision,'0'*64,minor)
     require(not output.exists(),'output directory already exists')
@@ -163,6 +206,7 @@ def bundle(prefix,output,tag,revision,minor):
     check_project_license(prefix,revision,project_license)
     _,digest=abi.fingerprint(library)
     runtime_floor=check_linux_runtime(library)
+    macos_floor=check_macos_runtime(library)
     abi.qualify(library,minor)
     require(abi.fingerprint(library)[1]==digest,'SDK changed while probing source')
     archive_name,manifest_name=names()
@@ -182,6 +226,8 @@ def bundle(prefix,output,tag,revision,minor):
         if runtime_floor is not None:
             check_runtime_notices(check_root)
             manifest['linux_runtime_baseline']=runtime_floor
+        if macos_floor is not None:
+            manifest['macos_runtime_baseline']=macos_floor
         output.mkdir(exist_ok=False)
         with archive.open('rb') as src,(output/archive_name).open('xb') as dest:
             shutil.copyfileobj(src,dest)
@@ -256,6 +302,12 @@ def verify(origin,expected,output,probe_dir):
         runtime_floor=check_linux_runtime(library)
         require(document.get('linux_runtime_baseline')==runtime_floor,'Linux SDK runtime baseline metadata mismatch')
         check_runtime_notices(output)
+    elif host()[0]=='Darwin':
+        abi=module('qualify-sdk-abi')
+        library=abi.installed_artifact(output)
+        require(abi.fingerprint(library)[1]==document['library_sha256'],'extracted library digest mismatch')
+        require(document.get('macos_runtime_baseline')==check_macos_runtime(library),
+                'macOS SDK runtime baseline metadata mismatch')
     invoke=[sys.executable,ROOT/'Scripts'/'qualify-sdk-abi.py','--pinned-install-tree',
             str(minor),document['library_sha256'],output,'--legacy-probe-dir',probe_dir]
     env=dict(os.environ)

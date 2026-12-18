@@ -97,6 +97,10 @@ jobs:
             set -- "-DCMAKE_SHARED_LINKER_FLAGS=-static-libstdc++ -Wl,--exclude-libs,libstdc++.a -Wl,--version-script=\"$PWD/Scripts/Validation/linux-sdk.exports\""
           fi
           # End portable linker arguments.
+          if [ "$RUNNER_OS" = macOS ]; then
+            export MACOSX_DEPLOYMENT_TARGET=13.0
+            set -- "$@" "-DCMAKE_OSX_DEPLOYMENT_TARGET=13.0"
+          fi
           if [ "$RUNNER_OS" = Linux ]; then
             "$CC" --version
             getconf GNU_LIBC_VERSION
@@ -110,6 +114,9 @@ jobs:
               -DBUILD_TESTING=OFF -DAEROSPATIAL_SHARED_SDK=ON -DCMAKE_INSTALL_PREFIX="$scratch/sdk-$role" "$@"
             cmake --build "$scratch/build-$role" --config Release --target aerospatial_native aerospatial_sdk --parallel 4
             cmake --install "$scratch/build-$role" --config Release
+            if [[ "$RUNNER_OS" == macOS ]]; then
+              xcrun vtool -show-build "$scratch/sdk-$role/lib/libaerospatial_sdk.dylib"
+            fi
             notices="$scratch/sdk-$role/share/licenses/aerospatial"
             install -d "$notices"
             # Canonical Git bytes avoid checkout-specific newline conversions.

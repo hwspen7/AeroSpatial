@@ -137,6 +137,9 @@ jobs:
             request="$scratch/validated-public-request.json"
             python Scripts/Validation/publish-sdk-release.py read-approved-request > "$request"
           fi
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            export MACOSX_DEPLOYMENT_TARGET=13.0
+          fi
           test "$(git -C legacy-source rev-parse HEAD)" = "$LEGACY_REVISION"
           cmake -S legacy-source/Kernel -B "$scratch/legacy-build" -DCMAKE_BUILD_TYPE=Release \
                 -DBUILD_TESTING=OFF -DAEROSPATIAL_SHARED_SDK=ON -DCMAKE_INSTALL_PREFIX="$scratch/legacy-sdk"
