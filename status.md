@@ -94,3 +94,33 @@ test requires the first denial to preserve the source and backup, also checks
 the still-open handle after rollback on Windows, closes the handle explicitly,
 then verifies a fresh successful backup and retirement. The implementation
 maps the OS sharing failure to a precise busy error.
+
+## Integrated candidate evidence
+
+Source commit: `42453ccdd3f990e6c8f7e66db401c2c3b2337bfe`.
+This ledger update contains no code changes. Hosted and physical gates have
+their own evidence requirements. No release request or physical result was
+created by this checkout.
+
+| Command | Output |
+|---|---|
+| `python -m unittest discover -s ToolkitTests -v` | `Ran 398 tests in 113.478s`; `OK`; no skipped cases. |
+| `ctest --test-dir build-native --output-on-failure` | `100% tests passed out of 41`. |
+| `swift test` on the same Swift source tree | `Executed 154 tests, with 0 failures (0 unexpected)`. |
+| `python Studio/check.py`; `python Studio/graph_check.py` | Both returned zero. |
+| `python Studio/live_check.py -v`; `python Studio/device_live_check.py -v` | `Ran 6 tests` / `OK`; `Ran 1 test` / `OK`. |
+| `python Scripts/Validation/check-descriptive-naming.py` | `Stage naming matches: 0`. |
+| `python Scripts/check-layout.py` | `Layout OK: shallow folders, dynamic C++ registration, Python imports and Markdown links verified.` |
+| Independent engine regression audit | `{"passed": 50, "failed": 0}`. |
+| `python -m unittest ToolkitTests.Integration.test_durable_tracking_transition ToolkitTests.Storage.test_online_relocalization_and_merge ToolkitTests.Integration.test_production_capture_sync ToolkitTests.Storage.test_unified_resource_budget -v` | `Ran 28 tests in 7.589s`; `OK`. |
+| `python -m unittest ToolkitTests.Runtime.test_sdk_publication ToolkitTests.Storage.test_sdk_release_assets -v` | `Ran 10 tests in 0.386s`; `OK`. |
+
+The exact retention repair also exercised actual Windows and Linux
+encrypted backup, removal and recovery steps. The simulated capture fixture
+has known exposure truth, noise and reconnect boundaries and drives the actual
+worker; the physical source must provide equivalent measured inputs. The
+host kernel refusal and accelerator admission tests are separate: validation
+of real device-wide memory limits, placement, power and temperature requires
+qualified devices and traces. A release intake command safely refuses missing,
+or differently digested, public downloads. Only hosted execution and measured
+physical records can change their separate binary outcomes.
