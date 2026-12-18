@@ -62,6 +62,12 @@ ASResourcePermit *as_resource_permit_acquire(ASResourceGovernor *governor,
                                              uint32_t resource_class, uint64_t bytes);
 void as_resource_permit_release(ASResourcePermit *permit);
 int as_resource_governor_report(const ASResourceGovernor *governor, ASResourceReport *out);
+/* NV12 recording reservation: retained padded planes (or a larger reported
+   allocation) plus a packed ASLUMA header and luma copy. Returns zero for
+   invalid/overflowing metadata. This is not driver or allocator accounting. */
+uint64_t as_resource_luma_capture_bytes(uint64_t width, uint64_t height,
+    uint64_t luma_stride, uint64_t luma_rows, uint64_t chroma_stride,
+    uint64_t chroma_rows, uint64_t reported_allocation);
 
 enum {
     AS_CLOCK_ACCEPTED = 0, AS_CLOCK_INVALID = 1, AS_CLOCK_REGRESSION = 2,
