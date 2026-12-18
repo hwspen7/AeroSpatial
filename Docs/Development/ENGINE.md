@@ -187,7 +187,7 @@ CI separately checks kernel indexing, invalid depths and parity using the Numba 
 
 ## Use the installed SDK from a separate project
 
-The native package uses the 1.2.0 SDK version independently of the Python
+The native package uses SDK version 1.3.0 independently of the Python
 distribution version. CMake clients can use `find_package(AeroSpatial 1.2 CONFIG REQUIRED)`
 and link `AeroSpatial::Engine` (static C++ interface) or `AeroSpatial::SDK`
 (optional shared library for C callers). C++ consumers must use a compatible
@@ -215,3 +215,8 @@ Transport failures and stale results are counted separately. Newly created
 recording directories request complete file protection and exclusion from backup.
 Locking the device can interrupt recording. Verify device recovery behavior
 before depending on it. No existing recordings are deleted or migrated.
+
+The graph ABI is additive: require ABI major 1 and
+`AS_NATIVE_FEATURE_TYPED_GRAPH` before using `aerospatial_graph.h` with a
+dynamically loaded SDK. Its built-in relay registry is also available to
+Python and Swift. Older ABI 1.2 entry points require no source changes.
