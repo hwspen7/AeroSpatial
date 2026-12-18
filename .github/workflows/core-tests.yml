@@ -271,6 +271,12 @@ jobs:
           OPENBLAS_NUM_THREADS: '1'
         run: python -m unittest ToolkitTests.Spatial.test_p2_relocalization -v
 
+      - name: Test submap catalog reopening and ambiguity rejection
+        env:
+          PYTHONPATH: .
+          OPENBLAS_NUM_THREADS: '1'
+        run: python -m unittest ToolkitTests.DeveloperContracts.test_p2_submap_catalog -v
+
       - name: Check CUDA kernels with Numba simulator against CPU reference
         env:
           NUMBA_ENABLE_CUDASIM: '1'

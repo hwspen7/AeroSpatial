@@ -9,7 +9,7 @@ hardware acceptance or show that every P2 requirement is complete.
 | P2-02 | Opt-in typed source and parent/output edges: kind, component count, units, frame ID, and version. Startup rejects mismatches; runtime rejects a broken producer. A versioned graph manifest canonicalizes source/route order and resolves typed modules by host registry name and version. Test covers real push/poll, startup rollback, maximum-size DAG and invalid configuration. | The C/Python/Swift relay registry supports portable authoring; arbitrary native factories and graphical authoring remain host-side or open. No implicit unit conversion. |
 | P2-03 | Join buffers can reserve their fixed numeric observation payload from the same resource governor used by the core. Full queues apply explicit backpressure; tests cover release. | One budget for process RSS, GPU, device driver pools, third-party decoders and mapping. |
 | P2-04 | Host startup backend selection can explicitly fall back to an interface-compatible CPU implementation when a GPU/NPU probe is unavailable. Tests cover failure, thrown probes, incompatible contracts and unavailable CPU. The engine does not switch an already-running task silently. | Real backend scheduling, device-specific profiling and mobile power/thermal qualification. |
-| P2-05 | A reopened map supports known-landmark recovery and automatic read-only RGB-D descriptor search, rejecting aliases and unsafe geometric matches; an explicit camera restart starts a distinct segment. | Automatic submap creation and cross-session management, field accuracy, and wiring candidate recovery into live acquisition. |
+| P2-05 | A reopened map supports known-landmark recovery and automatic read-only RGB-D search. A durable catalog partitions verified maps into overlapping cells, preserves independent session frames, and refuses ambiguous cross-session results. | Automatic live provisioning/alignment, field accuracy, and wiring candidate recovery into live acquisition. |
 | P2-06 | Camera worker supports explicit segment reset and opt-in single-session durable restoration, including an acknowledgement committed before transmission. Separate tests cover process kill, uncommitted journal, failed writes, and equivalence of recovered depth/stereo poses. | Session discovery, encrypted retention controls and recovery from a damaged volume or physically lost device. |
 | P2-07 | Relocatable CMake consumer loads a manifest using the installed typed graph and join API. Additive C ABI 1.3 graph feature, an installed pure-C consumer, Python ctypes wrapper and a Swift facade; older C entry points are unchanged. | Exposing interpolation and custom registry factories across languages, plus distribution and a released-binary compatibility matrix. |
 | P2-08 | The versioned trajectory report supplies coverage, first divergence, error and sample latency; Studio imports the report locally and lets users scrub unmatched/matched rows and jump to first divergence. | Live profiler, map/trajectory synchronization based on independent registration, and graph editor. |
@@ -134,6 +134,34 @@ force a match. The software tests cover rotated/translated scenes, similar
 false matches, repeated visual words, partial occlusion with real ORB
 extraction on generated images and capacity, not field drift or a guarantee
 against visually and geometrically indistinguishable locations.
+
+### Cross-session submap catalog
+
+```sh
+python -m aerospatial_tools.submap_catalog add saved.sqlite3 first-map.sqlite3 \
+    --session session-01 --frame survey-frame-01 --calibration rig-id --cell-m 3
+python -m aerospatial_tools.submap_catalog query saved.sqlite3 observation.npz \
+    --calibration rig-id --time-ns 123456789000
+```
+
+The host supplies an independent session and coordinate-frame ID for each
+explicitly imported map. The private catalog snapshots verified landmark
+coordinates and descriptors, not raw images or mutable links to source maps.
+Import does not change the source map; a later map change does not implicitly
+replace the imported snapshot. Use a new session to import updated geometry.
+The catalog atomically rejects duplicates, incompatible calibration metadata,
+unverified data, and imports over its workload budget. On POSIX use a private
+file (the CLI creates mode 0600); storage is not encrypted by this tool.
+
+The implementation automatically divides each snapshot into metric cells,
+uses neighboring cells as overlap, and returns exactly one candidate only if
+all plausible results are consistent in the same session and coordinate
+frame. An unresolved strong alias can also block selection. Do not treat two
+session frames as interchangeable. The catalog does not align or merge maps,
+control a device, or commit a tracking reset. Software tests cover reopen
+without original map files, exact and noisy recovery, ambiguous scenes both
+within and across sessions, corrupted snapshots, capacity and concurrent
+revision changes. Field qualification remains separate.
 
 ### Optional recoverable camera session
 

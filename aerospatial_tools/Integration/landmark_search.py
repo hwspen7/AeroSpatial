@@ -51,35 +51,42 @@ def unique_matching(query, reference):
     """Mutual best, with independent margin from each runner-up and no bit ties."""
     import cv2
     if len(query)<2 or len(reference)<2:
-        return []
+        return [],0
     matcher=cv2.BFMatcher(cv2.NORM_HAMMING)
 
     def distinct(a,b):
         accepted={}
+        strong_aliases=0
         for candidates in matcher.knnMatch(a,b,k=2):
             if len(candidates)!=2:
                 continue
             first, second=candidates
             if first.distance<=40 and second.distance-first.distance>=6 and 4*first.distance<3*second.distance:
                 accepted[first.queryIdx]=first.trainIdx
-        return accepted
+            elif first.distance<=16 and second.distance-first.distance<6:
+                strong_aliases+=1
+        return accepted,strong_aliases
 
-    forward=distinct(query,reference)
-    backward=distinct(reference,query)
-    return [(i,j) for i,j in sorted(forward.items()) if backward.get(j)==i]
+    forward,aliases=distinct(query,reference)
+    backward,_=distinct(reference,query)
+    return [(i,j) for i,j in sorted(forward.items()) if backward.get(j)==i],aliases
 
 
 def _revision(db):
     return db.total_changes,db.execute('PRAGMA data_version').fetchone()[0]
 
 
-def recover_features(db, time_ns, points, descriptors, *, calibration, bounds=None, tolerance=.08):
-    """Validate and match one calibrated observation against a read snapshot."""
-    if type(tolerance) not in (float,int) or not .0001 <= tolerance <= 2:
-        raise ValueError('invalid relocalization tolerance')
-    from aerospatial_tools.metric_slam import Registration, _register
-    if (type(time_ns) is not int or not 0 < time_ns < 2**63 or db.in_transaction
-            or type(calibration) is not str or not 1 <= len(calibration) <= 128):
+class NoFeatureMatch(ValueError):
+    """A valid reference and query did not support a trustworthy pose."""
+
+
+class AmbiguousFeatures(ValueError):
+    """Strong repeated descriptors could hide another pose in this window."""
+
+
+def prepare_query(time_ns, points, descriptors, tolerance):
+    if (type(time_ns) is not int or not 0 < time_ns < 2**63
+            or type(tolerance) not in (float,int) or not .0001 <= tolerance <= 2):
         raise ValueError('invalid feature relocalization observation')
     desc = np.asarray(descriptors)
     xyz = np.asarray(points)
@@ -87,7 +94,41 @@ def recover_features(db, time_ns, points, descriptors, *, calibration, bounds=No
             or xyz.dtype.kind not in 'iuf' or xyz.shape!=(len(desc),3)
             or not np.isfinite(xyz).all() or np.abs(xyz.astype(float)).max()>100000):
         raise ValueError('invalid depth-valid features')
-    xyz = np.ascontiguousarray(xyz,dtype=float)
+    return np.ascontiguousarray(xyz,dtype=float),np.ascontiguousarray(desc)
+
+
+
+def solve_features(time_ns, xyz, desc, world, database, tolerance):
+    from aerospatial_tools.metric_slam import Registration, _register
+    pairs,aliases=unique_matching(np.ascontiguousarray(desc),database)
+    # An exact or near-exact duplicated visual pattern is not simply a
+    # negative match if it could obscure an alternative candidate.
+    if aliases>=max(8,math.ceil(.25*len(desc))) and aliases>=len(pairs):
+        raise AmbiguousFeatures('insufficient unambiguous support: strongly repeated descriptors')
+    if len(pairs)<max(8,math.ceil(.10*len(desc))):
+        raise NoFeatureMatch('insufficient unambiguous descriptor matches')
+    q,r=np.asarray(pairs).T
+    try:
+        rotation,position,mask,rms=_register(xyz[q],world[r],min(tolerance,.08))
+    except ValueError as exc:
+        raise NoFeatureMatch(str(exc)) from exc
+    inliers=int(mask.sum())
+    if inliers < max(8,math.ceil(.70*len(pairs)),math.ceil(.10*len(desc))):
+        raise NoFeatureMatch('insufficient feature relocalization consensus')
+    # Ensure the inlier geometry spans two metric axes, rather than one
+    # tiny patch fitting a plausible but effectively unobservable pose.
+    for cloud in (xyz[q][mask],world[r][mask]):
+        extent=np.linalg.svd(cloud-cloud.mean(axis=0),compute_uv=False)/math.sqrt(inliers)
+        if extent[1]<.04:
+            raise NoFeatureMatch('feature relocalization has insufficient spatial support')
+    return Registration(time_ns,rotation,position,inliers,len(desc)-inliers,0,rms)
+
+
+def recover_features(db, time_ns, points, descriptors, *, calibration, bounds=None, tolerance=.08):
+    """Validate and match one calibrated observation against a read snapshot."""
+    if db.in_transaction or type(calibration) is not str or not 1 <= len(calibration) <= 128:
+        raise ValueError('invalid feature relocalization observation')
+    xyz,desc=prepare_query(time_ns,points,descriptors,tolerance)
     condition, params = '', ()
     if bounds is not None:
         area=np.asarray(bounds)
@@ -119,23 +160,10 @@ def recover_features(db, time_ns, points, descriptors, *, calibration, bounds=No
     if not np.isfinite(world).all() or np.abs(world).max()>1e7:
         raise ValueError('invalid stored relocalization geometry')
     database=np.frombuffer(b''.join(row[3] for row in reference),dtype=np.uint8).reshape(-1,32)
-    pairs=unique_matching(np.ascontiguousarray(desc),database)
-    if len(pairs)<max(8,math.ceil(.10*len(desc))):
-        raise ValueError('insufficient unambiguous descriptor matches')
-    q,r=np.asarray(pairs).T
-    rotation,position,mask,rms=_register(xyz[q],world[r],min(tolerance,.08))
-    inliers=int(mask.sum())
-    if inliers < max(8,math.ceil(.70*len(pairs)),math.ceil(.10*len(desc))):
-        raise ValueError('insufficient feature relocalization consensus')
-    # Ensure the inlier geometry spans two metric axes, rather than one
-    # tiny patch fitting a plausible but effectively unobservable pose.
-    for cloud in (xyz[q][mask],world[r][mask]):
-        extent=np.linalg.svd(cloud-cloud.mean(axis=0),compute_uv=False)/math.sqrt(inliers)
-        if extent[1]<.04:
-            raise ValueError('feature relocalization has insufficient spatial support')
+    result=solve_features(time_ns,xyz,desc,world,database,tolerance)
     if _revision(db)!=revision:
         raise ValueError('map changed during relocalization; retry')
-    return Registration(time_ns,rotation,position,inliers,len(desc)-inliers,0,rms)
+    return result
 
 
 def main():
