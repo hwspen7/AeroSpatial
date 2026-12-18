@@ -5,7 +5,7 @@ hardware acceptance or show that every P2 requirement is complete.
 
 | Audit item | Delivered and checked in this pass | Still open |
 |---|---|---|
-| P2-01 | Native TemporalJoin: default one-to-one, optional bracketed linear IMU alignment for unequal rates, explicit watermark, bounded queues, and original source stamps. Native test and installed SDK consumer exercise both policies. | Connecting real production sensor adapters and using further sensor-specific policies. |
+| P2-01 | Native TemporalJoin: default one-to-one, optional bracketed linear IMU alignment for unequal rates, explicit watermark, bounded queues, and original source stamps. The passive position policy accepts only a provably past observation within the configured freshness window. The installed native bus adapter requires explicit mapped clock provenance and rejects estimated receipt timestamps and stale data across discontinuities. | Wiring each hardware producer and its calibrated clock mapping into the app; device-specific availability and timing validation. |
 | P2-02 | Opt-in typed source and parent/output edges: kind, component count, units, frame ID, and version. Startup rejects mismatches; runtime rejects a broken producer. A versioned graph manifest canonicalizes source/route order and resolves typed modules by host registry name and version. Test covers real push/poll, startup rollback, maximum-size DAG and invalid configuration. | The C/Python/Swift relay registry supports portable authoring; arbitrary native factories and graphical authoring remain host-side or open. No implicit unit conversion. |
 | P2-03 | Join buffers can reserve their fixed numeric observation payload from the same resource governor used by the core. App bus payloads and opt-in luma recording share one logical native budget. The recorder charges retained padded NV12 planes and its packed scratch before admitting work and releases on success or rejection. | Process RSS, GPU, device drivers, third-party decoders, live inference and mapping are not completely accounted for. |
 | P2-04 | Host startup backend selection can explicitly fall back to an interface-compatible CPU implementation when a GPU/NPU probe is unavailable. Tests cover failure, thrown probes, incompatible contracts and unavailable CPU. The engine does not switch an already-running task silently. | Real backend scheduling, device-specific profiling and mobile power/thermal qualification. |
@@ -13,6 +13,26 @@ hardware acceptance or show that every P2 requirement is complete.
 | P2-06 | Camera worker supports explicit segment reset and opt-in single-session durable restoration, including an acknowledgement committed before transmission. A precommit admission budget rolls back expired staged writes and resets without losing an acknowledgement after a durable commit. Read-only session discovery and exact-token resume are verified; newly created checkpoints can additionally seal imagery and replies with an explicit key. Read-only age/count retention preview protects unverified and explicitly pinned sessions. Verified legacy-to-encrypted copies and recovery from an independently held intact backup preserve the exact committed generation without overwriting either file. Tests cover process kill, write contention, lost replies, key/record validation, and depth/stereo recovery parity. | Approved retention enforcement and audit history; device/volume qualification and recovery without an intact backup are not established. |
 | P2-07 | Relocatable CMake consumer loads a manifest using the installed typed graph and join API. Additive C ABI 1.3 graph feature, an installed pure-C consumer, Python ctypes wrapper and a Swift facade; older C entry points are unchanged. | Exposing interpolation and custom registry factories across languages, plus distribution and a released-binary compatibility matrix. |
 | P2-08 | The versioned trajectory report supplies coverage, first divergence, error and sample latency; Studio imports the report locally and lets users scrub unmatched/matched rows and jump to first divergence. | Live profiler, map/trajectory synchronization based on independent registration, and graph editor. |
+
+### Passive bus ingestion and clock trust
+
+The native SDK host can subscribe to an actual SpatialBus stream with
+`TemporalBusIngress`. See `Examples/Consumer/main.cpp` for a real retained
+wire event, a known-clock mapping and a typed join. The installed consumer
+test is independent of the in-tree native test. Hosts with other formats
+provide a typed decoder and clock mapper; neither may replace the source
+identity assigned by the bus. The arrival tick stays distinct from mapped
+measurement time. Estimated, stale and simulated events are refused on
+this path, not promoted to calibrated measurements. The binary head codec
+in the example is not an implicit decoder for the app's JSON payloads.
+
+A full join queue preserves one decoded value for retry without holding a
+bus lease. A deferral crossing a continuity reset is discarded, and a
+reported gap, bad record or closed subscription invalidates buffered joins.
+The host drains all sources before advancing a closed watermark; the SDK
+does not infer exposure time or provision a hardware clock. Low-rate
+position may be held only inside the timestamp uncertainty and freshness
+bounds; the original measured source stamp is never overwritten.
 
 ## Software acceptance vs. hardware qualification
 
