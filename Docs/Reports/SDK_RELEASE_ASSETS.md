@@ -45,3 +45,9 @@ workflow only reads repository contents; publishing is a separate operation
 with release-write authorization. A workflow dispatched from a repository
 without the workflow on its default branch may be unavailable; the direct
 command can be run on each supported host without altering branch history.
+
+The formal tags for these ABI packages are `native-sdk-1.4.0` and
+`native-sdk-1.6.0`. Bundles and manifests also pin the complete Git revision,
+so a later package for the same tag can never silently replace a published one.
+The request explicitly selects formal release or prerelease visibility; this
+packaging job has no write permission to tags or releases.

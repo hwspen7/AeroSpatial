@@ -112,7 +112,7 @@ jobs:
               --new "$NEW_TAG" "$CANDIDATE_REVISION" "$NEW_PIN" 6 | tee "$out/published-matrix.json"
           else
             old_tag=native-sdk-1.4.0
-            new_tag="native-sdk-1.6.0-preview-${CANDIDATE_REVISION:0:12}"
+            new_tag="native-sdk-1.6.0"
             python Scripts/Validation/qualify-sdk-release.py bundle "$scratch/sdk-old" "$out/old" "$old_tag" "$BASELINE_REVISION" 4 | tee "$out/old-input.json"
             python Scripts/Validation/qualify-sdk-release.py bundle "$scratch/sdk-new" "$out/new" "$new_tag" "$CANDIDATE_REVISION" 6 | tee "$out/new-input.json"
             old_pin="$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["manifest_sha256"])' "$out/old-input.json")"
