@@ -1,6 +1,7 @@
 #include <modules.hpp>
 #include <graph_config.hpp>
 #include <temporal_join.hpp>
+#include <aerospatial_wire.h>
 #include <cmath>
 #include <iostream>
 
@@ -41,6 +42,27 @@ int main() {
         different_rates.next(1010,pair)!=JoinNext::joined || !pair.interpolated[1] ||
         pair.observations[1].stamp.mapped_ns!=996 || pair.interpolated[1]->upper.stamp.mapped_ns!=1004 ||
         pair.interpolated[1]->at_anchor.values[0]!=2) return 5;
+    // Exercise the installed passive bus adapter with a real retained event.
+    ASBusConfig config{1,1};
+    std::unique_ptr<ASBus,decltype(&as_bus_destroy)> bus(as_bus_create(&config),as_bus_destroy);
+    if (!bus || as_bus_add_topic(bus.get(),{ASBUS_HEAD,4,AS_HEAD_WIRE_BYTES,ASBUS_OVERWRITE_OLDEST})!=ASBUS_OK)
+        return 6;
+    TemporalJoin live({{3,AS_CLOCK_IPHONE,features},{ASBUS_HEAD,AS_CLOCK_AIRPODS,head}},JoinLimits{4,9,10,200});
+    TemporalBusIngress ingress(bus.get(),live,{ASBUS_HEAD,AS_CLOCK_AIRPODS,head},AS_HEAD_WIRE_KIND,
+        AS_HEAD_WIRE_BYTES,[](const ASBusHeader& h)->std::optional<MappedBusClock> {
+            return MappedBusClock{9,h.timestamp_ns+500,1};
+        },decodeHeadBusSample);
+    std::array<uint8_t,AS_HEAD_WIRE_BYTES> bytes{};
+    ASBusHeader hdr{498,0,0,ASBUS_HEAD,AS_CLOCK_AIRPODS,ASBUS_QUALITY_VALID,AS_HEAD_WIRE_KIND};
+    auto anchor=external;
+    anchor.stamp={3,AS_CLOCK_IPHONE,1,1000,1000,1010,1};
+    if (!as_head_wire_pack(498e-9,11,12,13,bytes.data(),bytes.size()) ||
+        as_bus_publish(bus.get(),hdr,bytes.data(),bytes.size())!=ASBUS_OK ||
+        ingress.poll(1010)!=BusIngressResult::accepted ||
+        live.push(anchor,features,9)!=JoinOffer::accepted ||
+        live.next(1010,pair)!=JoinNext::joined ||
+        pair.observations[1].stamp.source_ns!=498 || pair.observations[1].stamp.mapped_ns!=998 ||
+        pair.observations[1].stamp.arrival_ns!=1010 || pair.observations[1].sample.values[0]!=11) return 7;
     std::cout << "ABI " << abi.major << "." << abi.minor << " cue " << v[0] << " " << v[1] << "\n";
     engine->stop();
     return 0;

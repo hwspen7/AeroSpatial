@@ -1,6 +1,7 @@
 #include "test_common.h"
 #include "temporal_join.hpp"
 #include "modules.hpp"
+#include "aerospatial_wire.h"
 #include <stdexcept>
 #include <thread>
 #include <vector>
@@ -184,6 +185,83 @@ int main() {
         }
         REQUIRE(join.stats().joined==4096 && join.stats().dropped_anchors==0);
         REQUIRE(join.stats().high_water==4);
+    }
+    {
+        // Low-rate passive position: only a provably past sample is reusable.
+        constexpr PortSchema position{Kind::position,4,SignalUnit::meters,22,1};
+        TemporalJoin join({{1,2,feature},{3,3,position,JoinPolicy::causal_position}},limits);
+        for (uint64_t t : {100u,103u,107u,110u})
+            REQUIRE(join.push(sample(1,t,t,feature),feature,42)==JoinOffer::accepted);
+        REQUIRE(join.push(sample(3,1,96,position),position,42)==JoinOffer::accepted);
+        REQUIRE(join.push(sample(3,2,106,position),position,42)==JoinOffer::accepted);
+        JoinBatch out{};
+        REQUIRE(join.next(120,out)==JoinNext::joined);
+        REQUIRE(out.anchor_ns==100 && out.observations[1].stamp.sequence==1 && out.worst_bound_ns==6);
+        REQUIRE(join.next(120,out)==JoinNext::joined);
+        REQUIRE(out.anchor_ns==103 && out.observations[1].stamp.sequence==1 && out.worst_bound_ns==9);
+        // At 107 the 106±1 and 107±1 bounds overlap; 96 is stale.
+        REQUIRE(join.next(120,out)==JoinNext::joined);
+        REQUIRE(out.anchor_ns==110 && out.observations[1].stamp.sequence==2 && !out.interpolated[1]);
+        REQUIRE(join.stats().dropped_anchors==1);
+        bool rejected=false;
+        try {
+            TemporalJoin wrong({{1,2,feature},{3,3,imu,JoinPolicy::causal_position}},limits);
+        } catch (const std::invalid_argument&) { rejected=true; }
+        REQUIRE(rejected);
+    }
+    {
+        // Real bounded event bus, real binary codec, and a known external clock fit.
+        ASBusConfig config{1,2};
+        std::unique_ptr<ASBus,decltype(&as_bus_destroy)> bus(as_bus_create(&config),as_bus_destroy);
+        REQUIRE(bus && as_bus_add_topic(bus.get(),{ASBUS_HEAD,2,AS_HEAD_WIRE_BYTES,ASBUS_OVERWRITE_OLDEST})==ASBUS_OK);
+        TemporalJoin join({{3,3,feature},{ASBUS_HEAD,1,angles}},JoinLimits{1,42,10,100});
+        const auto mapper=[](const ASBusHeader& h) -> std::optional<MappedBusClock> {
+            return MappedBusClock{42,h.timestamp_ns+900,1};
+        };
+        TemporalBusIngress ingress(bus.get(),join,{ASBUS_HEAD,1,angles},AS_HEAD_WIRE_KIND,
+                                    AS_HEAD_WIRE_BYTES,mapper,decodeHeadBusSample);
+        const auto publish=[&](uint64_t source,uint32_t quality=ASBUS_QUALITY_VALID) {
+            std::array<uint8_t,AS_HEAD_WIRE_BYTES> bytes{};
+            REQUIRE(as_head_wire_pack(double(source)*1e-9,11,12,13,bytes.data(),bytes.size()));
+            ASBusHeader h{source,0,0,ASBUS_HEAD,1,quality,AS_HEAD_WIRE_KIND};
+            REQUIRE(as_bus_publish(bus.get(),h,bytes.data(),bytes.size())==ASBUS_OK);
+        };
+        auto shot=[](uint64_t seq,uint64_t t) { return sample(3,seq,t,feature); };
+        JoinBatch out{};
+        REQUIRE(ingress.poll(1000)==BusIngressResult::empty);
+        publish(98); publish(122);
+        REQUIRE(ingress.poll(1000)==BusIngressResult::accepted);
+        REQUIRE(ingress.poll(1025)==BusIngressResult::full);
+        REQUIRE(join.push(shot(1,1000),feature,42)==JoinOffer::accepted);
+        REQUIRE(join.next(1010,out)==JoinNext::joined);
+        REQUIRE(out.observations[1].stamp.source_ns==98 && out.observations[1].stamp.mapped_ns==998);
+        REQUIRE(out.observations[1].stamp.arrival_ns==1000 && out.observations[1].sample.values[0]==11);
+        REQUIRE(ingress.poll(1029)==BusIngressResult::accepted);
+        REQUIRE(join.push(shot(2,1024),feature,42)==JoinOffer::accepted);
+        REQUIRE(join.next(1034,out)==JoinNext::joined);
+        REQUIRE(out.observations[1].stamp.sequence==2 && out.observations[1].stamp.arrival_ns==1025);
+        publish(150,ASBUS_QUALITY_VALID|ASBUS_QUALITY_CLOCK_ESTIMATED);
+        REQUIRE(ingress.poll(1055)==BusIngressResult::invalid);
+        REQUIRE(join.push(shot(3,1080),feature,42)==JoinOffer::accepted);
+        publish(170); publish(180); publish(190);
+        REQUIRE(ingress.poll(1095)==BusIngressResult::discontinuity);
+        REQUIRE(join.next(1100,out)==JoinNext::empty && !out.count);
+        publish(210);
+        REQUIRE(ingress.poll(1111)==BusIngressResult::late);
+        // The remaining retained sample landed behind the closed watermark.
+        REQUIRE(ingress.poll(1112)==BusIngressResult::accepted);
+        REQUIRE(join.push(shot(4,1112),feature,42)==JoinOffer::accepted);
+        REQUIRE(join.next(1122,out)==JoinNext::joined && out.observations[1].stamp.mapped_ns==1110);
+
+        publish(226); publish(231);
+        REQUIRE(ingress.poll(1130)==BusIngressResult::accepted);
+        REQUIRE(ingress.poll(1134)==BusIngressResult::full);
+        join.discardBuffered(); // Another input reported an upstream discontinuity.
+        REQUIRE(join.push(shot(5,1140),feature,42)==JoinOffer::accepted);
+        REQUIRE(ingress.poll(1141)==BusIngressResult::discontinuity);
+        publish(238);
+        REQUIRE(ingress.poll(1142)==BusIngressResult::accepted);
+        REQUIRE(join.next(1150,out)==JoinNext::joined && out.observations[1].stamp.mapped_ns==1138);
     }
     {
         // Independent producers may arrive in any cross-stream order. A

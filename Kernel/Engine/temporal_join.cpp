@@ -1,4 +1,6 @@
 #include "temporal_join.hpp"
+#include "aerospatial_wire.h"
+#include <cmath>
 #include <algorithm>
 #include <mutex>
 #include <stdexcept>
@@ -15,7 +17,7 @@ struct TemporalJoin::State {
     std::unique_ptr<ASResourcePermit, decltype(&as_resource_permit_release)> permit{
         nullptr,as_resource_permit_release};
     mutable std::mutex mutex;
-    uint64_t watermark{};
+    uint64_t watermark{}, continuity{};
     JoinStats report{};
 
     explicit State(JoinLimits options):limits(options) {}
@@ -47,9 +49,12 @@ TemporalJoin::TemporalJoin(std::vector<JoinPort> schema, JoinLimits limits, ASRe
     auto& s=*state_;
     s.ports.reserve(schema.size());
     for (const auto& def:schema) {
-        if ((def.policy!=JoinPolicy::nearest_once &&
-             (def.policy!=JoinPolicy::linear_imu || s.ports.empty() || def.schema.kind!=Kind::imu ||
-              limits.capacity_per_port<2)) ||
+        const bool nearest=def.policy==JoinPolicy::nearest_once;
+        const bool linear=def.policy==JoinPolicy::linear_imu && !s.ports.empty() &&
+                          def.schema.kind==Kind::imu && limits.capacity_per_port>=2;
+        const bool causal=def.policy==JoinPolicy::causal_position && !s.ports.empty() &&
+                          def.schema.kind==Kind::position;
+        if ((!nearest && !linear && !causal) ||
             !def.stream || def.domain<AS_CLOCK_AIRPODS || def.domain>AS_CLOCK_AIRCRAFT || !validPort(def.schema) ||
             std::any_of(s.ports.begin(),s.ports.end(),[&](const State::Port& p){return p.contract.stream==def.stream;}))
             throw std::invalid_argument("invalid or duplicate temporal join port");
@@ -65,8 +70,17 @@ TemporalJoin::TemporalJoin(std::vector<JoinPort> schema, JoinLimits limits, ASRe
 TemporalJoin::~TemporalJoin() = default;
 
 JoinOffer TemporalJoin::push(const Observation& observation,const PortSchema& schema,uint32_t clock) {
+    return pushImpl(observation,schema,clock,std::nullopt);
+}
+JoinOffer TemporalJoin::pushInContinuity(const Observation& observation,const PortSchema& schema,
+                                       uint32_t clock,uint64_t expected) {
+    return pushImpl(observation,schema,clock,expected);
+}
+JoinOffer TemporalJoin::pushImpl(const Observation& observation,const PortSchema& schema,uint32_t clock,
+                               std::optional<uint64_t> expected) {
     auto& s=*state_;
     std::lock_guard<std::mutex> guard(s.mutex);
+    if (expected && *expected!=s.continuity) return JoinOffer::discontinuity;
     const auto& stamp=observation.stamp;
     auto it=std::find_if(s.ports.begin(),s.ports.end(),[&](const State::Port& p){return p.contract.stream==stamp.stream;});
     if (clock!=s.limits.reference_clock_id || it==s.ports.end() || stamp.domain!=it->contract.domain ||
@@ -140,6 +154,18 @@ JoinNext TemporalJoin::next(uint64_t watermark, JoinBatch& out) {
                         }
                     }
                 }
+            } else if (port.contract.policy==JoinPolicy::causal_position) {
+                // Validate order with time uncertainty, not just center stamps.
+                // Arrival may occur after the anchor; closed event-time watermark
+                // still guarantees both observations were delivered.
+                for (size_t n=queue.size();n>0;--n) {
+                    const auto& clock=queue[n-1].stamp;
+                    if (clock.mapped_ns>when ||
+                        when-clock.mapped_ns<anchor.stamp.uncertainty_ns+clock.uncertainty_ns)
+                        continue;
+                    const auto candidate=score(clock);
+                    if (candidate!=UINT64_MAX) { best=candidate; index=n-1; break; }
+                }
             } else {
                 for (size_t n=0;n<queue.size();++n) {
                     const auto& clock=queue[n].stamp;
@@ -179,5 +205,85 @@ JoinNext TemporalJoin::next(uint64_t watermark, JoinBatch& out) {
 JoinStats TemporalJoin::stats() const {
     std::lock_guard<std::mutex> guard(state_->mutex);
     return state_->report;
+}
+
+void TemporalJoin::discardBuffered() {
+    auto& s=*state_;
+    std::lock_guard<std::mutex> guard(s.mutex);
+    ++s.continuity;
+    s.report.dropped_anchors+=s.ports.front().queue.size();
+    for (auto& port:s.ports) s.removePrefix(port,port.queue.size(),true);
+}
+
+uint64_t TemporalJoin::continuity() const {
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    return state_->continuity;
+}
+
+TemporalBusIngress::TemporalBusIngress(ASBus* bus,TemporalJoin& join,JoinPort port,
+    uint32_t wire_kind,size_t max_payload,ClockMap map,Decoder decode)
+    :join_(join),port_(port),wire_kind_(wire_kind),max_payload_(max_payload),
+     map_(std::move(map)),decode_(std::move(decode)) {
+    if (!bus || !validPort(port.schema) || !max_payload || max_payload>8u*1024*1024 || !map_ || !decode_)
+        throw std::invalid_argument("invalid temporal bus ingress");
+    subscription_.reset(as_bus_subscribe(bus,port.stream,0));
+    if (!subscription_) throw std::invalid_argument("temporal bus stream unavailable");
+}
+
+BusIngressResult TemporalBusIngress::poll(uint64_t arrival) {
+    const auto bad=[&](BusIngressResult result){
+        pending_.reset();
+        join_.discardBuffered();
+        return result;
+    };
+    if (!arrival) return bad(BusIngressResult::invalid);
+    if (!pending_) {
+        const auto generation=join_.continuity();
+        ASBusLease* raw=nullptr;
+        uint64_t missed=0;
+        const auto status=as_bus_acquire(subscription_.get(),&raw,&missed);
+        if (status==ASBUS_EMPTY) return BusIngressResult::empty;
+        if (status==ASBUS_CLOSED) return bad(BusIngressResult::closed);
+        if (status==ASBUS_LIMIT_REACHED || status==ASBUS_BUSY) return BusIngressResult::full;
+        if (status!=ASBUS_OK) return bad(BusIngressResult::invalid);
+        std::unique_ptr<ASBusLease,decltype(&as_bus_release)> lease(raw,as_bus_release);
+        ASBusHeader header{};
+        size_t bytes=0;
+        const void* data=as_bus_lease_data(lease.get(),&bytes,&header);
+        if (missed || (header.quality_flags & ASBUS_QUALITY_UPSTREAM_GAP))
+            return bad(BusIngressResult::discontinuity);
+        constexpr auto untrusted=ASBUS_QUALITY_SIMULATED | ASBUS_QUALITY_CLOCK_ESTIMATED |
+                                 ASBUS_QUALITY_LOW_CONFIDENCE | ASBUS_QUALITY_STALE;
+        if (!header.sequence || !header.timestamp_ns || header.kind!=wire_kind_ ||
+            header.stream_id!=port_.stream || header.clock_domain!=port_.domain ||
+            !(header.quality_flags & ASBUS_QUALITY_VALID) || (header.quality_flags & untrusted) ||
+            !data || bytes>max_payload_) return bad(BusIngressResult::invalid);
+        try {
+            const auto clock=map_(header);
+            Sample sample{};
+            if (!clock || !decode_(header,data,bytes,sample)) return bad(BusIngressResult::invalid);
+            pending_=Pending{{{header.stream_id,header.clock_domain,header.sequence,header.timestamp_ns,
+                               clock->mapped_ns,arrival,clock->uncertainty_ns},sample},clock->reference_clock_id,generation};
+        } catch (...) { return bad(BusIngressResult::invalid); }
+    }
+    const auto result=join_.pushInContinuity(pending_->ob,port_.schema,pending_->reference,pending_->continuity);
+    if (result==JoinOffer::full) return BusIngressResult::full;
+    pending_.reset();
+    switch(result) {
+        case JoinOffer::accepted: return BusIngressResult::accepted;
+        case JoinOffer::discontinuity: return BusIngressResult::discontinuity;
+        case JoinOffer::late: return bad(BusIngressResult::late);
+        case JoinOffer::regression: return bad(BusIngressResult::regression);
+        default: return bad(BusIngressResult::invalid);
+    }
+}
+
+bool decodeHeadBusSample(const ASBusHeader& header,const void* data,size_t bytes,Sample& out) noexcept {
+    double seconds=0,y=0,p=0,r=0;
+    if (header.kind!=AS_HEAD_WIRE_KIND || !as_head_wire_unpack(data,bytes,&seconds,&y,&p,&r)) return false;
+    const auto wire_ns=static_cast<long double>(seconds)*1'000'000'000.L;
+    if (std::fabs(wire_ns-static_cast<long double>(header.timestamp_ns))>1.L) return false;
+    out={Kind::head,3,{y,p,r}};
+    return true;
 }
 } // namespace aerospatial
