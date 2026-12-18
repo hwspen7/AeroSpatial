@@ -767,3 +767,7 @@ The binary floor is fixed and verified in package metadata; the oldest-host runt
 | Audit item | State | Evidence |
 | --- | --- | --- |
 | Third-party host example | 0 | `audit-gate external-host` creates a clean installed native SDK and independent wheel, with a Python isolated child outside the checkout. The fixture validates two usable pose and map outputs, three refused failure generations, and native cleanup and reopen. Exact candidate runs pending. |
+
+### Cross-platform consumer diagnosis
+
+Foundation run [50408418998](https://github.com/hwspen7/AeroSpatial/actions/runs/50408418998), Windows job 155528414829: all 42 native tests passed; the separately installed C graph consumer then returned a nonzero status with no text. Assertion diagnostics were added without changing any assertion or test inputs so the exact failing contract is visible on rebooted CI.

@@ -2,7 +2,8 @@
 #include <math.h>
 #include <string.h>
 #include <stdlib.h>
-#define CHECK(x) do { if (!(x)) return __LINE__; } while (0)
+#include <stdio.h>
+#define CHECK(x) do { if (!(x)) { fprintf(stderr, "graph contract failed at line %d: %s\n", __LINE__, #x); return __LINE__; } } while (0)
 
 /* A host-selected function, not a dynamically loaded module from a manifest. */
 struct Factor { double value; unsigned retained; };
