@@ -7,7 +7,7 @@ hardware acceptance or show that every P2 requirement is complete.
 |---|---|---|
 | P2-01 | Native TemporalJoin: default one-to-one, optional bracketed linear IMU alignment for unequal rates, explicit watermark, bounded queues, and original source stamps. The passive position policy accepts only a provably past observation within the configured freshness window. The installed native bus adapter requires explicit mapped clock provenance and rejects estimated receipt timestamps and stale data across discontinuities. | Wiring each hardware producer and its calibrated clock mapping into the app; device-specific availability and timing validation. |
 | P2-02 | Opt-in typed source and parent/output edges: kind, component count, units, frame ID, and version. Startup rejects mismatches; runtime rejects a broken producer. A versioned graph manifest canonicalizes source/route order and resolves typed modules by host registry name and version. Test covers real push/poll, startup rollback, maximum-size DAG and invalid configuration. | Native hosts can register trusted stateless callbacks and author offline manifests with the Studio graph editor. Python/Swift custom callbacks and the release compatibility matrix remain open under P2-07. No implicit unit conversion or execution from imported graphical drafts. |
-| P2-03 | Join buffers can reserve their fixed numeric observation payload from the same resource governor used by the core. App bus payloads and opt-in luma recording share one logical native budget. The recorder charges retained padded NV12 planes and its packed scratch before admitting work and releases on success or rejection. | Process RSS, GPU, device drivers, third-party decoders, live inference and mapping are not completely accounted for. |
+| P2-03 | Join buffers can reserve their fixed numeric observation payload from the same resource governor used by the core. App bus payloads and opt-in luma recording share one logical native budget. The recorder charges retained padded NV12 planes and its packed scratch before admitting work and releases on success or rejection. Optional current-RSS admission covers host camera, map writes and refinement, offline OpenCV and CPU ONNX calls. | Process-tree/kernel caps, GPU/NPU memory, device decoder/inference buffers and device-driver pools are not covered by the host guard. |
 | P2-04 | Host startup backend selection can explicitly fall back to an interface-compatible CPU implementation when a GPU/NPU probe is unavailable. Tests cover failure, thrown probes, incompatible contracts and unavailable CPU. The engine does not switch an already-running task silently. | Real backend scheduling, device-specific profiling and mobile power/thermal qualification. |
 | P2-05 | A reopened map supports known-landmark recovery and automatic read-only RGB-D search. A durable catalog partitions verified maps into overlapping cells, preserves independent session frames, and refuses ambiguous cross-session results. Held-out verification for named-session alignment and same-frame snapshot refresh/landmark change preview are supported. | Automatic live provisioning, graph-wide alignment, online map merging, and field accuracy. |
 | P2-06 | Camera worker supports explicit segment reset and opt-in single-session durable restoration, including an acknowledgement committed before transmission. A precommit admission budget rolls back expired staged writes and resets without losing an acknowledgement after a durable commit. Read-only session discovery and exact-token resume are verified; newly created checkpoints can additionally seal imagery and replies with an explicit key. Read-only age/count retention preview protects unverified and explicitly pinned sessions. Verified legacy-to-encrypted copies and recovery from an independently held intact backup preserve the exact committed generation without overwriting either file. Tests cover process kill, write contention, lost replies, key/record validation, and depth/stereo recovery parity. | Approved retention enforcement and audit history; device/volume qualification and recovery without an intact backup are not established. |
@@ -33,6 +33,31 @@ The host drains all sources before advancing a closed watermark; the SDK
 does not infer exposure time or provision a hardware clock. Low-rate
 position may be held only inside the timestamp uncertainty and freshness
 bounds; the original measured source stamp is never overwritten.
+
+### Host resident-memory admission
+
+```sh
+python -m aerospatial_tools.camera_stream initial.npz inbox --checkpoint private/session.sqlite3 \
+  --max-rss-mib 512 --ready-event
+python -m unittest ToolkitTests.Storage.test_process_memory_budget -v
+```
+
+The Python guard measures **current process resident bytes**, including
+native library pages visible in RSS, not Python object size, peak RSS, or
+virtual address space. It is optional in the camera CLI; mapping, video and
+inference hosts can provide the same `max_rss_bytes` to `MetricMap`,
+`VideoFileSource` and `VerifiedONNXRunner`. Install the matching `mapping`
+or `vision` extra for the process reader. If the OS measurement is not
+available, an enabled guard fails closed. Metric refinement applies the
+threshold inside a child process too; this is per-process, not a sum.
+
+A rejected trial never replaces the accepted camera anchor. The last durable
+check runs after the SQL row is staged but before commit. An over-budget map
+transaction rolls back together with its pose and associated tracks. Final
+durable commit, once initiated, is not converted into a rejected reply.
+Real decoder and CPU inference tests pin actual pages, reject under pressure
+and retry. The guard is cooperative: an allocation can overshoot between
+checks. It cannot bound kernel/driver memory, actual VRAM, or mobile power.
 
 ## Software acceptance vs. hardware qualification
 

@@ -15,6 +15,8 @@ import sqlite3
 
 import numpy as np
 
+from aerospatial_tools.process_memory import ResidentMemoryGuard
+
 
 @dataclass(frozen=True)
 class Registration:
@@ -69,7 +71,7 @@ def _register(local, world, tolerance):
 
 class MetricMap:
     def __init__(self, path, calibration, *, tolerance_m=.08, max_points=20000, max_frames=2000,
-                 loop_interval=0):
+                 loop_interval=0, max_rss_bytes=None):
         if (not isinstance(calibration, str) or not 1 <= len(calibration) <= 128 or
                 type(max_points) is not int or not 4 <= max_points <= 100000 or
                 type(max_frames) is not int or not 1 <= max_frames <= 10000 or
@@ -77,6 +79,8 @@ class MetricMap:
                 (loop_interval and max_frames > 1000) or
                 not .0001 <= tolerance_m <= 2):
             raise ValueError('invalid calibration or bounds')
+        self._rss = None if max_rss_bytes is None else ResidentMemoryGuard(max_rss_bytes)
+        self._check_rss()
         self.loop_interval = loop_interval
         self._last_refinement = None
         # A spawned worker avoids competing for the foreground interpreter.
@@ -117,6 +121,7 @@ class MetricMap:
                 self.db.execute("CREATE TABLE IF NOT EXISTS visual_review(time_ns INTEGER PRIMARY KEY, status TEXT, x REAL,y REAL,z REAL,rotation BLOB)")
                 self.db.execute("CREATE TABLE IF NOT EXISTS confirmed_points AS SELECT * FROM metric_points WHERE 0")
                 self.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS confirmed_id ON confirmed_points(id)")
+                self._check_rss()
         except Exception:
             self.db.close()
             raise
@@ -132,12 +137,17 @@ class MetricMap:
             self._executor.shutdown()
             self.db.close()
 
+    def _check_rss(self):
+        if self._rss is not None:
+            self._rss.check()
+
     @property
     def reviewing(self):
         return bool(self.db.execute("SELECT 1 FROM visual_review LIMIT 1").fetchone())
 
     def observe(self, time_ns, points, *, descriptors=None):
         """Stable point IDs with coordinates in the current sensor frame, meters."""
+        self._check_rss()
         if (type(time_ns) is not int or not 0 < time_ns < 2**63 or
                 not isinstance(points, dict) or not 4 <= len(points) <= 2048 or
                 any(type(k) is not str or not 1 <= len(k) <= 128 for k in points)):
@@ -206,6 +216,7 @@ class MetricMap:
                                 ((time_ns,k,d) for k,d in descriptors.items() if k not in known or k in accepted))
             if reviewing:
                 self.db.execute("INSERT INTO visual_review(time_ns,status) VALUES(?,'candidate')", (time_ns,))
+            self._check_rss()  # Still reversible, including pose, tracks and descriptors.
         if self.loop_interval and (count+1) % self.loop_interval == 0:
             self._schedule_safely()
         return Registration(time_ns, r, t, len(accepted), rejected, new, rms)
@@ -290,7 +301,9 @@ class MetricMap:
             return
         if self.db.in_transaction:
             raise ValueError('cannot snapshot uncommitted map')
+        self._check_rss()
         version = self._version()
+        rss_options = {} if self._rss is None else {'max_rss_bytes':self._rss.limit_bytes}
         snapshot = sqlite3.connect(':memory:', check_same_thread=False)
         try:
             self.db.backup(snapshot)
@@ -300,9 +313,11 @@ class MetricMap:
                 if data[18:20] == b'\x02\x02':
                     data = data[:18]+b'\x01\x01'+data[20:]
                 snapshot.close()
-                self._job = version, self._executor.submit(_solve_image, data, self.tolerance)
+                self._check_rss()
+                self._job = version, self._executor.submit(_solve_image, data, self.tolerance, **rss_options)
             else:
-                self._job = version, self._executor.submit(_solve, snapshot, self.tolerance)
+                self._check_rss()
+                self._job = version, self._executor.submit(_solve, snapshot, self.tolerance, **rss_options)
         except BaseException:
             snapshot.close()
             raise
@@ -317,6 +332,7 @@ class MetricMap:
         dirty, self._dirty = self._dirty, False
         try:
             result, poses, points = job.result()
+            self._check_rss()
             with self.db:
                 self.db.execute('BEGIN IMMEDIATE')
                 if version != self._version():
@@ -325,6 +341,7 @@ class MetricMap:
                 elif result:
                     self.db.executemany('UPDATE metric_poses SET x=?,y=?,z=?,rotation=? WHERE time_ns=?',poses)
                     self.db.executemany('UPDATE metric_points SET x=?,y=?,z=? WHERE id=?',points)
+                    self._check_rss()
         except Exception as exc:
             self._record_refinement_error(exc)
             return
@@ -353,6 +370,7 @@ class MetricMap:
 
     def rgbd(self, time_ns, gray, depth_m, intrinsics):
         """Associate ORB descriptors with stored points using mutual Hamming matches."""
+        self._check_rss()
         import cv2
         from aerospatial_tools.landmark_search import rgbd_features
         xyz, features=rgbd_features(gray,depth_m,intrinsics)
@@ -380,24 +398,33 @@ class MetricMap:
         return read_scene(self.db, self.max_points, self.max_frames)
 
 
-def _solve_image(data, tolerance):
+def _solve_image(data, tolerance, *, max_rss_bytes=None):
+    if max_rss_bytes is not None:
+        ResidentMemoryGuard(max_rss_bytes).check()
     db = sqlite3.connect(':memory:')
     try:
         db.deserialize(data)
     except BaseException:
         db.close()
         raise
-    return _solve(db,tolerance)
+    return (_solve(db,tolerance) if max_rss_bytes is None
+            else _solve(db,tolerance,max_rss_bytes=max_rss_bytes))
 
 
-def _solve(db, tolerance):
+def _solve(db, tolerance, *, max_rss_bytes=None):
     try:
+        guard = None if max_rss_bytes is None else ResidentMemoryGuard(max_rss_bytes)
+        if guard is not None:
+            guard.check()
         from aerospatial_tools.map_refinement import refine
         result = refine(db,tolerance)
         if result is None:
             return None, (), ()
-        return (result, db.execute('SELECT x,y,z,rotation,time_ns FROM metric_poses').fetchall(),
-                db.execute('SELECT x,y,z,id FROM metric_points').fetchall())
+        poses=db.execute('SELECT x,y,z,rotation,time_ns FROM metric_poses').fetchall()
+        points=db.execute('SELECT x,y,z,id FROM metric_points').fetchall()
+        if guard is not None:
+            guard.check()
+        return result,poses,points
     finally:
         db.close()
 

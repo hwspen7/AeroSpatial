@@ -14,6 +14,7 @@ from zlib import error as CompressionError
 import numpy as np
 
 from aerospatial_tools.camera_replay import tracks
+from aerospatial_tools.process_memory import ResidentMemoryGuard
 from aerospatial_tools.incremental_vio import CalibratedFrame, IncrementalVIO, StereoObservation
 
 
@@ -155,7 +156,7 @@ def restore_record(payload, response):
 
 def serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_ns=None,
           max_precommit_ns=None, ready_event=False, allow_reset=False, checkpoint=None,
-          expected_checkpoint=None):
+          expected_checkpoint=None, max_rss_bytes=None):
     """Consume one local filename per line; emit one result before reading the next."""
     if max_service_ns is not None and (type(max_service_ns) is not int or not 0 < max_service_ns <= 60_000_000_000):
         raise ValueError('invalid service budget')
@@ -167,6 +168,11 @@ def serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_ns
         if type(max_precommit_ns) is not int or not 0 < max_precommit_ns <= 60_000_000_000:
             raise ValueError('invalid durable precommit budget')
     budget = max_precommit_ns if checkpoint is not None else max_service_ns
+    guard = None if max_rss_bytes is None else ResidentMemoryGuard(max_rss_bytes)
+    check_rss = None if guard is None else guard.check
+    storage_checks = {} if check_rss is None else {'precommit_check':check_rss}
+    if check_rss is not None:
+        check_rss()
     if expected_checkpoint is not None:
         from aerospatial_tools.camera_checkpoint import validated_snapshot_token
         validated_snapshot_token(expected_checkpoint)
@@ -176,6 +182,7 @@ def serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_ns
         if pinned is None or pinned[3] != expected_checkpoint:
             raise ValueError('checkpoint snapshot changed; inspect it again')
         recovered = pinned[:3]
+        del pinned
     else:
         recovered = checkpoint.load() if checkpoint is not None else None
     if recovered is None:
@@ -187,6 +194,10 @@ def serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_ns
         generation, payload, last_response = recovered
         estimator, schema, scale, calibration, last_exposure = restore_record(payload, last_response)
         segment = last_response['segment']
+        del payload
+    del recovered
+    if check_rss is not None:
+        check_rss()
     if ready_event:
         event = dict(status='ready', scale=scale, calibration=calibration, segment=segment)
         if checkpoint is not None:
@@ -205,6 +216,8 @@ def serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_ns
             continue
         deadline = None if budget is None else perf_counter_ns()+budget
         try:
+            if check_rss is not None:
+                check_rss()
             if name.startswith('reset:'):
                 if not allow_reset:
                     raise ValueError('explicit segment reset is not enabled')
@@ -216,9 +229,11 @@ def serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_ns
                 result = dict(batch=name, status='reset', segment=segment+1, scale=candidate[2],
                               calibration=candidate[3], anchor_exposure_ns=str(candidate[4]),
                               frame='first-sensor-meters')
+                if check_rss is not None:
+                    check_rss()
                 if checkpoint is not None:
                     generation = checkpoint.commit(generation, _checkpoint(candidate[0],candidate[3]),
-                                                   result, deadline_ns=deadline)
+                                                   result, deadline_ns=deadline, **storage_checks)
                 estimator, schema, scale, calibration, last_exposure = candidate
                 segment += 1
             else:
@@ -227,20 +242,26 @@ def serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_ns
                     run_calibration = np.asarray(data['calibration'])
                     if run_calibration.shape or run_calibration.dtype.kind != 'U' or str(run_calibration) != calibration:
                         raise ValueError('camera stream calibration changed')
-                    trial = estimator if checkpoint is None else copy(estimator)
+                    trial = estimator if checkpoint is None and guard is None else copy(estimator)
                     poses, evidence = trial.advance(frames, data['imu_ns'], data['imu'],
                                                         max_compute_ns=max_compute_ns, deadline_ns=deadline)
                 result = dict(batch=name, status='accepted', scale=scale, calibration=calibration, segment=segment,
                               frame='first-sensor-meters', pose_matrices=poses.tolist(),
                               exposure_ns=[str(int(f.exposure_ns)) for f in frames],
                               inliers=evidence.inliers, pixel_rms=evidence.pixel_rms)
+                if check_rss is not None:
+                    check_rss()
                 if checkpoint is not None:
                     generation = checkpoint.commit(generation, _checkpoint(trial,calibration),
-                                                   result, deadline_ns=deadline)
-                    estimator = trial
+                                                   result, deadline_ns=deadline, **storage_checks)
+                estimator = trial
                 last_exposure = int(frames[-1].exposure_ns)
         except (ValueError, KeyError, OSError, EOFError, BadZipFile, CompressionError) as exc:
             result = dict(batch=name, status='rejected', reason=str(exc))
+        finally:
+            # Neither a rejected trial nor the previous request's image arrays
+            # should stay alive while the worker awaits the next input.
+            frames = poses = evidence = trial = candidate = run_calibration = None
         print(json.dumps(result, allow_nan=False), file=output, flush=True)
 
 
@@ -259,6 +280,7 @@ def main():
                         help='opt in to local durable recovery; stores the last frame and pose')
     parser.add_argument('--checkpoint-key-file', type=Path, help='encrypt a new checkpoint with a private raw key')
     parser.add_argument('--expected-checkpoint', help='resume only the exact inspected generation and digest')
+    parser.add_argument('--max-rss-mib',type=int,help='cooperative current process RSS admission in MiB')
     parser.add_argument('--opencv-threads', type=int, default=1)
     args = parser.parse_args()
     if args.max_compute_ms is not None and not 1 <= args.max_compute_ms <= 60000:
@@ -270,31 +292,36 @@ def main():
             parser.error('--max-precommit-ms requires --checkpoint and must be between 1 and 60000')
     if args.checkpoint is None and (args.expected_checkpoint is not None or args.checkpoint_key_file is not None):
         parser.error('checkpoint snapshot and key options require --checkpoint')
+    if args.max_rss_mib is not None and not 1 <= args.max_rss_mib <= 65536:
+        parser.error('RSS admission limit must be between 1 and 65536 MiB')
     if not 1 <= args.opencv_threads <= 16:
         parser.error('OpenCV thread count must be between 1 and 16')
     if not args.inbox.is_dir():
         parser.error('inbox must be a directory')
     import cv2
     cv2.setNumThreads(args.opencv_threads)
-    options = dict(ready_event=args.ready_event, allow_reset=args.allow_explicit_reset,
+    max_rss = None if args.max_rss_mib is None else args.max_rss_mib*1024**2
+    options = dict(ready_event=args.ready_event, allow_reset=args.allow_explicit_reset, max_rss_bytes=max_rss,
                    max_compute_ns=None if args.max_compute_ms is None else args.max_compute_ms*1_000_000,
                    max_service_ns=None if args.max_service_ms is None else args.max_service_ms*1_000_000,
                    max_precommit_ns=None if args.max_precommit_ms is None else args.max_precommit_ms*1_000_000)
-    if args.checkpoint is None:
-        serve(args.initial, args.inbox, sys.stdin, sys.stdout, **options)
-    else:
-        if args.max_service_ms is not None:
-            parser.error('--checkpoint cannot guarantee a bounded service deadline')
-        from aerospatial_tools.camera_checkpoint import CameraCheckpoint
-        try:
+    if args.checkpoint is not None and args.max_service_ms is not None:
+        parser.error('--checkpoint cannot guarantee a bounded service deadline')
+    try:
+        if max_rss is not None:
+            ResidentMemoryGuard(max_rss).check()  # Fail before creating/opening a checkpoint.
+        if args.checkpoint is None:
+            serve(args.initial, args.inbox, sys.stdin, sys.stdout, **options)
+        else:
+            from aerospatial_tools.camera_checkpoint import CameraCheckpoint
             from aerospatial_tools.checkpoint_crypto import read_key_file
             key = None if args.checkpoint_key_file is None else read_key_file(args.checkpoint_key_file)
             with CameraCheckpoint(args.checkpoint, require_existing=args.expected_checkpoint is not None,
                                   encryption_key=key) as state:
                 serve(args.initial, args.inbox, sys.stdin, sys.stdout, checkpoint=state,
                       expected_checkpoint=args.expected_checkpoint, **options)
-        except (OSError, ValueError, EOFError, BadZipFile, CompressionError) as exc:
-            parser.exit(1, f'camera checkpoint: {exc}\n')
+    except (OSError, ValueError, EOFError, BadZipFile, CompressionError) as exc:
+        parser.exit(1, f'camera stream: {exc}\n')
 
 
 if __name__ == '__main__':
