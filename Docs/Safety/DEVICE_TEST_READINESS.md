@@ -63,3 +63,37 @@ direction, hearing comfort and stability. For optional elevated cues, the
 stationary listener must enter measured ear height relative to the takeoff plane
 and align while level. Recalibrate after movement, stale measurements, or 120 s.
 Leave the field empty for horizontal-only cues.
+
+## H-01: stationary video and telemetry reconnection
+
+Use only the standard build, with physical outputs disabled, no propellers
+and no flight or actuation. Collect a private raw trace on the exact candidate
+commit with app/device/firmware versions. The existing DJI compile check does
+not produce this trace.
+
+1. With the stationary video and read-only telemetry streams healthy, observe
+   three independent link interruptions. In each, record loss, the moment
+   the UI/input clears both streams, and return of the link. Keep one calibrated
+   monotonic host log; do not substitute wall clock or fabricate timestamps
+   when the app or independent instrument cannot observe them.
+2. Confirm and record zero old frames and zero old telemetry publications after
+   the link interruption, at least one second of cleared state, then record
+   the new keyframe, the first subsequently accepted decoded frame, and the
+   first genuinely new telemetry observation. Review the source trace to
+   distinguish cached telemetry from a new observation. If that distinction or
+   keyframe provenance cannot be observed, leave H-01 pending.
+3. Copy `Fixtures/h01-reconnect-template.json` privately. It is intentionally
+   ineligible as committed. Fill it from reviewed device observations only.
+   Set the raw trace SHA-256 and run:
+
+```sh
+python Scripts/device-acceptance.py private-evidence.json --require-reconnect --log private-trace.log
+```
+
+Regression targets: clear both streams within two seconds of measured loss;
+no stale publications; new keyframe precedes the next accepted frame;
+both video and telemetry recover within ten seconds of measured reconnect.
+Use decimal-string host nanoseconds from a single monotonic timeline. Counts
+and thresholds are bench review gates, not an SDK guarantee. The checker
+proves ordering and file consistency only, not authenticity or device
+acceptance. Keep media, GPS, private IDs and keys out of the repository.

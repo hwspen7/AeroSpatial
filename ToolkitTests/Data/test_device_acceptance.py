@@ -65,5 +65,60 @@ class DeviceAcceptanceTests(unittest.TestCase):
         self.assertTrue(any("uncertainty" in err for err in mod.audit(record)))
 
 
+    def reconnect_fixture(self):
+        record=self.example()
+        record['reconnect_schema']='aerospatial.video-reconnect/1'
+        record['reconnect_trials']=[]
+        for i in range(3):
+            t=9_007_199_254_740_995 + i*20_000_000_000
+            record['reconnect_trials'].append(dict(
+                link_lost_ns=str(t), cleared_ns=str(t+800_000_000),
+                link_restored_ns=str(t+3_000_000_000), keyframe_ns=str(t+4_000_000_000),
+                fresh_video_ns=str(t+4_100_000_000), fresh_telemetry_ns=str(t+4_600_000_000),
+                stale_video_published=0, stale_telemetry_published=0,
+                video_from_new_keyframe=True, telemetry_from_new_observation=True))
+        return record
+
+    def test_reconnect_gate_requires_three_distinct_clean_cycles(self):
+        from copy import deepcopy
+        record=self.reconnect_fixture()
+        self.assertEqual(mod.audit_reconnect(record),[])
+        for field,value in [
+            ('cleared_ns','1'),('link_restored_ns','9007199254740996'),
+            ('keyframe_ns','9999999999999999999'),('fresh_telemetry_ns','0'),
+            ('stale_telemetry_published',1),('stale_video_published',True),
+            ('video_from_new_keyframe',False),('telemetry_from_new_observation','yes'),
+        ]:
+            with self.subTest(field=field):
+                bad=deepcopy(record)
+                bad['reconnect_trials'][0][field]=value
+                self.assertTrue(mod.audit_reconnect(bad))
+        self.assertTrue(mod.audit_reconnect(dict(record,reconnect_trials=record['reconnect_trials'][:2])))
+        self.assertTrue(mod.audit_reconnect(dict(record,reconnect_trials=[record['reconnect_trials'][0]]*3)))
+
+    def test_strict_reconnect_requires_matching_raw_log_and_never_attests_device(self):
+        from hashlib import sha256
+        import json
+        import subprocess
+        import sys
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as root:
+            log=pathlib.Path(root)/'test-fixture.log'
+            log.write_bytes(b'synthetic unit-test bytes, not field evidence')
+            evidence=pathlib.Path(root)/'reconnect.json'
+            record=dict(self.reconnect_fixture(),evidence_log_sha256=sha256(log.read_bytes()).hexdigest())
+            evidence.write_text(json.dumps(record))
+            cmd=[sys.executable,SPEC.origin,str(evidence),'--require-reconnect']
+            rejected=subprocess.run(cmd,capture_output=True,text=True)
+            self.assertEqual(rejected.returncode,2)
+            self.assertIn('--log',rejected.stdout)
+            accepted=subprocess.run([*cmd,'--log',str(log)],capture_output=True,text=True)
+            self.assertEqual(accepted.returncode,0,accepted.stdout+accepted.stderr)
+            report=json.loads(accepted.stdout.splitlines()[0])
+            self.assertFalse(report['attestation'])
+            self.assertTrue(report['digest_matched'])
+            self.assertEqual(report['reconnect_trials_checked'],3)
+
+
 if __name__ == "__main__":
     unittest.main()
