@@ -16,10 +16,11 @@ class Refinement:
     before_m: float
     after_m: float
     iterations: int
+    covisibility: int
 
 
 def refine(db, tolerance):
-    """Called inside the map writer's transaction. No write on insufficient overlap."""
+    """Run on an isolated map snapshot. No write on insufficient overlap."""
     poses = db.execute('SELECT time_ns,x,y,z,rotation FROM metric_poses ORDER BY time_ns LIMIT 1001').fetchall()
     if len(poses) < 4:
         return None
@@ -38,12 +39,14 @@ def refine(db, tolerance):
         if not local:
             raise ValueError('historical camera observations missing')
         observations[name] = local
-        counts = {}
+        counts, absent = {}, set()
         for key in local:
             # Earliest and latest visibility bound work even for long tracks.
             first, last = history.get(key, (index, index))
             for i in {first, last} - {index}:
                 counts[i] = counts.get(i, 0) + 1
+            if index-last >= 3:
+                absent.add(key)
             history[key] = (first, index)
         if not index:
             continue
@@ -77,13 +80,16 @@ def refine(db, tolerance):
                                     max(tolerance/4, rms), .025)
                 graph.add_edge(edge)
                 edges.append(edge)
-                if revisit:
+                if (revisit and sum(k in absent for k, ok in zip(shared, mask) if ok) >= 6
+                        and any(np.linalg.norm(initial[str(p[0])][0]-t0) >
+                                np.linalg.norm(delta) + tolerance for p in poses[i+1:index])):
                     loops.append(edge)
                 linked = i
                 break
             if linked is None:
                 return None
-    if not loops:
+    far_edges = len(edges) - len(poses) + 1
+    if not far_edges:
         return None
 
     def error(transforms):
@@ -116,4 +122,4 @@ def refine(db, tolerance):
                    (*map(float, t), r.as_matrix().astype('<f8').tobytes(), int(name)))
     db.executemany('UPDATE metric_points SET x=?/hits,y=?/hits,z=?/hits WHERE id=?',
                    ((*map(float, point), key) for key, point in sums.items()))
-    return Refinement(len(poses), len(loops), before, after, result.iterations)
+    return Refinement(len(poses), len(loops), before, after, result.iterations, far_edges - len(loops))

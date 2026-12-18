@@ -57,6 +57,8 @@ ASStatus as_inertial_predict(ASInertialState *state, double time_s,
                              ASVector3 angular_velocity_body_rps, ASInertialNoise noise);
 /* Position observation update, isotropic 3D noise, chi-square NIS gate.
    On a gated outlier the state is unchanged. No flight-control output. */
+ASStatus as_inertial_update_rotation(ASInertialState *state, ASQuaternion body_to_enu,
+                                     double rotation_std_rad, double maximum_nis, double *nis_out);
 ASStatus as_inertial_update_position(ASInertialState *state, ASVector3 position_enu_m,
                                      double position_std_m, double maximum_nis, double *nis_out);
 

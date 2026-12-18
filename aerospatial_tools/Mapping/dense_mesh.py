@@ -121,6 +121,13 @@ def reconstruct(scene, frames, intrinsics, *, voxel_m=.025, max_jump_m=.12, step
             counts[j] += int(local_counts[i])
         grid = np.full(z.shape, -1, dtype=np.int64)
         grid.ravel()[valid] = indices[inverse]
+        # Test every native pixel in a decimated cell, including its perimeter.
+        covered = None
+        if step > 1:
+            cells = np.lib.stride_tricks.sliding_window_view(depth, (step+1, step+1))[::step, ::step]
+            lo = cells.min(axis=(-1,-2)).ravel()
+            hi = cells.max(axis=(-1,-2)).ravel()
+            covered = (lo >= .05) & (hi <= 100) & (hi <= lo + max_jump_m)
         # Counterclockwise as seen from the camera. Do not bridge holes or depth jumps.
         for offsets in (((0, 0), (1, 0), (0, 1)), ((0, 1), (1, 0), (1, 1))):
             def corners(array):
@@ -128,6 +135,8 @@ def reconstruct(scene, frames, intrinsics, *, voxel_m=.025, max_jump_m=.12, step
                 return np.stack([array[y:y+h-1, x:x+w-1] for y, x in offsets], axis=-1).reshape(-1, 3)
             triangles = corners(grid)
             use = (triangles >= 0).all(axis=1)
+            if covered is not None:
+                use &= covered
             triangles = triangles[use][np.ptp(corners(z)[use], axis=1) <= max_jump_m]
             for tri in map(tuple, triangles):
                 key = tuple(sorted(tri))

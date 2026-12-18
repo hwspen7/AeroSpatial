@@ -39,6 +39,10 @@ ASStatus as_fusion_position_replay(ASFusion *fusion, uint64_t sequence,
 /// under constant body force/rate. Never extrapolates outside retained history.
 ASStatus as_fusion_position_timed(ASFusion *fusion, uint64_t sequence, double time_seconds,
                                   ASVector3 position_enu, double standard_deviation_m, double maximum_nis);
+ASStatus as_fusion_pose_timed(ASFusion *fusion, uint64_t sequence, double time,
+                              ASVector3 position, ASQuaternion rotation, double std,
+                              double angular_std, double gate);
+int as_fusion_checkpoint(const ASFusion *fusion, double time, ASInertialState *state);
 /// Independent transaction candidate. Caller owns the returned handle.
 ASFusion *as_fusion_clone(const ASFusion *source);
 int as_fusion_snapshot(const ASFusion *fusion, ASInertialState *state, ASFusionReport *report);
