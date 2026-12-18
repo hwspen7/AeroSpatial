@@ -55,7 +55,9 @@ extension DashboardView {
                 Text("Head-relative preview: \(cue.approximateDirection), pan \(cue.stereoPan, specifier: "%.2f")")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            Text("Alignment requires pointing both phone and head forward. This is a 2D stereo balance preview, not true 3D audio.")
+            Button("Play directional headphone cue") { model.previewBeacon() }
+                .disabled(model.headRelativeCue == nil)
+            Text("Align phone and head forward. The headphone cue uses horizontal bearing only.")
                 .font(.caption).foregroundStyle(.secondary)
                 .buttonStyle(.bordered)
             Button("Mark camera position in recording") { model.markCameraLocation() }
@@ -97,6 +99,14 @@ extension DashboardView {
                     .font(.caption).foregroundStyle(.secondary)
             }
             if let video = model.videoPacketPublisher?.snapshot() {
+                Toggle("Classify video locally", isOn: $model.classifyVideo)
+                    .disabled(!model.aircraft.connected)
+                let analysis = model.perception.snapshot()
+                if let label = analysis.latest {
+                    Text("Scene estimate: \(label.label) · \(label.confidence, specifier: "%.2f")")
+                }
+                Text("Vision: \(analysis.completed) published, \(analysis.skipped) skipped, \(analysis.failed) failed")
+                    .font(.caption).foregroundStyle(.secondary)
                 Text("H.264 chunks: \(video.queued) queued, \(video.overwritten) overwritten, \(video.rejected) rejected, \(video.expired) expired, \(video.forwarded) NAL units, \(video.accessUnits) access units")
                 Text("Video queue p95: \(Double(video.queueP95Nanoseconds) / 1_000_000, specifier: "%.2f") ms; processing p95: \(Double(video.processingP95Nanoseconds) / 1_000_000, specifier: "%.2f") ms")
                     .font(.caption).foregroundStyle(.secondary)

@@ -8,6 +8,7 @@ extension AppModel {
         let frame = decodedFrameEvidence.snapshot()
         let decode = videoDecoder.snapshot()
         let video = videoPacketPublisher?.snapshot()
+        let inference = perception.snapshot()
         let clock = controlCadence?.diagnostic()
         let report: [String: Any] = [
             "schema": 1,
@@ -36,6 +37,10 @@ extension AppModel {
             "video_expired": video?.expired ?? 0,
             "control_delivery_p95_upper_ns": clock?.p95UpperNanoseconds ?? 0,
             "control_coalesced_ticks": clock?.missed ?? 0,
+            "vision_completed": inference.completed,
+            "vision_skipped": inference.skipped,
+            "vision_failed": inference.failed,
+            "vision_p99_upper_ns": perception.latency?.report()?.p99_upper_ns ?? 0,
             "thermal_level": ProcessInfo.processInfo.thermalState.rawValue
         ]
         do {
