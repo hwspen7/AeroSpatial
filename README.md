@@ -1,8 +1,8 @@
 # AeroSpatial
 
-**A real-time spatial intelligence engine with a portable C++ runtime, Swift reference app and local Python mapping tools.**
+**An embeddable civilian spatial sensing and mapping engine.**
 
-[Build the engine and run the demo](Docs/Development/ENGINE.md) · [Engine acceptance register](Docs/Validation/ENGINE_GAPS.md) · [Offline map editor](Studio/index.html)
+[Build the engine and run the demo](Docs/Development/ENGINE.md) · [Engine acceptance register](Docs/Validation/ENGINE_GAPS.md) · [Studio](Studio/index.html) · [Platform capability boundary](Docs/Architecture/PLATFORM_BOUNDARY.md)
 
 
 ![Swift](https://img.shields.io/badge/Swift-6%20%2F%205.9%2B-F05138?logo=swift&logoColor=white)
@@ -13,15 +13,30 @@
 ![Safety](https://img.shields.io/badge/Flight_Commands-Not_Implemented-16A34A)
 ![License](https://img.shields.io/badge/License-MIT-8B5CF6)
 
-AeroSpatial provides the **reusable engineering substrate** for a drone interaction system built around compatible AirPods, an iPhone, and a DJI Mavic Air 2. Its fundamental unit is not a camera gesture or a tracking feature. It is a **timestamped spatial observation**, consumed by independent geometry, motion, telemetry, awareness, safety, logging, and replay modules.
+AeroSpatial aligns timestamped video, telemetry, IMU, and other observations
+when those inputs are available, and fuses them into device position,
+orientation, trajectories, and maps. Third-party applications integrate
+through the SDK; Studio is for viewing results and diagnosing sessions.
+The engine observes and does not issue aircraft flight-control commands.
 
-The foundation combines three languages deliberately:
+Consumer DJI aircraft are the primary adapter target, with the current
+passive integration scoped to Mavic Air 2. Its fused telemetry, compressed
+video and host callback times are useful observations. The adapter does not
+expose raw IMU, raw GNSS, barometer, magnetometer, or verified camera exposure
+timestamps. Independently instrumented host platforms can provide their own
+calibrated sensors; the portable core does not depend on DJI.
 
-- **Swift** runs the iOS application and safety-oriented state machines, adapts hardware inputs, aligns timestamps, manages operator interactions, and defines the portable application-facing APIs.
-- **C++17** implements deterministic, platform-neutral numerical primitives behind a stable C interface. Its source builds both through Swift Package Manager and standalone CMake, without DJI dependencies.
-- **Python** provides offline log verification, reproducible scenarios, diagnostic metrics, cross-language parity checks, and an opt-in local SQLite spatial observation store.
+The C++ runtime provides the native bus, synchronization, and numerical
+primitives behind a C interface. Swift provides the iOS reference app and
+device adapters. The Python toolkit provides visual reconstruction and
+replay, diagnostics, and mapping services. The
+[platform capability boundary](Docs/Architecture/PLATFORM_BOUNDARY.md) lists
+what each input can establish and what requires independent evidence.
 
-> **Developer preview / ongoing foundation development.** Core Swift+C++ tests, C++ tests, and Python offline tests have been executed in a Linux environment. The iOS application has passed automated Xcode simulator and DJI-SDK-linked compilation in earlier CI runs; physical-device execution has not been verified. No actual AirPods stream, DJI SDK binary, Mavic Air 2 connection, or aircraft command has been validated here. Real gimbal actuation is **disabled in the standard build**. See [hardware acceptance](Docs/Safety/HARDWARE_TEST_PLAN.md).
+> Compiled integrations, simulation, and replay are software evidence.
+> Physical operation is tracked separately in the
+> [hardware acceptance plan](Docs/Safety/HARDWARE_TEST_PLAN.md).
+> The standard app disables gimbal actuation.
 
 ## Native C++ reliability and verification
 
@@ -43,8 +58,8 @@ and explicit overload behavior. C++ subscribers can lease the same native-owned
 payload without per-subscriber copies. Swift owns lifecycle/typed app ingress;
 Python can audit portable metadata envelopes without loading video payloads.
 
-This is a **tested transport foundation**, not a live DJI video decoder or
-flight control mechanism. See [bus engineering contract](Docs/Architecture/MULTIMODAL_BUS.md).
+The bus transports encoded observations; the optional iOS decoder consumes
+assembled access units. The bus does not send flight commands. See [bus engineering contract](Docs/Architecture/MULTIMODAL_BUS.md).
 
 
 ## Algorithm development foundation
@@ -363,7 +378,7 @@ The included `DJIAdapter.swift` is unverified integration code, not a certificat
 
 - **Fail closed:** unauthorized, disconnected, uncalibrated, stale or malformed motion produces no new camera command.
 - **Data provenance:** simulator output is never labeled physical telemetry. Heading must be true-north and of known quality before creating head/world alignment.
-- **Portable computation:** numeric algorithms have explicit units and a stable C ABI. Swift owns real-time state and adapters; Python is offline.
+- **Portable computation:** numeric algorithms have explicit units and a stable C ABI. Swift owns app state and adapters; Python provides visual processing and offline analysis.
 - **Reproducible testing:** record a session, validate it, seek it with `ReplayCursor`, and compare results against fixed scenarios.
 - **Local-only by default:** raw recordings can contain sensitive GPS coordinates and must not be committed or shared without review. The foundation includes an explicit privacy-reduced export; neither flight audio nor onboard video is uploaded by the tools.
 - **Small files / narrow responsibilities:** new modules should normally stay under ~200 source lines, with separate tests for geometry, timing, controls, diagnostics and storage.

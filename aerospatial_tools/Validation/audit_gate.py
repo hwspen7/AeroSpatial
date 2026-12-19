@@ -12,7 +12,11 @@ import sys
 import tarfile
 import unittest
 
+from aerospatial_tools.Governance.platform_claims import EVIDENCE as _PLATFORM_EVIDENCE
+
+
 _CONTRACTS = {
+    "platform-boundary": ("ToolkitTests.Governance.test_platform_claims", *_PLATFORM_EVIDENCE),
     "installed-import-identity": ("ToolkitTests.Packaging.test_installed_import_identity",),
     "camera-service-boundaries": (
         "ToolkitTests.CameraService.test_service_boundaries",
@@ -56,6 +60,7 @@ _CONTRACTS = {
     "focused-test-enforcement": ("ToolkitTests.Transport.test_audit_gate",),
 }
 _CONTRACT_EXPECTED = {
+    "platform-boundary": 19,
     'installed-import-identity': 1,
     'camera-service-boundaries': 44,
     'host-data-policy': 7,

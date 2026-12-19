@@ -3,7 +3,7 @@ import Foundation
 
 /// Native bounded H.264 chunk ingress with an optional C++ access-unit assembler.
 /// DJI SDK delivers arbitrary byte chunks, not necessarily complete video frames.
-/// Callback receipt time is explicitly marked as an estimated capture timestamp.
+/// Callback receipt time is marked as an estimated clock, never verified exposure.
 public final class VideoPacketPublisher: @unchecked Sendable {
     /// Encoded unit kind = 0x200 | H.264 NAL type. This is not a frame codec ID.
     public static let h264NALKindBase: UInt32 = 0x200

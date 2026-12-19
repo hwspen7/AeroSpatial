@@ -76,6 +76,9 @@ class PlatformClaimsTests(unittest.TestCase):
         with path.open("a", encoding="utf-8") as doc:
             doc.write("\nPhysical DJI flight is verified.\n")
         self.refused("readme-positioning")
+        with (self.root / "Docs/Architecture/PLATFORM_BOUNDARY.md").open("a", encoding="utf-8") as doc:
+            doc.write("\nDJI consumer SDK provides verified camera exposure timestamps.\n")
+        self.refused("platform-prose")
 
     def test_bench_cannot_be_enabled_in_release_configuration(self):
         path = self.root / "project.yml"
