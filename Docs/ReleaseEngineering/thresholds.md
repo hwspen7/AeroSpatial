@@ -245,3 +245,83 @@ backpressure at that bound. Queued records get no additional time allowance;
 an estimate is timed at the original exposure, and only a completed FULL
 SQLite transaction can end that clock. Native workload, telemetry, drop,
 latency, affinity, and memory thresholds are unchanged.
+
+## Passive camera and fused telemetry observation thresholds
+
+These are software admission and qualification values, not manufacturer
+accuracy specifications. Use a calibrated, independent metric visual
+trajectory where available. Consumer compressed monocular imagery has no
+intrinsic metric scale. Do not infer a raw-IMU calibration or treat callback
+receipt as exposure. The flight-controller estimate is one source: do not
+independently count its correlated position, altitude, speed and heading
+components as repeated measurements.
+
+- Local metric observation variances are 9 m² on each horizontal axis,
+  16 m² vertically, 1 (m/s)² on each velocity axis, and (10 degrees)²
+  for heading. These are declared conservative qualification-fixture
+  assumptions: the mapping task assigns horizontal and vertical one-sigma
+  error margins of 3 m and 4 m, a 1 m/s velocity margin and a 10 degree
+  heading margin. They are replaceable by calibrated, explicit host values
+  and have no implied suitability for any particular aircraft.
+- Reject a scalar innovation beyond three predictive standard deviations.
+  The three-sigma policy allocates a nominal two-sided Gaussian tail of
+  approximately 0.27% per scalar observation. Horizontal independently
+  supplied position components share their admission decision. Do not infer
+  an observation from malformed, duplicate or stale values. Dynamics model
+  variance rates are 1 m²/s for position, 1 (m/s)²/s for velocity and
+  (10 degrees)²/s for heading, corresponding to one standard test uncertainty
+  increment after a one-second observation gap.
+- The original EuRoC imagery is 20 Hz. Use the 50 ms image period as the
+  timing resolution basis. A callback is eligible within ten periods
+  (500 ms), consistent with the existing passive gimbal age envelope in
+  `App/Devices/DJIAdapter.swift`. Uncertain delay increases effective
+  spatial variance by the square of motion rate times delay uncertainty.
+  Consumer callback timing begins at 100 ms delay and 50 ms one-sigma
+  uncertainty in the regression fixture; the API requires declared clock
+  provenance and allows a calibrated host to supply different values.
+- Offset search spans plus or minus four periods (200 ms), sampled at one
+  fifth of a period (10 ms). The trailing match window is 40 image periods
+  (2 seconds); it needs at least half that many independent matching
+  samples, 20, to tolerate up to 50% packet loss. Offset is credible only
+  when the centered angular-rate RMS exceeds the one-sigma angular-rate
+  noise floor (0.05 rad/s in the injected signal) and alternative modes
+  separated by at least two search cells have materially worse likelihood
+  (delta chi-square greater than 3.84, the one-parameter 95% criterion).
+  Report at least half a grid cell of standard uncertainty. Reject a match
+  with 95% interval half-width beyond half an image period (25 ms).
+  A fixed or slow-drift fixture must stay within half an image period; a
+  step of at least one image period requires a degraded interval before
+  reconvergence. A 10 ms per second drift is one grid cell per second.
+  Match jitter of one grid cell in the qualification fixture, without
+  changing the known underlying delay.
+- Use a rigid body-from-mount and mount-from-camera calibration with measured
+  angular axes and a declared static extrinsic fallback that is eligible
+  only for a fixed mount. Moving mounts require bracketing samples from the
+  same source/connection epoch, no more than four image periods (200 ms)
+  apart after applying angle delay; the 500 ms receipt ceiling remains in
+  force. The fixture assumes 1 degree angular observation noise, a
+  one-tenth share of the heading margin, and 50 ms angle delay, one camera
+  period. Propagate time uncertainty using measured angular rate. Use a
+  2 degree angular uncertainty limit (twice the observation margin) only
+  for the stated fixture. Missing bracket, excessive uncertainty, invalid
+  angles or reconnect intervals yield an explicit degraded extrinsic.
+- Queues retain at most four windows (160 observations per stream). At a
+  nominal 20 Hz that admits the active 2-second window plus three windows
+  for bounded delay and recovery; admission rejects overflow before mutation.
+  Offset, data age, covariance and uncertainty outputs carry units.
+- The frozen capability card uses the requested seven weights, at least
+  six gates per category and at least 20% source-mutation controls. Existing
+  named gates retain their full expected counts and numeric limits. A
+  software mutation qualifies only if its baseline is green and the changed
+  source executes the same targeted assertions and returns a red result;
+  missing inputs or import/compile failures provide no mutation credit.
+
+The fixed public source is EuRoC MAV Vicon Room 1 01 easy, the entire source
+sequence, nested ZIP SHA-256
+`a920fe5b5e69a6ad19b32f1cfaf90ac2f59d45dfd1ca18cc9722e07684ba45fa`.
+The [publisher's dataset record](https://doi.org/10.3929/ethz-b-000690084)
+marks it In Copyright - Non-Commercial Use Permitted. Follow the
+[archive intake and reproducibility instructions](public-sequence-truth.md);
+do not distribute the capture in an SDK. Ground truth may supply controlled
+degraded observations in a separate software fixture and may score a sealed
+result; it may not initialize the independent raw-sensor cold-start estimator.
