@@ -58,6 +58,7 @@ class AerialPair:
     shutter_state: str = "uncharacterized"
     shutter_residual_px: float | None = None
     metric_error_bound_m: tuple | None = None
+    metric_reason: str = "no-certified-ground-observation"
 
 
 def _gray(image):
@@ -201,26 +202,31 @@ def _relative(first,second,k,shape,geometry_match,shutter_matches,verify_patches
     rotation,best_count,best_cells,rotation_ok,err=_rotation_fit(first,second,x,y,k,shape)
     base = dict(candidate_tracks=len(first), inliers=best_count, occupied_cells=best_cells,
                 inlier_fraction=best_count/len(first), median_reprojection_px=err)
-    meter=None
     if geometry_match is not None:
         g0,g1=geometry_match
         from aerospatial_tools.Observation.ground_scale import estimate_ground_scale
         # A ground observation alone does not attest instantaneous or global
         # shutter geometry. Require the separate timing declaration.
-        if shutter_matches:
-            meter=estimate_ground_scale(first,second,k,g0.world_from_camera_rotation,
+        if not shutter_matches:
+            base["metric_reason"]="uncharacterized-shutter"
+        else:
+            confirmed=verify_patches()
+            trusted_first,trusted_second=first[confirmed],second[confirmed]
+            meter=estimate_ground_scale(trusted_first,trusted_second,k,g0.world_from_camera_rotation,
                 g1.world_from_camera_rotation,g0.height,g1.height,
                 first_time_s=g0.observation_ns/SECOND,second_time_s=g1.observation_ns/SECOND,
                 attitude_error_rad=max(g0.attitude_error_rad,g1.attitude_error_rad))
+            base["metric_reason"]=meter.reason
             if meter.status=="metric":
                 rot=np.asarray(g1.world_from_camera_rotation).T@np.asarray(g0.world_from_camera_rotation)
                 return AerialPair("metric","surveyed-plane-and-bounded-shutter",rotation=_read_only(rot),
                     translation_m=meter.translation_m, scale_provenance="surveyed-ground-height",
-                    metric_error_bound_m=meter.translation_error_bound_m,candidate_tracks=len(first),
+                    metric_error_bound_m=meter.translation_error_bound_m,candidate_tracks=len(trusted_first),
                     inliers=len(meter.inlier_indices),inlier_fraction=meter.support_fraction,
-                    occupied_cells=min(_spatial_count(first[list(meter.inlier_indices)],shape),
-                                       _spatial_count(second[list(meter.inlier_indices)],shape)),
-                    median_parallax_px=meter.parallax_px,median_reprojection_px=meter.residual_px)
+                    occupied_cells=min(_spatial_count(trusted_first[list(meter.inlier_indices)],shape),
+                                       _spatial_count(trusted_second[list(meter.inlier_indices)],shape)),
+                    median_parallax_px=meter.parallax_px,median_reprojection_px=meter.residual_px,
+                    metric_reason=meter.reason)
     if rotation_ok:
         return AerialPair("rotation-only","translation-below-pixel-observability",
                           rotation=_read_only(rotation),**base)
@@ -253,7 +259,8 @@ def _relative(first,second,k,shape,geometry_match,shutter_matches,verify_patches
         return AerialPair("planar" if h_ok else "lost","unconstrained-homography" if h_ok else "no-distributed-majority",**base)
     count,cells,err,px,r,t,mask=min(candidates,key=lambda v:(-v[0],-v[1],v[2]))
     quality=dict(candidate_tracks=len(first),inliers=count,inlier_fraction=count/len(first),
-                 occupied_cells=cells,median_parallax_px=px,median_reprojection_px=err)
+                 occupied_cells=cells,median_parallax_px=px,median_reprojection_px=err,
+                 metric_reason=base.get("metric_reason","no-certified-ground-observation"))
     if h_ok:
         held=h.ravel().astype(bool)
         refined,_=cv2.findHomography(first[held],second[held],0)
