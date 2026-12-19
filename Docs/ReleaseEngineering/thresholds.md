@@ -876,3 +876,28 @@ escaping; six binary64 values need fewer than 150 bytes, leaving room
 for delimiters. The header includes two 128-code-point identities. The
 reader and writer apply the same resulting upper bound. A canonical
 digest detects accidental file corruption, not an authorization claim.
+
+## Installed visual worker budget
+
+Use 150 ms as the warm pose request p95, inherited from the existing
+minimum-device observation-to-commit latency limit (not a physical-device
+claim). The host measures its monotonic wall clock from starting request
+transmission through receiving the complete pose acknowledgement. The
+nearest-rank percentile includes every submitted frame in the declared
+qualification workload; no failures or missing outputs may be excluded.
+Exercise at least 20 frames so each sample contributes at most five
+percent to the empirical distribution. The same 1 s mapping keyframe
+interval bounds any individual frame request. Startup, map read and
+optimization are measured separately and use the existing 10 s map
+operation allowance; use a shorter caller timeout where needed.
+
+The wire permits one in-flight request per connection. The 256 MiB
+camera ingestion limit is also the maximum payload length, and the
+4096 by 2160 ceiling comes from the calibrated incremental image
+contract. Frame timestamps use positive signed 64-bit nanoseconds;
+repeated or reversed times are rejected. For deterministic exact-data
+fixture assertions reuse the 0.02 m surveyed control bound for camera
+translation and the 0.15 m public relative-translation bound where
+image quantization and feature localization are both present. No
+accuracy or latency figure is claimed for a different input resolution,
+sensor configuration or platform without executing its own workload.
