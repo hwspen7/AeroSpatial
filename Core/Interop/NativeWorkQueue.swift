@@ -15,6 +15,16 @@ public final class NativeWorkQueue: @unchecked Sendable {
         public let kind: UInt32
         public let priority: Priority
         public let payload: Data
+
+        public init(traceID: UInt64, receivedNanoseconds: UInt64, deadlineNanoseconds: UInt64,
+                    kind: UInt32, priority: Priority, payload: Data) {
+            self.traceID = traceID
+            self.receivedNanoseconds = receivedNanoseconds
+            self.deadlineNanoseconds = deadlineNanoseconds
+            self.kind = kind
+            self.priority = priority
+            self.payload = payload
+        }
     }
     private let pointer: OpaquePointer
     private let maximumPayload: Int

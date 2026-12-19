@@ -20,7 +20,7 @@ public:
               const double* ypr, const double* target, double* output, Now now) {
         if (!ypr || !target || !output || !*this) return false;
         std::lock_guard<std::mutex> lock(mutex_);
-        if (sequence <= last_ || as_clock_preview(clock_.get(), AS_CLOCK_IPHONE, time, time,
+        if (sequence <= last_ || as_clock_preview(clock_.get(), AS_CLOCK_COMPAT_REFERENCE, time, time,
                                                   receipt, uncertainty) != AS_CLOCK_ACCEPTED) return false;
 
         const auto begin = now();
@@ -32,7 +32,7 @@ public:
         if (!solved || static_cast<uint64_t>(elapsed) > deadline_ns) return false;
 
         ASClockReport observed{};
-        if (as_clock_quality_observe(clock_.get(), AS_CLOCK_IPHONE, time, time, receipt, uncertainty,
+        if (as_clock_quality_observe(clock_.get(), AS_CLOCK_COMPAT_REFERENCE, time, time, receipt, uncertainty,
                                     &observed) != AS_CLOCK_ACCEPTED) return false;
         last_ = sequence;
         std::copy_n(cue.values.begin(), 3, output);

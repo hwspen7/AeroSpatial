@@ -7,21 +7,17 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from enum import IntEnum
 import base64
 import json
 from typing import Iterator
-from .protocol import TransportPacket, ProtocolError
+from aerospatial_tools.Data.protocol import TransportPacket, ProtocolError
+from aerospatial_tools.Observation.observation_schema import OBSERVATION_TOPIC_CATALOG, SensorClock
+from aerospatial_tools.Data.topic_catalog import TopicCatalog
 
-STREAM_NAMES = {1: "head", 2: "telemetry", 3: "video", 4: "perception", 5: "diagnostic"}
+# Compatibility view. Parsing uses the immutable selected catalog.
+STREAM_NAMES = dict(OBSERVATION_TOPIC_CATALOG.names)
 MAX_LINE = 32_768
 MAX_SAFE_PAYLOAD = 8 * 1024 * 1024
-
-
-class SensorClock(IntEnum):
-    AIRPODS = 1
-    IPHONE = 2
-    AIRCRAFT = 3
 
 
 class InvalidBusEvent(ValueError):
@@ -55,13 +51,13 @@ class BusEnvelope:
     calibration_revision: int | None = None
 
     @classmethod
-    def parse(cls, raw: dict) -> "BusEnvelope":
+    def parse(cls, raw: dict, *, catalog: TopicCatalog = OBSERVATION_TOPIC_CATALOG) -> "BusEnvelope":
         if not isinstance(raw, dict):
             raise InvalidBusEvent("event must be an object")
         if "version" in raw:
             try:
                 packet = TransportPacket.from_dict({key: value for key, value in raw.items()
-                                                    if key != "payloadBase64"})
+                                                    if key != "payloadBase64"}, catalog=catalog)
             except ProtocolError as exc:
                 raise InvalidBusEvent(str(exc)) from exc
             packet_fields = (packet.upstream_missing, packet.sampled, packet.rejected,
@@ -69,7 +65,7 @@ class BusEnvelope:
         else:
             packet_fields = (0, 0, 0, None, None, None)
         stream = unsigned(raw.get("stream"), 32, "stream", positive=True)
-        if stream not in STREAM_NAMES:
+        if stream not in catalog.names:
             raise InvalidBusEvent("unknown stream")
         flags = unsigned(raw.get("quality"), 32, "quality")
         if not flags & 1 or flags & ~0x3F:
@@ -79,8 +75,8 @@ class BusEnvelope:
             raise InvalidBusEvent("payload length exceeds bus limit")
         payload = raw.get("payloadBase64")
         if payload is not None:
-            if stream == 3 or not isinstance(payload, str) or len(payload) > 11_000:
-                raise InvalidBusEvent("video payloads and oversized payloads are forbidden")
+            if stream not in catalog.payload_topics or not isinstance(payload, str) or len(payload) > 11_000:
+                raise InvalidBusEvent("payloads forbidden by topic policy or oversized")
             try:
                 decoded = base64.b64decode(payload, validate=True)
             except (ValueError, base64.binascii.Error) as exc:
@@ -103,7 +99,7 @@ class BusEnvelope:
         )
 
 
-def read_bus_envelopes(path: Path) -> Iterator[BusEnvelope]:
+def read_bus_envelopes(path: Path, *, catalog: TopicCatalog = OBSERVATION_TOPIC_CATALOG) -> Iterator[BusEnvelope]:
     with path.open("rb") as file:
         line_number = 0
         while True:
@@ -119,6 +115,6 @@ def read_bus_envelopes(path: Path) -> Iterator[BusEnvelope]:
                 raw = json.loads(line.decode("utf-8"),
                                  parse_constant=lambda value: (_ for _ in ()).throw(
                                      ValueError(f"invalid constant {value}")))
-                yield BusEnvelope.parse(raw)
+                yield BusEnvelope.parse(raw, catalog=catalog)
             except (UnicodeDecodeError, ValueError) as exc:
                 raise InvalidBusEvent(f"line {line_number}: {exc}") from exc

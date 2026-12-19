@@ -33,16 +33,17 @@ public struct VideoIngress {
     public init() {}
 
     @discardableResult
-    public mutating func publish(_ frame: EncodedFrame, to bus: SpatialBus) -> Bool {
+    public mutating func publish<Stream>(_ frame: EncodedFrame, to bus: TopicBus<Stream>,
+                                         stream: Stream) -> Bool {
         if domain != nil && domain != frame.clockDomain ||
            lastTimestamp.map({ frame.timestampNanoseconds < $0 }) == true {
             rejected += 1
             return false
         }
         let quality: SpatialQuality = frame.estimatedClock ? [.valid, .clockEstimated] : [.valid]
-        guard bus.publishEncodedVideo(frame.bytes, timestampNanoseconds: frame.timestampNanoseconds,
-                                      clockDomain: frame.clockDomain, codec: frame.codec.rawValue,
-                                      traceID: frame.traceID, quality: quality) else {
+        guard bus.publish(stream: stream, timestampNanoseconds: frame.timestampNanoseconds,
+                          clockDomain: frame.clockDomain, kind: frame.codec.rawValue,
+                          quality: quality, traceID: frame.traceID, payload: frame.bytes) == 0 else {
             rejected += 1
             return false
         }

@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from .bus_events import BusEnvelope, InvalidBusEvent, STREAM_NAMES
+from .bus_events import BusEnvelope, InvalidBusEvent
+from aerospatial_tools.Observation.observation_schema import OBSERVATION_TOPIC_CATALOG
+from aerospatial_tools.Data.topic_catalog import TopicCatalog
 
 
 @dataclass
@@ -63,12 +65,16 @@ class TopicAudit:
 class BusAudit:
     streams: dict[int, TopicAudit] = field(default_factory=dict)
 
+    catalog: TopicCatalog = field(default_factory=lambda: OBSERVATION_TOPIC_CATALOG, kw_only=True)
+
     def inspect(self, event: BusEnvelope) -> None:
+        if event.stream not in self.catalog.names:
+            raise InvalidBusEvent("unknown stream")
         self.streams.setdefault(event.stream, TopicAudit()).inspect(event)
 
     def report(self) -> dict[str, dict[str, int]]:
         return {
-            STREAM_NAMES[stream]: {
+            self.catalog.names[stream]: {
                 "events": value.events,
                 "missed": value.missed,
                 "bytes": value.bytes,

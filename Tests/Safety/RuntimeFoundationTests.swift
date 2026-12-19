@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 @testable import AeroSpatialCore
+@testable import AeroSpatialPortableCore
 
 final class RuntimeFoundationTests: XCTestCase {
     private func event(_ stream: SpatialStream, _ sequence: UInt64, _ clock: UInt32 = 1)

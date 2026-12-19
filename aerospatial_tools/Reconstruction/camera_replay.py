@@ -9,6 +9,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from aerospatial_tools.feature_window import clock
+from aerospatial_tools.Observation.capture_mount import RIGID_BODY_MOUNT, rigid_body_mount
 from aerospatial_tools.incremental_vio import CalibratedFrame, IncrementalVIO
 from aerospatial_tools.stereo_depth import rectified_depth
 from aerospatial_tools.visual_inertial import _vector
@@ -307,8 +308,8 @@ def replay(clip, sidecar, *, capture_clock=None, sensor_mode=None):
     if (ext.shape != (len(t), 4, 4) or errors.shape != t.shape
             or errors.dtype.kind not in 'iu' or np.any(errors < 0)
             or np.any(errors > 2_000_000) or np.any(errors[:-1].astype(np.int64) + errors[1:].astype(np.int64) >= np.diff(t))
-            or str(sidecar['imu_mount']) not in ('rig-body','aircraft-body')):
-        raise ValueError('per-frame calibration and a rigid-body IMU (legacy aircraft-body accepted) required')
+            or rigid_body_mount(sidecar['imu_mount']) != RIGID_BODY_MOUNT):
+        raise ValueError('per-frame calibration and a rigid-body IMU required')
     clock_metadata=source_exposures=None
     if capture_clock is not None:
         clock_metadata,source_exposures=_validate_capture_clock(

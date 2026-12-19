@@ -33,6 +33,8 @@ jobs:
                   any(x.calibration_revision != 7 or x.uncertainty_ns != 20000 for x in parsed)):
               raise ValueError('native/Swift/Python clock disagreement')
           PYTHON
+      - name: Run the external portable-only Swift host
+        run: python3 -m aerospatial_tools.Validation.audit_gate core-only-package
       - name: Replay legacy fixture
         run: swift run aerospatial-replay Docs/sample-session.jsonl
       - name: Replay schema v1 fixture

@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 @testable import AeroSpatialCore
+@testable import AeroSpatialPortableCore
 
 final class NativeMemoryAndFusionTests: XCTestCase {
     func testImmutableNativeLeaseBudgetAndRetain() throws {

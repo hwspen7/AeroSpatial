@@ -5,7 +5,8 @@
 | Layer | Runtime | Owns | Does not own |
 | --- | --- | --- | --- |
 | Swift native application | iPhone | Device lifecycle, user consent, head-sample acquisition, snapshot adaptation, safety state, recording and UI | Numeric C++ implementation, offline Python tools |
-| Swift portable core | iOS/macOS/Linux | Sensor contracts, freshness checks, capability declarations, replay cursor and advisory rules | Apple frameworks and DJI binary SDK |
+| Swift portable core | iOS/macOS/Linux | Host clock and topic contracts, generic freshness checks, geometry and replay primitives | Device profiles, demonstration policies, Apple frameworks, DJI binary SDK |
+| Swift observation and demo libraries | iOS/macOS/Linux | Optional device and observation adapters, scenario generation and application advisory policies | Physical device commands, which remain confined to the app |
 | C++17 native kernel | iOS/macOS/Linux/Windows | Deterministic WGS84 geometry, frame rotations, interpolations, scalar filters | Hardware commands, networking, permissions |
 | Python offline toolkit | Desktop/CI | Bounded validation, virtual-data audit, quality gates, privacy export, frame parity, SQLite memory | Live drone connections or time-critical control |
 

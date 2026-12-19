@@ -26,3 +26,45 @@ Files are grouped by responsibility rather than by delivery phase.
 - GitHub Actions runs Swift, C++, Python, iOS Simulator and DJI SDK build checks. Software CI cannot substitute for AirPods and Mavic Air 2 hardware acceptance.
 
 Do not create nested third-level folders or scatter files back into large flat source directories. Public ABI headers and import paths should only change through a separate compatibility-reviewed migration.
+
+## Swift products for independent hosts
+
+| Product and import | Responsibility |
+| --- | --- |
+| `AeroSpatialPortableCore` | Native-backed geometry and estimation, host topic IDs and queue policies, explicit clocks, timing, frame and video primitives, and schema-selected journal and record operations. Depends only on the portable native kernel. |
+| `AeroSpatialObservation` | Legacy observation topics and clock aliases, passive source profiles, observation encoders and health, callback adapters, and observation-specific diagnostic and privacy schemas. |
+| `AeroSpatialDemo` | Simulator scenarios and application-level presentation, advisory and safety policies. The standalone scenario executable uses this product. |
+| `AeroSpatialCore` | Source-compatible umbrella that re-exports the three products for the existing app and SDK clients. It intentionally includes device and demo symbols. Rebuild existing Swift clients; this is not a Swift binary-ABI promise. |
+
+New hosts should depend on only `.product(name: "AeroSpatialPortableCore", package: "AeroSpatial")`.
+[The independent example](../Examples/PortableHost/main.swift) defines its own
+topic enum and clock IDs. It creates a `TopicBus` with an explicit set of
+`TopicConfiguration` values and selects a queue limit, payload limit and overflow
+policy per topic. Its graph opens with an explicit clock registration list.
+The SDK does not infer clock calibration from registration. The three legacy
+numerical clock values remain reserved, with their old aliases available in
+the observation adapter.
+
+Pass a receipt clock to the observation callback adapter when the source does
+not use the historical host-uptime domain. Generic encoded-frame ingress asks
+for the target topic and uses the explicit provenance on every frame.
+Recorded `aircraft-body` metadata is translated to `rig-body` at capture intake;
+rigid numeric extrinsics remain required by the camera paths.
+
+A portable host chooses the fields of a named `SessionRedaction.Schema` or uses
+the generic journal and bounded replay without sharing any fields. The old
+observation privacy policy and iPhone resource trace are in the observation
+product. Offline Python clients can pass an explicit `TopicCatalog` to
+`TransportPacket.from_dict`, `read_bus_envelopes` and `BusAudit`, and a named
+`AuditSchema` to `audit_session`. Observation presets remain the default only at
+the existing compatibility entry points.
+
+Build the C++ SDK without the standalone engine demo with
+`-DAEROSPATIAL_BUILD_ENGINE_DEMO=OFF -DBUILD_TESTING=OFF`. The default still
+builds the existing demo; enabling tests always builds and runs the native demo
+regression.
+
+Run `audit-gate core-only-package` from the repository root. The gate builds
+the independent host in an empty temporary SwiftPM workspace, refuses device
+and demo modules in its dependency graph, links the native library, and
+executes registered clock, topic, resource, and overflow contracts.

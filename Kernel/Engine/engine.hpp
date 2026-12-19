@@ -32,7 +32,7 @@ public:
         return true;
     }
 private:
-    std::array<uint32_t,AS_CLOCK_DOMAIN_CAPACITY> ids_{AS_CLOCK_AIRPODS,AS_CLOCK_IPHONE,AS_CLOCK_AIRCRAFT};
+    std::array<uint32_t,AS_CLOCK_DOMAIN_CAPACITY> ids_{AS_CLOCK_COMPAT_OBSERVATION,AS_CLOCK_COMPAT_REFERENCE,AS_CLOCK_COMPAT_TELEMETRY};
     size_t count_=3;
 };
 // Numeric tags are part of the native graph manifest v1.

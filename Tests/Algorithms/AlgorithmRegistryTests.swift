@@ -1,5 +1,6 @@
 import XCTest
 @testable import AeroSpatialCore
+@testable import AeroSpatialObservation
 
 final class AlgorithmRegistryTests: XCTestCase {
     private func manifest(_ id: String, dependencies: [String] = [],

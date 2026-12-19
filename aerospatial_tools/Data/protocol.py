@@ -6,6 +6,8 @@ No implicit conversion of clock domains occurs in this module.
 from __future__ import annotations
 from dataclasses import dataclass
 import json
+from aerospatial_tools.Observation.observation_schema import OBSERVATION_TOPIC_CATALOG
+from aerospatial_tools.Data.topic_catalog import TopicCatalog
 
 FIELDS = {'version', 'stream', 'timestampNs', 'clockDomain', 'sequence', 'traceId',
           'kind', 'quality', 'payloadBytes', 'missed', 'upstreamMissing',
@@ -42,7 +44,7 @@ class TransportPacket:
     calibration_revision: int | None = None
 
     @classmethod
-    def from_dict(cls, obj: dict) -> 'TransportPacket':
+    def from_dict(cls, obj: dict, *, catalog: TopicCatalog = OBSERVATION_TOPIC_CATALOG) -> 'TransportPacket':
         if not isinstance(obj, dict) or set(obj) - FIELDS:
             raise ProtocolError('unknown fields or invalid object')
         version = obj.get('version', 1)
@@ -57,7 +59,7 @@ class TransportPacket:
                                   ('quality', 'quality'), ('payload_bytes', 'payloadBytes'),
                                   ('missed', 'missed'), ('upstream_missing', 'upstreamMissing'),
                                   ('sampled', 'sampled'), ('rejected', 'rejected'))}
-        if args['stream'] > 5 or not args['quality'] & 1 or args['quality'] & ~63:
+        if args['stream'] not in catalog.names or not args['quality'] & 1 or args['quality'] & ~63:
             raise ProtocolError('invalid stream or quality')
         if args['payload_bytes'] > 8 * 1024 * 1024:
             raise ProtocolError('oversized event')

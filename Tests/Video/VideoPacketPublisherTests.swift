@@ -19,6 +19,23 @@ final class VideoPacketPublisherTests: XCTestCase {
         XCTAssertFalse(producer.receive(Data([1]), receivedAtNanoseconds: 200))
     }
 
+    func testCallbackAdapterUsesExplicitReceiptClockAndRejectsUnspecifiedClock() async throws {
+        let bus = try SpatialBus()
+        let reader = try XCTUnwrap(bus.subscribe(.video))
+        let invalid = VideoPacketPublisher(bus: bus, receiptClockDomain: 0)
+        XCTAssertFalse(invalid.receive(Data([1]), receivedAtNanoseconds: 30))
+        XCTAssertEqual(invalid.snapshot().rejected, 1)
+        invalid.close()
+
+        let adapter = VideoPacketPublisher(bus: bus, receiptClockDomain: 20_003)
+        XCTAssertTrue(adapter.receive(Data([0, 0, 0, 1, 0x65, 0x88, 0, 0, 1, 0x67, 0x42]),
+                                      receivedAtNanoseconds: 80))
+        await adapter.finish()
+        let event = try XCTUnwrap(reader.next())
+        XCTAssertEqual(event.clockDomain, 20_003)
+        XCTAssertTrue(event.quality.contains(.clockEstimated))
+    }
+
     func testInvalidDataAndDiscontinuity() async throws {
         let bus = try SpatialBus()
         let producer = VideoPacketPublisher(bus: bus)

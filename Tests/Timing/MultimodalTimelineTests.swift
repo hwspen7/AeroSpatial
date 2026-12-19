@@ -1,5 +1,6 @@
 import XCTest
 @testable import AeroSpatialCore
+@testable import AeroSpatialPortableCore
 
 final class MultimodalTimelineTests: XCTestCase {
     private func point(_ stream: SpatialStream, _ sequence: UInt64,
