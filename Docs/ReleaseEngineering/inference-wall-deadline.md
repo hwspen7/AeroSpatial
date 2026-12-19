@@ -17,11 +17,15 @@ does not mean I/O already issued to the OS was interrupted.
 
 The existing contained native process is still terminated and reaped on
 expiry. Schedule its watchdog before the public deadline to leave a
-cleanup opportunity: reserve the lesser of one tenth of the request
-budget and 50 ms. The absolute cap is one maximum native process waiting
-poll interval in Python's POSIX subprocess implementation, and the
-fractional cap leaves at least 90% of the budget available when child
-execution dominates. Slower reaping still retains outstanding resources;
+cleanup opportunity: reserve the lesser of one fifth of the request
+budget and the existing 200 ms termination grace plus a 50 ms maximum
+native process waiting poll interval in Python's POSIX subprocess
+implementation. This leaves at least 80% of the configured budget after
+the reserve; preparation is still charged to that same budget. A single
+50 ms lead did not cover ordinary cleanup on a hosted macOS test host.
+The regression explicitly delays supervision of an actually stopped child
+by 75 ms, then requires that its real PID and its budget reservation have
+both been released when the caller observes the timeout. Slower reaping still retains outstanding resources;
 no late result becomes visible. This reservation is inside, not in
 addition to, the caller's original budget. As with the native watchdog,
 the bound applies while the host itself is running and scheduled.

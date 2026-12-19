@@ -11,6 +11,7 @@ from threading import Thread
 from time import monotonic_ns
 
 _LIMIT=65536
+WORKER_CLEANUP_GRACE_SECONDS=.2
 _TARGETS={
     'onnx':'aerospatial_tools.Perception.inference_worker',
     'test':'ToolkitTests.Runtime.test_contained_inference_worker',
@@ -160,7 +161,7 @@ class ContainedWorker:
             raise WorkerProtocolError(f'inference worker exited with status {code}')
         return bytes(record[4:])
 
-    def cleanup(self,grace=.2):
+    def cleanup(self,grace=WORKER_CLEANUP_GRACE_SECONDS):
         child=self._process
         if not self._kill_sent and not self._reaped:
             try:
