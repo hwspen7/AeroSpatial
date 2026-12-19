@@ -445,7 +445,7 @@ def fetched_release(repo,expected,folder,*,require_prerelease=False):
     archive_name,manifest_name=names()
     folder.mkdir(exist_ok=False)
     signature_name = manifest_name.removesuffix('.json') + '.sigstore.json'
-    from aerospatial_tools.Validation.sdk_release_signatures import SIGNATURE_LIMIT
+    from aerospatial_tools.Distribution.sdk_release_signatures import SIGNATURE_LIMIT
     for name,limit in ((manifest_name,MANIFEST_LIMIT),(archive_name,ARCHIVE_LIMIT),
                        (signature_name,SIGNATURE_LIMIT)):
         candidates=[asset for asset in assets if asset.get('name')==name]
@@ -527,7 +527,7 @@ def main():
                         fetched_release(args.repo,expected,folder,require_prerelease=args.require_prerelease)
                     # The new source revision pins the signer for both generations,
                     # while each attested manifest separately pins its own source.
-                    from aerospatial_tools.Validation.sdk_release_signatures import verify_pair
+                    from aerospatial_tools.Distribution.sdk_release_signatures import verify_pair
                     archive_name, manifest_name = names()
                     bundle_name = manifest_name.removesuffix('.json') + '.sigstore.json'
                     for folder in folders:

@@ -7,7 +7,7 @@ import tarfile
 import tempfile
 import unittest
 
-from aerospatial_tools.Validation import sdk_supported_targets as gate
+from aerospatial_tools.Distribution import sdk_supported_targets as gate
 
 
 LEGACY = "1" * 40

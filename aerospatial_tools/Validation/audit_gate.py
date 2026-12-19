@@ -122,7 +122,7 @@ def main(argv=None):
         print(json.dumps(dict(passed=True, executed=4, contract="host-clock-domains"), sort_keys=True))
         return 0
     if args.command == "software-and-data-manifest":
-        from aerospatial_tools.Validation.sdk_origins_evidence import verify_origins
+        from aerospatial_tools.Distribution.sdk_origins_evidence import verify_origins
 
         try:
             receipt = verify_origins(args.evidence, args.legacy_revision, args.current_revision)
@@ -176,7 +176,7 @@ def main(argv=None):
         print(json.dumps(receipt, sort_keys=True))
         return 0
     if args.command == "distributed-language-matrix":
-        from aerospatial_tools.Validation.sdk_language_receipts import verify_language_matrix
+        from aerospatial_tools.Distribution.sdk_language_receipts import verify_language_matrix
 
         try:
             receipt = verify_language_matrix(
@@ -186,7 +186,7 @@ def main(argv=None):
         print(json.dumps(receipt, sort_keys=True))
         return 0
     if args.command == "signed-release":
-        from aerospatial_tools.Validation.sdk_release_signatures import verify_release_signatures
+        from aerospatial_tools.Distribution.sdk_release_signatures import verify_release_signatures
         try:
             receipt = verify_release_signatures(
                 args.evidence, args.bundles, args.legacy_revision, args.current_revision, trusted_root=args.trusted_root)
@@ -195,7 +195,7 @@ def main(argv=None):
         print(json.dumps(receipt, sort_keys=True))
         return 0
     if args.command == "supported-targets":
-        from aerospatial_tools.Validation.sdk_supported_targets import verify_matrix
+        from aerospatial_tools.Distribution.sdk_supported_targets import verify_matrix
 
         try:
             receipt = verify_matrix(args.evidence, args.legacy_revision, args.current_revision)
