@@ -606,3 +606,15 @@ only closure admission changed; report terminal and all-knot errors from
 the fixed first pose. In public replay, verify the source hash, log all
 chosen timestamps and decisions, and independently score every decision
 with available reference at both endpoints.
+
+### Keep exposure identity separate from admitted keyframe order
+
+The public replay originally supplied raw exposure indices to a detector
+whose ambiguity rule counts admitted keyframes. At the one-second
+sampling cadence, successive views of one stationary place became
+multiple disjoint candidate groups. Dropping the ambiguity rejection
+would admit genuine aliases; changing the minimum elapsed gap would
+change the reference population. Keep the original camera indices and
+hardware timestamps in the receipt, but pass monotonic admitted
+keyframe ordinals to the detector, as in the live passive adapter.
+The independent elapsed gap, truth labels, and geometry gates stay fixed.
