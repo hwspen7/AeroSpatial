@@ -231,7 +231,7 @@ use the latest Python 3.10 patch release (at least CPython 3.10.12), or a
 supported newer minor with that security update. This does not change the
 Python package's Python 3.10 minimum. Run the release-tool compatibility
 check from the repository root with
-`python -m unittest ToolkitTests.Storage.test_release_python_floor -v`.
+`python -m unittest ToolkitTests.Packaging.test_release_python_floor -v`.
 
 
 ### No-extras offline demo
