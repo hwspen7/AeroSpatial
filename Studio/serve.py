@@ -11,13 +11,16 @@ import time
 
 try:
     from .device_diagnostics import DeviceConsole, MARKER, read_trusted_session
+    from .host_sources import HostSources
 except ImportError:
     if __package__:
         raise
     if __name__ == '__main__':
         from device_diagnostics import DeviceConsole, MARKER, read_trusted_session
+        from host_sources import HostSources
     else:
         from Studio.device_diagnostics import DeviceConsole, MARKER, read_trusted_session
+        from Studio.host_sources import HostSources
 
 if __name__ == '__main__' and not __package__:
     from diagnostic_history import DiagnosticHistory, read_clock_binding
@@ -189,7 +192,8 @@ def _committed_camera(path, checkpoint, key):
 
 
 def listen(path, *, graph_log=None, device_log=None, device_session=None,
-           device_history_clock=None, checkpoint=None, checkpoint_key=None, port=8765, stale_after=3.):
+           device_history_clock=None, checkpoint=None, checkpoint_key=None,
+           host_sources=(), port=8765, stale_after=3.):
     if not math.isfinite(stale_after) or not .25<=stale_after<=60:
         raise ValueError('stale interval must be between .25 and 60 seconds')
     path=Path(path) if path is not None else None
@@ -209,6 +213,7 @@ def listen(path, *, graph_log=None, device_log=None, device_session=None,
     if (checkpoint is not None and path is None or
             checkpoint_key is not None and checkpoint is None):
         raise ValueError('checkpoint verification requires a camera log and matching options')
+    hosts=HostSources(host_sources)
     assets={route:(WEB_ROOT/name).read_bytes() for route,name in
             (('/', 'index.html'),('/index.html','index.html'),('/graph.html','graph.html'))}
 
@@ -240,6 +245,17 @@ def listen(path, *, graph_log=None, device_log=None, device_session=None,
                 public=target.update(state,event,stale_after,enrollment=enrollment)
                 timeline.observe(public,event,clock=read_clock_binding(device_history_clock))
                 body=json.dumps(dict(public,history=timeline.snapshot()),allow_nan=False).encode()
+                kind='application/json'
+            elif self.path=='/api/external-sources':
+                body=json.dumps(dict(schema='aerospatial.studio-host-sources/1',
+                                     sources=hosts.snapshot(stale_after)),allow_nan=False).encode()
+                kind='application/json'
+            elif self.path.startswith('/api/external-map/'):
+                _,scene=hosts.get(self.path[len('/api/external-map/'):],stale_after)
+                if scene is None:
+                    self.send_error(404)
+                    return
+                body=json.dumps(scene,allow_nan=False).encode()
                 kind='application/json'
             elif self.path=='/api/committed-camera':
                 if self.headers.get_all('X-AeroSpatial-Studio')!=['checkpoint-review']:
@@ -280,19 +296,24 @@ def main():
     parser.add_argument('--device-history-clock',type=Path,help='private two-anchor device-to-map calibration')
     parser.add_argument('--checkpoint',type=Path,help='verify the latest reply against a private checkpoint (read-only)')
     parser.add_argument('--checkpoint-key-file',type=Path,help='private key for the selected encrypted checkpoint')
+    parser.add_argument('--host-source',action='append',default=[],metavar='ID=PATH',
+                        help='repeat to enroll independent private host snapshots')
     parser.add_argument('--port',type=int,default=8765)
     parser.add_argument('--stale-after',type=float,default=3.)
     args=parser.parse_args()
-    if args.camera_log is None and args.graph_log is None and args.device_log is None:
+    if args.camera_log is None and args.graph_log is None and args.device_log is None and not args.host_source:
         parser.error('provide a camera, graph, or target device diagnostics log')
     try:
+        source_paths=[value.split('=',1) for value in args.host_source]
+        if any(len(fields)!=2 or not fields[1] for fields in source_paths):
+            raise ValueError('host source must be ID=PATH')
         key=None
         if args.checkpoint_key_file is not None:
             from aerospatial_tools.checkpoint_crypto import read_key_file
             key=read_key_file(args.checkpoint_key_file)
         with listen(args.camera_log,graph_log=args.graph_log,device_log=args.device_log,device_session=args.device_session,
                     device_history_clock=args.device_history_clock,checkpoint=args.checkpoint,
-                    checkpoint_key=key,port=args.port,stale_after=args.stale_after) as server:
+                    checkpoint_key=key,host_sources=source_paths,port=args.port,stale_after=args.stale_after) as server:
             print(f'http://127.0.0.1:{server.server_port}/',flush=True)
             server.serve_forever()
     except KeyboardInterrupt:
