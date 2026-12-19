@@ -505,6 +505,12 @@
       "responsibility": "Owner supplies the local native graph profiler; bounded timing metadata goes to loopback"
     },
     {
+      "source": "aerospatial_tools/CameraService/protocol.py::publish",
+      "type": "entrypoint",
+      "flow": "transport-boundary",
+      "responsibility": "Flush strict JSON responses to the calling host; no implicit network destination."
+    },
+    {
       "source": "aerospatial_tools/Data/privacy.py::redact_session",
       "type": "entrypoint",
       "flow": "local-export",
@@ -533,6 +539,12 @@
       "type": "entrypoint",
       "flow": "capture-or-receive",
       "responsibility": "Operator opts in; host owns provenance, permissions and source consent"
+    },
+    {
+      "source": "aerospatial_tools/Devices/power_loss_restart.py::inspect_capture",
+      "type": "entrypoint",
+      "flow": "capture-or-receive",
+      "responsibility": "Operator supplies bounded local instrument and restart receipts; hardware claims require independent review."
     },
     {
       "source": "aerospatial_tools/Integration/graph_sdk.py::export_host_contract",
@@ -617,6 +629,12 @@
       "type": "entrypoint",
       "flow": "local-store",
       "responsibility": "Host selects backup audit path and supplies any key required for authentication"
+    },
+    {
+      "source": "aerospatial_tools/Reconstruction/camera_stream.py::publish_ready",
+      "type": "entrypoint",
+      "flow": "transport-boundary",
+      "responsibility": "Report the passive camera service readiness and checkpoint provenance to its calling host."
     },
     {
       "source": "aerospatial_tools/Reconstruction/camera_stream.py::restore_record",
