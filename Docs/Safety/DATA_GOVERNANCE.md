@@ -41,3 +41,11 @@ Review even allowed values before sharing. Session logs and SQLite stores
 are excluded by repository ignore rules where configured, but manual
 archives and staging require review. A digest checks accidental corruption;
 use authorized file access controls and encryption where required.
+
+Studio serves only loopback routes. Enrollment selects host sources and which
+summaries and maps can be shown. Device history retains bounded allowlisted
+metrics; the clock-binding file stays on the server. Browser downloads are
+operator-initiated local exports. The inventory also reconciles browser
+download bindings and each loopback route with its destination policy.
+App retention requires an authorized read for preview and an explicit
+authorized backup before any source retirement.
