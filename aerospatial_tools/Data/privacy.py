@@ -19,8 +19,10 @@ _SOURCES = frozenset(("simulator", "dji", "airpods", "app", "advisor", "safety",
 _MAX_DURATION = 366 * 86400
 
 
-def redact_session(source: Path, destination: Path) -> int:
+def redact_session(source: Path, destination: Path, *, policy=None, region=None) -> int:
     """Export explicitly shareable observation fields and coarse classifications."""
+    from aerospatial_tools.Governance.regional import enforce_deployment
+    enforce_deployment(policy, region, "export", "session")
     if source.resolve() == destination.resolve():
         raise ValueError("input and output paths must differ")
     if destination.exists():

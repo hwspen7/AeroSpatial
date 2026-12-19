@@ -14,6 +14,7 @@ import unittest
 
 _CONTRACTS = {
     "host-data-policy": ("ToolkitTests.ExternalHost.test_host_data_policy",),
+    "regional-policy": ("ToolkitTests.Governance.test_regional",),
     "cross-rig-map": ("ToolkitTests.Mapping.test_cross_rig_map",),
     "scheduler-wall-deadline": (
         "ToolkitTests.RuntimeSafety.test_scheduler_wall_deadline",

@@ -6,7 +6,9 @@ from pathlib import Path
 import sqlite3
 
 
-def export_scene(database, destination, *, ply=False):
+def export_scene(database, destination, *, ply=False, policy=None, region=None):
+    from aerospatial_tools.Governance.regional import enforce_deployment
+    enforce_deployment(policy, region, "export", "map")
     from .metric_slam import read_scene
     source = Path(database).resolve(strict=True)
     with closing(sqlite3.connect(source.as_uri() + '?mode=ro', uri=True)) as connection:
