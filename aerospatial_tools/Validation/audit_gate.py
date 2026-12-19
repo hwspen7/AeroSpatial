@@ -15,6 +15,7 @@ import unittest
 _CONTRACTS = {
     "cross-rig-map": ("ToolkitTests.Mapping.test_cross_rig_map",),
     "sensor-mode-matrix": ("ToolkitTests.ExternalHost.test_sensor_modes",),
+    "sequence-truth-method": ("ToolkitTests.Mapping.test_sequence_truth",),
     "exposure-clock-contract": (
         "ToolkitTests.Spatial.test_incremental_camera",
         "ToolkitTests.Integration.test_production_capture_sync",
@@ -60,6 +61,8 @@ def _test_contract(names, *, expected_count=None):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
+    sequence = commands.add_parser("sequence-truth", help="Qualify the exact full public stereo-inertial sequence")
+    sequence.add_argument("archive", type=Path, help="original pinned public sequence archive")
     strict = commands.add_parser("strict-tests", help="Run required repository test modules")
     strict.add_argument("--expected-count", type=int)
     strict.add_argument("modules", nargs="+")
@@ -116,6 +119,9 @@ def main(argv=None):
     if not (checkout / "ToolkitTests").is_dir() or not (checkout / "Kernel" / "CMakeLists.txt").is_file():
         parser.error("run the gate from the root of a source checkout")
     sys.path.insert(0, str(checkout))
+    if args.command == "sequence-truth":
+        qualifier = runpy.run_path(str(checkout / "Scripts/Validation/qualify-sequence-truth.py"))
+        return qualifier["main"]([str(args.archive)])
     if args.command == "strict-tests":
         if not all(_TEST_MODULE.fullmatch(name) for name in args.modules):
             parser.error("test names must be inside ToolkitTests")

@@ -30,3 +30,35 @@ reuses the existing independent tracking-state agreement bounds of 25 mm and
 2 degrees in `tracking_handoff._matches_pose`; these bounds apply separately
 to each non-seeding position/orientation output. No optimizer tolerance,
 clock-error bound, deadline, or catalog match threshold is weakened.
+## Independent cold-start stereo/IMU sequence
+
+Use all camera rows of the pinned, metric-scale EuRoC Vicon Room 1 01 easy
+sequence. Require 100% paired coverage, position RMSE at most 0.25 m, attitude
+rotation-angle RMSE at most 5 degrees, and both nearest-rank p95 relative drift
+bounds at approximately one-second lag (25 ms maximum discrete timing error):
+0.15 m relative translation and 4 degrees relative rotation. These are
+engineering acceptance bounds allocated up front for indoor spatial-engine
+validation (25 cm route absolute error and 15 cm local motion error), not
+measured capability, a claim about all EuRoC sequences, or percentages derived
+from qualification output. The earlier initialized snippet's 0.08 m is a
+different test, and its threshold remains unchanged. Time interpolation uses
+the public 20 Hz stereo / 200 Hz IMU rates; reference interpolation spans at
+most 20 ms. Missing estimates and missing reference observations both lower
+coverage. In the loss/retry control a blank frame has to be rejected, maintain
+the exact anchor/body/velocity/bias state, and allow an exact successful retry.
+
+The estimator may collect 400 ms of inertial samples at startup for the
+stationary check and gravity direction (zero position and velocity, no
+reference access). If that static test rejects, a separate moving fit may use the first 1.5 s
+of calibrated stereo motion and IMU, still beginning with the first exposure.
+Each relative pose needs at least 24 reprojection-supported matches and
+at least 45% inlier fraction under a 1.5-pixel inlier threshold. The inertial
+least-squares fit reserves alternate visual rows, bounds the design condition
+number at 30, limits maximum displacement residual to 0.10 m,
+gravity magnitude deviation to 0.7 m/s², and initial velocity to 4 m/s.
+These are moving-start admission checks, not relaxed stationary checks.
+Position and attitude are scored after fixing only the
+translation and gravity-axis yaw gauge at the first paired frame. There is no
+best-fit alignment, scale fit, tilt alignment, truth-fed initialization or
+truth-fed relocalization. Report all metric checks independently and return 1
+if any check or the recovery subcase fails.
