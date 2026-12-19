@@ -1,0 +1,117 @@
+"""Minimum-tier acceptance must fail closed without fresh, coherent observations."""
+import json
+from pathlib import Path
+import subprocess
+import struct
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+
+from aerospatial_tools.Performance import minimum_device_workload as workload
+
+
+class MinimumDeviceWorkloadTests(unittest.TestCase):
+    def trace(self):
+        frames = [workload.PERIOD_NS * i + 10_000_000 for i in range(120)]
+        return dict(completion_ns=frames, peak_rss_bytes=64*1024**2,
+                    energy_uj=150_000_000, throttle_events=0, durable_rows=120)
+
+    def test_metrics_are_independently_computed(self):
+        verdict = workload.evaluate(self.trace(), expected=120)
+        self.assertTrue(verdict["passed"])
+        self.assertEqual(verdict["p95_ms"], 10)
+        self.assertEqual(verdict["p99_ms"], 10)
+        self.assertEqual(verdict["effective_fps"], 20)
+        self.assertEqual(verdict["average_package_watts"], 25)
+        self.assertEqual(verdict["dropped_frames"], 0)
+
+    def test_tail_and_loss_cannot_be_hidden_by_good_median(self):
+        trace = self.trace()
+        trace["completion_ns"][-2:] = [None, workload.PERIOD_NS * 119 + 250_000_000]
+        trace["durable_rows"] -= 1
+        verdict = workload.evaluate(trace, expected=120)
+        self.assertFalse(verdict["passed"])
+        self.assertEqual(verdict["dropped_frames"], 2)
+
+    def test_power_memory_and_thermal_reject_independently(self):
+        for field, value, metric in (("energy_uj", 366_000_000, "power"),
+                                     ("peak_rss_bytes", 1024**3 + 1, "rss"),
+                                     ("throttle_events", 1, "thermal")):
+            with self.subTest(field=field):
+                verdict = workload.evaluate(dict(self.trace(), **{field:value}), expected=120)
+                self.assertFalse(verdict["checks"][metric])
+                self.assertFalse(verdict["passed"])
+
+    def test_disconnect_and_corruption_refuse(self):
+        before = self.trace()
+        for trace in (dict(before, completion_ns=before["completion_ns"][:-1]),
+                      dict(before, completion_ns=[True]+before["completion_ns"][1:]),
+                      dict(before, completion_ns=[-1]+before["completion_ns"][1:]),
+                      dict(before, energy_uj=float("nan")),
+                      dict(before, durable_rows=119)):
+            with self.subTest(trace_keys=list(trace)):
+                with self.assertRaises(ValueError):
+                    workload.evaluate(trace, expected=120)
+
+    def test_missing_kernel_telemetry_does_not_become_fixture(self):
+        with TemporaryDirectory() as root:
+            with self.assertRaises(OSError):
+                workload.PackageTelemetry(Path(root), 0)
+
+    def test_kernel_counters_handle_wrap_and_reject_corruption(self):
+        with TemporaryDirectory() as root:
+            root = Path(root)
+            cpu = root/"devices/system/cpu/cpu0"
+            package = root/"class/powercap/intel-rapl:0"
+            data = {
+                cpu/"topology/physical_package_id": "0",
+                cpu/"thermal_throttle/package_throttle_count": "2",
+                package/"name": "package-0",
+                package/"energy_uj": "999",
+                package/"max_energy_range_uj": "1000",
+            }
+            for path, value in data.items():
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(value, encoding="ascii")
+            sampler = workload.PackageTelemetry(root, 0)
+            (package/"energy_uj").write_text("8", encoding="ascii")
+            count = cpu/"thermal_throttle/package_throttle_count"
+            count.write_text("3", encoding="ascii")
+            sampler.update()
+            self.assertEqual(sampler.total_energy, 9)
+            self.assertEqual(sampler.total_events, 1)
+            count.write_text("1", encoding="ascii")
+            with self.assertRaisesRegex(ValueError, "regressed"):
+                sampler.update()
+            count.write_text("broken", encoding="ascii")
+            with self.assertRaisesRegex(ValueError, "invalid kernel counter"):
+                sampler.update()
+
+    def test_native_smbios_capacity_intake_rejects_missing_and_unknown_records(self):
+        # Read the parser on all project-supported platforms including Windows;
+        # the real worker still needs Linux before attempting measurement.
+        from aerospatial_tools.Performance.minimum_device_workload import installed_memory
+        record = bytearray([17, 32] + [0] * 30)
+        struct.pack_into("<H", record, 12, 4096)
+        end = bytes([127, 4, 0, 0, 0, 0])
+        self.assertEqual(installed_memory(bytes(record)+b"\0\0"+end), 4*1024**3)
+        with self.assertRaisesRegex(ValueError, "malformed|missing|terminator"):
+            installed_memory(record)
+        struct.pack_into("<H", record, 12, 0xffff)
+        with self.assertRaisesRegex(ValueError, "unknown"):
+            installed_memory(bytes(record)+b"\0\0"+end)
+
+    def test_controlled_timeout_reaps_child(self):
+        with self.assertRaises(TimeoutError):
+            workload.run_child([sys.executable, "-c", "import time; time.sleep(10)"], timeout=0.1)
+
+    def test_exact_gate_returns_json_on_unsupported_native_capture(self):
+        with TemporaryDirectory() as root:
+            p = subprocess.run([sys.executable, "-m", "aerospatial_tools.Validation.audit_gate",
+                                "minimum-device-workload", "--native", "--recorded-archive",
+                                str(Path(root)/"missing.zip")],
+                               capture_output=True, text=True, timeout=8)
+        self.assertEqual(p.returncode, 1, (p.stdout, p.stderr))
+        result = json.loads(p.stdout)
+        self.assertFalse(result["passed"])
+        self.assertFalse(result["hardware_attested"])
