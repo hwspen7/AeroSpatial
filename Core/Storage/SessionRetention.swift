@@ -32,12 +32,16 @@ public enum SessionRetention {
         let root = root.standardizedFileURL
         if !FileManager.default.fileExists(atPath: root.path) { return Plan(root: root, keep: keep, entries: []) }
         try directory(root)
-        let protectedPaths = Set(protected.map { $0.standardizedFileURL.path })
-        let entries = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
-            .filter { sessionName($0.lastPathComponent) && !protectedPaths.contains($0.path) }
+        // Foundation can return canonical child URL paths on Darwin (e.g.
+        // /private/var) even when the host supplied the /var ancestor alias.
+        // Resolve the parent path only after rejecting a symlink session root.
+        let canonicalRoot = root.resolvingSymlinksInPath()
+        let protectedPaths = Set(protected.map { $0.standardizedFileURL.resolvingSymlinksInPath().path })
+        let entries = try FileManager.default.contentsOfDirectory(at: canonicalRoot, includingPropertiesForKeys: nil)
+            .filter { sessionName($0.lastPathComponent) && !protectedPaths.contains($0.standardizedFileURL.path) }
             .compactMap { try inspect($0) }
             .sorted { $0.date == $1.date ? $0.name > $1.name : $0.date > $1.date }
-        return Plan(root: root, keep: keep, entries: Array(entries.dropFirst(keep).reversed()))
+        return Plan(root: canonicalRoot, keep: keep, entries: Array(entries.dropFirst(keep).reversed()))
     }
 
     @discardableResult
