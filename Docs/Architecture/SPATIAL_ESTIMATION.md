@@ -96,6 +96,28 @@ These optional tools need the `mapping` extras (NumPy, SciPy and OpenCV):
 - A landmark, a scene match and a geographic target location are three
   different claims and must never be conflated.
 
+## Restore a committed map merge
+
+Persist the merge receipt separately from the catalog. Its
+`rollback_revision` identifies one transaction and cannot be reused for a
+subsequent merge of the same inputs. To restore the previous target map and
+reactivate the source, run:
+
+```sh
+python -m aerospatial_tools.map_rollback catalog.db --source SOURCE \
+  --expected-revision RECEIPT_REVISION --expected-target-snapshot RECEIPT_TARGET_SNAPSHOT
+```
+
+The original landmarks and search metadata are captured in the same durable
+transaction as the merge. Rollback verifies both current snapshots, the retained
+payload, and catalog limits before changing either map. A dependent downstream
+merge must be rolled back first. A target that has since changed, an exhausted
+catalog, or a merge created before revisions were retained is refused without
+replacing either map; use a previously verified backup for the older format.
+The response includes the exact restored target and reactivated source digests.
+Callers must reload active map references; this operation does not change live
+tracking state.
+
 ## Reproducible verification
 
 ```bash

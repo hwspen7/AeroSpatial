@@ -104,6 +104,146 @@ class OnlineMapMergeTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'already.*merged'):
                 self.merge(view)
 
+    def rollback_args(self, receipt):
+        return dict(expected_revision=receipt['rollback_revision'],
+                    expected_target_snapshot=receipt['target_snapshot'])
+
+    def test_committed_rollback_reopens_exact_target_and_reactivates_source(self):
+        from aerospatial_tools.map_rollback import rollback_merge
+        with SubmapCatalog(self.catalog) as view:
+            original=self.rows(view)
+            receipt=self.merge(view)
+        self.assertMergedCatalog()  # independently reopen the committed union
+        with SubmapCatalog(self.catalog) as view:
+            report=rollback_merge(view,'source',**self.rollback_args(receipt))
+            self.assertEqual(report['target_snapshot'],self.target_hash)
+            self.assertEqual(report['source_snapshot'],self.source_hash)
+        with SubmapCatalog(self.catalog,read_only=True) as view:
+            self.assertEqual(self.rows(view),original)
+            self.assertEqual(view.db.execute('PRAGMA integrity_check').fetchone(),('ok',))
+            hit=view.query(5,self.positions[40:],self.words[40:],calibration='rig')
+            self.assertEqual(hit.session_id,'source')
+        with SubmapCatalog(self.catalog) as view:
+            with self.assertRaisesRegex(ValueError,'no active merge'):
+                rollback_merge(view,'source',**self.rollback_args(receipt))
+            replacement=self.merge(view)
+            self.assertEqual(replacement['target_snapshot'],receipt['target_snapshot'])
+            self.assertNotEqual(replacement['rollback_revision'],receipt['rollback_revision'])
+            with self.assertRaisesRegex(ValueError,'revision changed'):
+                rollback_merge(view,'source',**self.rollback_args(receipt))
+        self.assertMergedCatalog()
+
+    def test_rollback_rejects_downstream_dependency_and_unwinds_newest_first(self):
+        from aerospatial_tools.map_rollback import rollback_merge
+        offset=np.array([.2,.3,.4])
+        self.put('downstream',self.target+offset,self.words[:40])
+        with SubmapCatalog(self.catalog,read_only=True) as view:
+            downstream=snapshot_token(view,'downstream')['snapshot']
+        with SubmapCatalog(self.catalog) as view:
+            first=self.merge(view)
+            evidence=dict(self.evidence,source_frame='frame-target',target_frame='frame-downstream',
+                          source_snapshot=first['target_snapshot'],target_snapshot=downstream)
+            evidence['references']=[dict(q,source=q['target'],target=(np.array(q['target'])+offset).tolist())
+                                    for q in self.evidence['references']]
+            raw=json.dumps(evidence,allow_nan=False).encode()
+            self.registration.write_bytes(raw)
+            later=merge_sessions(view,'target','downstream',self.registration,
+                                 expected_source_snapshot=first['target_snapshot'],
+                                 expected_target_snapshot=downstream,
+                                 registration_sha256=hashlib.sha256(raw).hexdigest())
+        with SubmapCatalog(self.catalog) as view:
+            unchanged=self.rows(view)
+            with self.assertRaisesRegex(ValueError,'downstream merge'):
+                rollback_merge(view,'source',**self.rollback_args(first))
+            self.assertEqual(self.rows(view),unchanged)
+            rollback_merge(view,'target',**self.rollback_args(later))
+        with SubmapCatalog(self.catalog) as view:
+            rollback_merge(view,'source',**self.rollback_args(first))
+        with SubmapCatalog(self.catalog,read_only=True) as view:
+            self.assertEqual(snapshot_token(view,'downstream')['snapshot'],downstream)
+            self.assertEqual(snapshot_token(view,'target')['snapshot'],self.target_hash)
+            self.assertEqual(snapshot_token(view,'source')['snapshot'],self.source_hash)
+            self.assertEqual(view.db.execute('SELECT count(*) FROM map_merge').fetchone(),(0,))
+
+    def test_rollback_refuses_timeout_read_only_writer_contention_and_stale_snapshot(self):
+        from aerospatial_tools.map_rollback import rollback_merge
+        from time import perf_counter_ns
+        with SubmapCatalog(self.catalog) as view:
+            receipt=self.merge(view)
+        args=self.rollback_args(receipt)
+        with SubmapCatalog(self.catalog,read_only=True) as view:
+            with self.assertRaisesRegex(ValueError,'idle writable'):
+                rollback_merge(view,'source',**args)
+        with SubmapCatalog(self.catalog) as view, SubmapCatalog(self.catalog) as competing:
+            with self.assertRaises(TimeoutError):
+                rollback_merge(view,'source',deadline_ns=perf_counter_ns(),**args)
+            with self.assertRaisesRegex(ValueError,'snapshot changed'):
+                rollback_merge(view,'source',**dict(args,expected_target_snapshot=self.target_hash))
+            competing.db.execute('BEGIN IMMEDIATE')
+            with self.assertRaisesRegex(sqlite3.OperationalError,'locked'):
+                rollback_merge(view,'source',**args)
+            competing.db.rollback()
+            self.assertFalse(view.db.in_transaction)
+        self.assertMergedCatalog()
+
+    def test_rollback_survives_process_death_and_refuses_pre_revision_lineage(self):
+        from aerospatial_tools.map_rollback import rollback_merge
+        with SubmapCatalog(self.catalog) as view:
+            receipt=self.merge(view)
+        args=self.rollback_args(receipt)
+        command=[sys.executable,'-c',"""
+import json, os, sys
+from aerospatial_tools.map_rollback import rollback_merge
+from aerospatial_tools.submap_catalog import SubmapCatalog
+with SubmapCatalog(sys.argv[1]) as catalog:
+    catalog.db.create_function('crash_process',0,lambda: os._exit(42))
+    catalog.db.execute('CREATE TEMP TRIGGER crash BEFORE DELETE ON map_merge BEGIN SELECT crash_process(); END')
+    rollback_merge(catalog,'source',**json.loads(sys.argv[2]))
+""",str(self.catalog),json.dumps(args)]
+        crashed=subprocess.run(command,capture_output=True,text=True,timeout=15)
+        self.assertEqual(crashed.returncode,42,crashed.stderr)
+        self.assertMergedCatalog()
+        with SubmapCatalog(self.catalog) as view:
+            # Emulate the original on-disk schema without malformed payloads.
+            with view.db:
+                view.db.execute('DROP TABLE map_prior_revision')
+            with self.assertRaisesRegex(ValueError,'no retained prior revision'):
+                rollback_merge(view,'source',**args)
+        self.assertMergedCatalog()
+
+    def test_invalid_revision_and_failed_reactivation_leave_union_durable(self):
+        from aerospatial_tools.map_rollback import rollback_merge
+        with SubmapCatalog(self.catalog) as view:
+            receipt=self.merge(view)
+            args=self.rollback_args(receipt)
+            db=view.db
+            original=db.execute('SELECT payload FROM map_prior_revision WHERE source=?',('source',)).fetchone()[0]
+            with db:
+                db.execute('UPDATE map_prior_revision SET payload=? WHERE source=?',
+                           (bytes([original[0]^1])+original[1:],'source'))
+            with self.assertRaisesRegex(ValueError,'revision checksum'):
+                rollback_merge(view,'source',**args)
+            with db:
+                db.execute('UPDATE map_prior_revision SET payload=? WHERE source=?',(original,'source'))
+                db.execute("""CREATE TRIGGER veto_reactivation BEFORE DELETE ON map_merge
+                              BEGIN SELECT RAISE(ABORT,'cannot reactivate'); END""")
+            with self.assertRaisesRegex(sqlite3.IntegrityError,'cannot reactivate'):
+                rollback_merge(view,'source',**args)
+        self.assertMergedCatalog()
+        with SubmapCatalog(self.catalog) as view:
+            self.assertEqual(view.db.execute('SELECT count(*) FROM map_prior_revision').fetchone(),(1,))
+            with view.db:
+                view.db.execute('DROP TRIGGER veto_reactivation')
+        command=[sys.executable,'-m','aerospatial_tools.map_rollback',str(self.catalog),
+                 '--source','source','--expected-revision',args['expected_revision'],
+                 '--expected-target-snapshot',args['expected_target_snapshot']]
+        applied=subprocess.run(command,capture_output=True,text=True,timeout=15,check=True)
+        self.assertEqual(json.loads(applied.stdout)['target_snapshot'],self.target_hash)
+        again=subprocess.run(command,capture_output=True,text=True,timeout=15)
+        self.assertNotEqual(again.returncode,0)
+        self.assertEqual(again.stdout,'')
+        self.assertIn('no active merge',again.stderr)
+
     def test_retired_source_refresh_is_rejected_by_preview_and_apply(self):
         capture=self.make_map('new-source',self.positions+[.001,0,0],self.words)
         args=dict(session='source',frame='frame-source',expected_sha=self.source_hash)
