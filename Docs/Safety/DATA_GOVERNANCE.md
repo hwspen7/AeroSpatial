@@ -18,6 +18,7 @@ identifiers and visual details; local storage alone is not encryption.
 | Local storage | Observations, optional perception metadata, maps, SQLite, logs and authorized snapshots | Host manages storage security, retention, deletion and authorized backups |
 | Local export | Sanitized JSONL, luma evidence, scenes/PLY, diagnostic bundles and archive/export commands | Host authorization before preparing an export; review file contents and scope before disclosure |
 | Distribution and sharing | Studio serving, transport subscribers, device evidence movement and manual sharing | Destination operator owns authorization, platform permissions, consent and onward disclosure; transport permissions do not grant broader entitlement |
+| Build-only dependency transport | CI downloads a reviewed public toolchain archive via HTTPS and verifies its pinned digest before extraction | Maintainers approve endpoints and digests; no captured sensor data or host dataset is uploaded |
 
 The [source inventory](governance-inventory.json) maps each discovered
 capture/record/transport/export entrypoint to a flow and identifies who

@@ -427,6 +427,12 @@
       "responsibility": "Host controls subscriptions and destination consent"
     },
     {
+      "source": "Scripts/Dependencies/fetch-runtime.swift::URLSession",
+      "type": "platform-binding",
+      "flow": "transport-boundary",
+      "responsibility": "CI downloads a reviewed public toolchain archive by HTTPS and checks its pinned digest before extraction; no recording or host dataset is uploaded"
+    },
+    {
       "source": "Scripts/Validation/qualify-sdk-release.py::check_export_boundary",
       "type": "entrypoint",
       "flow": "local-export",
