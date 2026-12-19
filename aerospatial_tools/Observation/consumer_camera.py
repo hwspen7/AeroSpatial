@@ -1,11 +1,14 @@
 """Embeddable processor for decoded monocular frames and fused telemetry."""
 from dataclasses import dataclass
 import math
+from time import perf_counter_ns
 
 import numpy as np
 
 from aerospatial_tools.visual_geometry import _camera_matrix
-from aerospatial_tools.VisualFrontend.aerial_frontend import estimate_aerial_pair
+from aerospatial_tools.VisualFrontend.aerial_frontend import (
+    AerialPair, GroundConstraint, ReadoutConstraint, estimate_aerial_pair,
+)
 from aerospatial_tools.visual_inertial import _transform
 from .callback_alignment import OffsetReport, OffsetTracker
 from .consumer_fusion import MAX_AGE_NS, SECOND, ConsumerFusion, ConsumerPose, Telemetry, _clock, _real, _wrap
@@ -27,6 +30,13 @@ class PassiveFrameResult:
     visual_quality: dict | None = None
 
 
+def _quality(relative):
+    return {name: getattr(relative, name) for name in
+            ("status", "reason", "candidate_tracks", "inliers", "inlier_fraction", "occupied_cells",
+             "tracking_fraction", "median_parallax_px", "median_reprojection_px", "tracker",
+             "shutter_state", "shutter_residual_px", "metric_reason", "scale_provenance")}
+
+
 class PassiveCameraEngine:
     """One bounded visual pair, bounded callback histories, and no actuators.
 
@@ -45,7 +55,6 @@ class PassiveCameraEngine:
         self.fusion = fusion
         self.timing = OffsetTracker()
         self.documented_global_shutter = documented_global_shutter
-        self._epoch = None
         self._last_frame_pose = None
         self.enroll_visual_anchor(world_from_camera)
         self._heading = None
@@ -61,7 +70,6 @@ class PassiveCameraEngine:
         self.timing.reset()
         self._heading = self._frame = None
         self._last_frame_pose = None
-        self._epoch = epoch
         self._anchored = False
 
     def telemetry(self, value, now_ns):
@@ -84,28 +92,56 @@ class PassiveCameraEngine:
                                       self.timing.estimate(previous[0]))
         pose = self.fusion.snapshot(receipt_ns)
         alignment = self.timing.estimate(receipt_ns)
+        def failure(relative):
+            return PassiveFrameResult(receipt_ns, pose, relative.status, alignment,
+                                      visual_quality=_quality(relative))
+        if deadline_ns is not None:
+            if type(deadline_ns) is not int:
+                return failure(AerialPair("invalid", "invalid-deadline"))
+            if perf_counter_ns() >= deadline_ns:
+                return failure(AerialPair("timeout", "deadline-before-observation"))
+        epoch = self.fusion.source_epoch
+        if readout is not None:
+            if not isinstance(readout, ReadoutConstraint) or type(readout.epoch) is not int:
+                return failure(AerialPair("invalid", "invalid-readout"))
+            if readout.epoch != epoch:
+                return failure(AerialPair("disconnected", "readout-epoch-changed",
+                                         shutter_state="disconnected"))
+            if self.documented_global_shutter:
+                return failure(AerialPair("invalid", "conflicting-shutter-declarations"))
+        if ground is not None and not isinstance(ground, GroundConstraint):
+            return failure(AerialPair("invalid", "invalid-ground-observation"))
         try:
             image = np.asarray(image)
-        except (ValueError,TypeError):
-            return PassiveFrameResult(receipt_ns,pose,"invalid",alignment)
+        except (ValueError, TypeError):
+            return failure(AerialPair("invalid", "invalid-decoded-image"))
         if (image.dtype != np.uint8 or image.ndim not in (2, 3) or
-                (image.ndim == 3 and image.shape[2] not in (3, 4))
-                or min(image.shape[:2]) < 16 or math.prod(image.shape[:2]) > 4096*2160):
-            return PassiveFrameResult(receipt_ns, pose, "invalid", alignment)
-        self._frame = receipt_ns, image.copy(), readout, ground
-        self._last_frame_pose = pose
+                (image.ndim == 3 and image.shape[2] not in (3, 4)) or min(image.shape[:2]) < 16):
+            return failure(AerialPair("invalid", "invalid-decoded-image"))
+        if math.prod(image.shape[:2]) > 4096 * 2160:
+            return failure(AerialPair("resource-limit", "decoded-pixel-budget"))
+        stored_image = image.copy()
+        if deadline_ns is not None and perf_counter_ns() >= deadline_ns:
+            return failure(AerialPair("timeout", "deadline-after-image-copy"))
         if previous is None:
+            self._frame = receipt_ns, stored_image, readout, ground, epoch
+            self._last_frame_pose = pose
             return PassiveFrameResult(receipt_ns, pose, "initial", alignment)
-        started, before, old_readout, old_ground = previous
-        epoch=self._epoch if self._epoch is not None else getattr(readout,"epoch",0)
-        relative = estimate_aerial_pair(before,image,self.intrinsics,started,receipt_ns,
-            first_epoch=getattr(old_readout,"epoch",epoch),second_epoch=getattr(readout,"epoch",epoch),
-            deadline_ns=deadline_ns,first_readout=old_readout,second_readout=readout,
-            first_ground=old_ground,second_ground=ground,documented_global_shutter=self.documented_global_shutter)
-        quality = {name:getattr(relative,name) for name in
-                   ("status","reason","candidate_tracks","inliers","inlier_fraction","occupied_cells",
-                    "tracking_fraction","median_parallax_px","median_reprojection_px","tracker",
-                    "shutter_state","shutter_residual_px","metric_reason","scale_provenance")}
+        started, before, old_readout, old_ground, old_epoch = previous
+        # A missing prior/present height forbids metric scale for this
+        # pair, but must not stall optical tracking or re-enrollment.
+        both_have_ground = old_ground is not None and ground is not None
+        relative = estimate_aerial_pair(
+            before, stored_image, self.intrinsics, started, receipt_ns,
+            first_epoch=old_epoch, second_epoch=epoch, deadline_ns=deadline_ns,
+            first_readout=old_readout, second_readout=readout,
+            first_ground=old_ground if both_have_ground else None,
+            second_ground=ground if both_have_ground else None, documented_global_shutter=self.documented_global_shutter)
+        if relative.status in ("timeout", "invalid", "resource-limit"):
+            return failure(relative)
+        self._frame = receipt_ns, stored_image, readout, ground, epoch
+        self._last_frame_pose = pose
+        quality = _quality(relative)
         state = dict(translation_direction=relative.translation_direction,
                      visual_translation_m=relative.translation_m,
                      scale_provenance=relative.scale_provenance if relative.translation_m is not None else "telemetry-only",

@@ -77,6 +77,7 @@ class AerialFrontendTests(unittest.TestCase):
         oversized=np.empty((2161,4096),dtype=np.uint8)
         self.assertEqual(estimate_aerial_pair(oversized,oversized,k,*norm).status,"resource-limit")
         self.assertEqual(estimate_aerial_pair(a,b[:-1],k,*norm).status,"disconnected")
+        self._assert_passive_epoch_and_timeout_reject_without_advancing_frontier()
 
     def test_passive_path_exports_observability_with_calibrated_ground_only(self):
         from aerospatial_tools.Observation.consumer_camera import PassiveCameraEngine
@@ -107,3 +108,41 @@ class AerialFrontendTests(unittest.TestCase):
         self.assertLessEqual(np.linalg.norm(np.asarray(result.visual_translation_m)-delta),.15)
         self.assertGreaterEqual(result.visual_quality["inliers"],25)
         self.assertEqual(configured.frame(b,t1,ground=g1).visual,"stale")
+        sequence = PassiveCameraEngine(k, ConsumerFusion(t0, epoch=1), mount, np.eye(4),
+                                       documented_global_shutter=True)
+        sequence.frame(a, t0)
+        handoff = sequence.frame(a, t1, ground=GroundConstraint(
+            GroundHeight(5., .01, 1.05, datum, plane_certified=True), first, .0002, t1))
+        self.assertIsNone(handoff.visual_translation_m)
+        self.assertNotEqual(handoff.visual, "invalid")
+        t2 = t1 + 50_000_000
+        recovered = sequence.frame(b, t2, ground=GroundConstraint(
+            GroundHeight(5.+delta[2], .01, 1.10, datum, plane_certified=True), second, .0002, t2))
+        self.assertEqual(recovered.scale_provenance, "surveyed-ground-height")
+
+
+    def _assert_passive_epoch_and_timeout_reject_without_advancing_frontier(self):
+        from aerospatial_tools.Observation.consumer_camera import PassiveCameraEngine
+        from aerospatial_tools.Observation.consumer_fusion import ConsumerFusion
+        from aerospatial_tools.Observation.moving_mount import MovingMount
+        from aerospatial_tools.VisualFrontend.aerial_frontend import ReadoutConstraint
+
+        a, b, k, _, _ = fixture()
+        t0, t1, t2 = 1_000_000_000, 1_050_000_000, 1_100_000_000
+        mount = MovingMount(epoch=1, body_from_mount=np.eye(4),
+                            mount_from_camera=np.eye(4), fixed=True)
+        engine = PassiveCameraEngine(k, ConsumerFusion(t0, epoch=1), mount, np.eye(4))
+        expired = time.perf_counter_ns() - 1
+        self.assertEqual(engine.frame(a, t0, deadline_ns=expired).visual, "timeout")
+        self.assertEqual(engine.frame(a, t0).visual, "initial")
+        self.assertEqual(engine.frame(b, t1, deadline_ns=expired).visual, "timeout")
+        self.assertEqual(engine.frame(b, t1).visual_quality["status"], "relative")
+        engine.disconnect(2, t2)
+        engine.enroll_visual_anchor(np.eye(4))
+        delayed = ReadoutConstraint(None, (), t2, 1, 0., 1., .5)
+        fault = engine.frame(a, t2, readout=delayed)
+        self.assertEqual(fault.visual, "disconnected")
+        self.assertEqual(fault.visual_quality["reason"], "readout-epoch-changed")
+        self.assertIsNone(fault.visual_translation_m)
+        self.assertEqual(engine.frame(a, t2).visual, "initial")
+        self.assertEqual(engine.frame(b, t2 + 50_000_000).visual_quality["status"], "relative")

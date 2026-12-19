@@ -121,6 +121,11 @@ class ConsumerFusion:
         self._last_good_receipt = None
         self._last_visual_ns = None
 
+    @property
+    def source_epoch(self):
+        """Return the active observation epoch for passive sensor admission."""
+        return self._epoch
+
     def _predict(self, at_ns):
         if not _clock(at_ns) or at_ns < self._time:
             raise ValueError("estimate clock regressed")
