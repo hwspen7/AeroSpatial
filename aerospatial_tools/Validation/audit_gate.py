@@ -245,11 +245,20 @@ def main(argv=None):
     commands.add_parser("core-only-package", help="Run isolated portable Swift SDK host")
     commands.add_parser("governance-inventory")
     commands.add_parser("app-retention", help="Verify app recording retention and recovery")
+    reproducibility=commands.add_parser("dependency-reproducibility",help="Clean hash-only dependency installation")
+    reproducibility.add_argument("--profile",choices=("runtime","cuda"),default="runtime")
+    reproducibility.add_argument("--output",type=Path)
     args = parser.parse_args(argv)
     checkout = Path.cwd()
     if not (checkout / "ToolkitTests").is_dir() or not (checkout / "Kernel" / "CMakeLists.txt").is_file():
         parser.error("run the gate from the root of a source checkout")
     sys.path.insert(0, str(checkout))
+    if args.command == "dependency-reproducibility":
+        script=runpy.run_path(str(checkout/"Scripts/Dependencies/verify.py"))
+        options=["--profile",args.profile]
+        if args.output is not None:
+            options.extend(("--output",str(args.output)))
+        return script["main"](options)
     if args.command == "governance-inventory":
         from aerospatial_tools.Governance.inventory import verify
         receipt = verify(checkout)

@@ -85,16 +85,16 @@ jobs:
       OLD_PIN: ${{ inputs[matrix.old_digest] }}
       NEW_PIN: ${{ inputs[matrix.new_digest] }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ env.CANDIDATE_REVISION }}
           persist-credentials: false
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ env.BASELINE_REVISION }}
           path: legacy-source
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.11'
       - name: Exercise release tools on each packaging runner
@@ -220,7 +220,7 @@ jobs:
               --new "$new_tag" "$CANDIDATE_REVISION" "$new_pin" 6 | tee "$out/installation-lifecycle.json"
           fi
       - name: Upload verified inputs or public download evidence
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: sdk-release-evidence-${{ matrix.runner }}-${{ env.CANDIDATE_REVISION }}
           path: ${{ runner.temp }}/sdk-release-output
@@ -237,14 +237,14 @@ jobs:
       BASELINE_REVISION: a0929f934da5e2a516437254f87556d68eeb62e2
       CANDIDATE_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ env.CANDIDATE_REVISION }}
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.11'
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           pattern: sdk-release-evidence-*
           path: evidence
@@ -261,7 +261,7 @@ jobs:
           python -m aerospatial_tools.Validation.audit_gate distributed-language-matrix evidence \
             --legacy-revision "$BASELINE_REVISION" --current-revision "$CANDIDATE_REVISION" \
             | tee local-language-matrix-receipt.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: sdk-target-support-${{ env.CANDIDATE_REVISION }}
           path: |
@@ -285,11 +285,11 @@ jobs:
       CANDIDATE_REVISION: ${{ github.sha }}
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ env.CANDIDATE_REVISION }}
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.11'
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
@@ -329,7 +329,7 @@ jobs:
           python -m aerospatial_tools.Validation.audit_gate signed-release evidence signed \
             --legacy-revision "$BASELINE_REVISION" --current-revision "$CANDIDATE_REVISION" \
             --trusted-root "$RUNNER_TEMP/trusted-root.jsonl" | tee signed/signature-verification.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: sdk-signed-release-evidence-${{ env.CANDIDATE_REVISION }}
           path: signed
@@ -345,14 +345,14 @@ jobs:
       BASELINE_REVISION: a0929f934da5e2a516437254f87556d68eeb62e2
       CANDIDATE_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ env.CANDIDATE_REVISION }}
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.11'
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: sdk-release-evidence-windows-latest-${{ env.CANDIDATE_REVISION }}
           path: ${{ runner.temp }}/pinned-sdk-input
@@ -363,7 +363,7 @@ jobs:
             "$env:RUNNER_TEMP/pinned-sdk-input" `
             --current-revision "$env:CANDIDATE_REVISION" --legacy-revision "$env:BASELINE_REVISION" `
             --output "$env:RUNNER_TEMP/windows-servercore-evidence.json"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: sdk-windows-servercore-evidence-${{ env.CANDIDATE_REVISION }}
           path: ${{ runner.temp }}/windows-servercore-evidence.json
