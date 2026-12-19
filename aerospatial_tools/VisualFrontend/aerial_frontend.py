@@ -174,7 +174,29 @@ def _rotation_fit(first, second, x, y, k, shape):
     return r,count,cells,good,float(np.median(pixel_error[mask])) if count else None
 
 
-def _relative(first,second,k,shape,geometry_match,shutter_matches):
+def _same_patches(a,b,u,v):
+    """Check proposed LK feature identities without reusing flow confidence."""
+    orb=cv2.ORB_create(nfeatures=MAX_FEATURES,nlevels=1)
+    def descriptors(img,uv):
+        features=[cv2.KeyPoint(float(x),float(y),31,class_id=i) for i,(x,y) in enumerate(uv)]
+        return orb.compute(img,features)
+    left,d0=descriptors(a,u)
+    right,d1=descriptors(b,v)
+    result=np.zeros(len(u),dtype=bool)
+    if d0 is None or d1 is None or min(len(d0),len(d1))<2:
+        return result
+    matches=cv2.BFMatcher(cv2.NORM_HAMMING)
+    def unique(x,y):
+        return {p[0].queryIdx:p[0].trainIdx for p in matches.knnMatch(x,y,k=2)
+                if len(p)==2 and p[0].distance<.72*p[1].distance}
+    direct,reverse=unique(d0,d1),unique(d1,d0)
+    for i,j in direct.items():
+        if reverse.get(j)==i and left[i].class_id==right[j].class_id:
+            result[left[i].class_id]=True
+    return result
+
+
+def _relative(first,second,k,shape,geometry_match,shutter_matches,verify_patches):
     x,y=_rays(first,k),_rays(second,k)
     rotation,best_count,best_cells,rotation_ok,err=_rotation_fit(first,second,x,y,k,shape)
     base = dict(candidate_tracks=len(first), inliers=best_count, occupied_cells=best_cells,
@@ -237,7 +259,8 @@ def _relative(first,second,k,shape,geometry_match,shutter_matches):
         refined,_=cv2.findHomography(first[held],second[held],0)
         projection=cv2.perspectiveTransform(first[mask,None,:],refined if refined is not None else homography)[:,0]
         explain=np.linalg.norm(projection-second[mask],axis=1)<MIN_PARALLAX_PX
-        if planar>=PLANAR_SUPPORT*count or np.count_nonzero(explain)>=PLANAR_SUPPORT*count:
+        independent=np.count_nonzero((~explain)&verify_patches()[mask])
+        if planar>=PLANAR_SUPPORT*count or independent<(1-PLANAR_SUPPORT)*count:
             return AerialPair("planar","unconstrained-homography",**quality)
     if px<MIN_PARALLAX_PX:
         return AerialPair("low-parallax","translation-below-pixel-observability",**quality)
@@ -329,6 +352,7 @@ def estimate_aerial_pair(previous,current,intrinsics,prior_receipt_ns,receipt_ns
             return AerialPair("timeout","deadline-after-tracking")
         if len(u)<MIN_INLIERS:
             continue
+        original_u,original_v=u,v
         quality="documented-global" if documented_global_shutter else "uncharacterized"
         bound=None
         if first_readout is not None or second_readout is not None:
@@ -340,7 +364,8 @@ def estimate_aerial_pair(previous,current,intrinsics,prior_receipt_ns,receipt_ns
                 return AerialPair("readout-degraded","readout-"+quality,candidate_tracks=len(u),
                                   shutter_state=quality,shutter_residual_px=bound,tracker=name)
         try:
-            candidate=_relative(u,v,k,a.shape,ground,quality in ("documented-global","corrected"))
+            candidate=_relative(u,v,k,a.shape,ground,quality in ("documented-global","corrected"),
+                                 lambda: _same_patches(a,b,original_u,original_v))
         except (cv2.error, np.linalg.LinAlgError, ValueError, TypeError):
             continue
         if expired():
