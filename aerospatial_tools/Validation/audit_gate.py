@@ -258,6 +258,13 @@ def main(argv=None):
     commands.add_parser("windows-checks-isolation", help="Run concurrent PowerShell validation workspaces")
     commands.add_parser("documented-editable-install")
     commands.add_parser("documented-quickstart")
+    power_loss = commands.add_parser("power-loss-restart", help="Verify independent controlled power-loss evidence")
+    power_loss.add_argument("--report", type=Path, required=True)
+    power_loss.add_argument("--instrument", type=Path, required=True)
+    power_loss.add_argument("--commit", required=True)
+    power_loss.add_argument("--review", type=Path)
+    power_loss.add_argument("--trust-store", type=Path)
+    power_loss.add_argument("--rehearsal", action="store_true")
     args = parser.parse_args(argv)
     checkout = Path.cwd()
     if not (checkout / "ToolkitTests").is_dir() or not (checkout / "Kernel" / "CMakeLists.txt").is_file():
@@ -287,6 +294,17 @@ def main(argv=None):
         print(json.dumps(receipt, sort_keys=True))
         return 0 if receipt["passed"] else 1
 
+    if args.command == "power-loss-restart":
+        from aerospatial_tools.Devices.power_loss_restart import inspect_capture
+
+        try:
+            result = inspect_capture(args.report, args.instrument, commit=args.commit,
+                                     review=args.review, trust=args.trust_store, rehearsal=args.rehearsal)
+        except (ValueError, TypeError, OSError) as error:
+            print(json.dumps(dict(passed=False, hardware_attested=False, error=str(error)), sort_keys=True))
+            return 1
+        print(json.dumps(result, sort_keys=True))
+        return 0 if result["passed"] else 1
     if args.command == "governance-inventory":
         from aerospatial_tools.Governance.inventory import verify
         receipt = verify(checkout)
