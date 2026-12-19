@@ -72,33 +72,72 @@ class PoseGraph:
         if len(accessible) != len(names):
             raise ValueError('disconnected pose graph')
         estimate = np.asarray([self.nodes[name][0] + self.nodes[name][1] for name in names], dtype=float)
+        indices = {name: i for i, name in enumerate(names)}
+        first, second = (np.asarray([indices[getattr(e, key)] for e in self.edges])
+                         for key in ('first', 'second'))
+        offsets = np.asarray([e.translation_first_m for e in self.edges])
+        angles = R.from_rotvec(np.asarray([e.rotation_first_to_second for e in self.edges])).inv()
+        position_sigma = np.asarray([e.translation_std_m for e in self.edges])
+        rotation_sigma = np.asarray([e.rotation_std_radians for e in self.edges])
+
         def residual(flat):
             all_poses = np.concatenate([estimate[:1], flat.reshape(-1, 6)], axis=0)
-            poses = {name: (p[:3], R.from_rotvec(p[3:])) for name, p in zip(names, all_poses)}
-            values = []
-            for edge in self.edges:
-                ti, ri = poses[edge.first]
-                tj, rj = poses[edge.second]
-                predicted_t = ri.inv().apply(tj - ti)
-                predicted_r = ri.inv() * rj
-                error_r = (R.from_rotvec(edge.rotation_first_to_second).inv() * predicted_r).as_rotvec()
-                values.extend((predicted_t - edge.translation_first_m) / edge.translation_std_m)
-                values.extend(error_r / edge.rotation_std_radians)
-            return np.asarray(values)
+            points = all_poses[:, :3]
+            rotations = R.from_rotvec(all_poses[:, 3:])
+            inverse = rotations[first].inv()
+            xyz = (inverse.apply(points[second] - points[first]) - offsets) / position_sigma[:, None]
+            rotation = (angles * inverse * rotations[second]).as_rotvec() / rotation_sigma[:, None]
+            return np.column_stack((xyz, rotation)).ravel()
+
+        def robust_cost(x):
+            residuals = np.abs(residual(x))
+            clipped = np.minimum(residuals, huber_scale)
+            return float(np.sum(clipped**2 + 2*clipped*(residuals-clipped)))
+
         sparsity = None
+        trust_options = {}
+        original = estimate[1:].ravel()
+        start = original
         if len(names) > 12:
-            from scipy.sparse import lil_matrix
-            offsets = {name: (i-1)*6 for i, name in enumerate(names)}
+            from scipy.sparse import coo_matrix, lil_matrix
+            from scipy.sparse.linalg import lsmr
+
             sparsity = lil_matrix((6*len(self.edges), 6*(len(names)-1)), dtype=int)
-            for i, edge in enumerate(self.edges):
-                for name in (edge.first, edge.second):
-                    col = offsets[name]
-                    if col >= 0:
-                        sparsity[6*i:6*i+6, col:col+6] = 1
+            for i, (a, b) in enumerate(zip(first, second)):
+                for j in (a, b):
+                    if j:
+                        sparsity[6*i:6*i+6, 6*(j-1):6*j] = 1
             sparsity = sparsity.tocsr()
-        opt = least_squares(residual, estimate[1:].ravel(), loss='huber', f_scale=huber_scale,
-                            max_nfev=maximum_iterations, jac_sparsity=sparsity)
+            # In world coordinates, fixed rotations reduce translation to one
+            # weighted graph incidence matrix shared by all three coordinates.
+            rows = np.arange(len(first))
+            left, right = first != 0, second != 0
+            matrix = coo_matrix((
+                np.r_[-1/position_sigma[left], 1/position_sigma[right]],
+                (np.r_[rows[left], rows[right]], np.r_[first[left]-1, second[right]-1])),
+                shape=(len(rows), len(names)-1)).tocsr()
+            world_delta = R.from_rotvec(estimate[first, 3:]).apply(offsets)
+            world_delta[~left] += estimate[0, :3]
+            world_delta[~right] -= estimate[0, :3]
+            target = world_delta / position_sigma[:, None]
+            warm = estimate[1:].copy()
+            for col in range(3):
+                warm[:, col] = lsmr(matrix, target[:, col])[0]
+
+            warm = warm.ravel()
+            if np.isfinite(warm).all() and robust_cost(warm) < robust_cost(start):
+                start = warm
+            # Avoid terminating the inner solve before the nonlinear
+            # convergence checks near a weakly observable trajectory.
+            eps = np.finfo(float).eps
+            trust_options = dict(atol=eps, btol=eps)
+        opt = least_squares(residual, start, loss='huber', f_scale=huber_scale,
+                            max_nfev=maximum_iterations, jac_sparsity=sparsity,
+                            x_scale='jac', tr_options=trust_options)
         x = np.concatenate([estimate[:1], opt.x.reshape(-1, 6)], axis=0)
         final = {name: (tuple(p[:3]), tuple(p[3:])) for name, p in zip(names, x)}
-        return GraphSolution(final, float(np.sqrt(np.mean(residual(opt.x)**2))),
-                             int(opt.nfev), bool(opt.success))
+        rms = float(np.sqrt(np.mean(residual(opt.x)**2)))
+        before, after = robust_cost(original), robust_cost(opt.x)
+        return GraphSolution(final, rms, int(opt.nfev),
+                             bool(opt.success and math.isfinite(rms)
+                                  and math.isfinite(before) and math.isfinite(after) and after <= before))
