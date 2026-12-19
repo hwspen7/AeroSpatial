@@ -892,3 +892,25 @@ Exercise invalid, stale, oversized, dropped and timed-out operations.
 Record the elapsed warm end-to-end pose percentiles against the frozen
 budget. Opt-in sensor availability does not manufacture depth, raw IMU
 or exposure clocks on consumer DJI paths.
+
+### Installed depth map journal
+
+The installed depth route initially used SQLite's rollback journal,
+which rewrites database pages and synchronizes the rollback journal,
+database, and where required journal metadata in the observation
+transaction. A hosted qualification rejected the frozen latency gate.
+As with the existing durable pose writer, select SQLite's write-ahead
+journal with FULL synchronous acknowledgement on the installed depth
+route. Its append-and-sync path avoids those ordered rollback-journal
+updates on every pose while preserving durability before acknowledgement.
+Keep the existing MetricMap default for other callers. The alternative
+of NORMAL synchronization could acknowledge an update that vanishes
+after power loss, and is not selected. The legacy rollback path remains
+useful when the caller manages a single-file lifecycle without a WAL.
+
+The existing automatic checkpoint policy and 150 ms acceptance limit
+are unchanged. Record exact map/pose recovery after abrupt worker
+termination and refuse startup when either journal policy cannot be
+established. A live local map consists of its SQLite file and its
+companion journal files; use the package map operation for a live
+logical snapshot, not a file copy while the writer is active.
