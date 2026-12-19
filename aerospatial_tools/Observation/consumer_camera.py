@@ -94,7 +94,9 @@ class PassiveCameraEngine:
 
         # Compare angular change on the common world vertical, removing
         # measured mount rotation whenever a fresh bracket is available.
-        delay = round(self.fusion.model.delay_s*SECOND)
+        m = self.fusion.model
+        heading_delay, heading_delay_sigma = m.heading_delay or (m.delay_s, m.delay_sigma_s)
+        delay = round(heading_delay*SECOND)
         previous_offset = alignment.offset_ns or 0
         source_now = receipt_ns-delay-previous_offset
         source_before = started-delay-previous_offset
@@ -115,7 +117,7 @@ class PassiveCameraEngine:
             return PassiveFrameResult(receipt_ns, pose, "mount-"+body.reason, alignment,
                                       translation_direction=direction)
         # Projection of timing error into heading uses the measured motion.
-        uncertainty = math.hypot(body.sigma_rad, rate*alignment.sigma_ns/SECOND)
+        uncertainty = math.hypot(body.sigma_rad, rate*alignment.sigma_ns/SECOND, rate*heading_delay_sigma)
         result = self.fusion.observe_visual_heading(body.heading_rad, uncertainty, inferred_ns, receipt_ns)
         return PassiveFrameResult(receipt_ns, result.pose, result.reason, alignment,
                                   result.pose.heading_rad if result.used else None, direction)
