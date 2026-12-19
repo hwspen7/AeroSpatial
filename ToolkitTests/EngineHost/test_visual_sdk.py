@@ -118,7 +118,9 @@ class VisualSDKTests(unittest.TestCase):
                             data = struct.pack("<I", len(encoded)) + encoded + gray.tobytes() + np.roll(gray,-10,axis=1).tobytes()
                         else:
                             data = payload(meta, gray, self.depth)
-                        reply = worker.dispatch(2, data)
+                        with patch.object(worker.loop.map, "_scene",
+                                          side_effect=AssertionError("pose replies must not render the whole map")):
+                            reply = worker.dispatch(2, data)
                         self.assertEqual(reply["bundle_adjusted"], bool(frame))
                         self.assertAlmostEqual(reply["position_m"][0], frame*4/210, delta=.02)
                         self.assertEqual(reply["map_keyframe"], not frame)

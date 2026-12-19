@@ -55,7 +55,7 @@ class LoopMappingSession:
                                expected_revision=expected_revision, deadline_ns=deadline_ns)
 
     def observe(self, image, metric, odometry=None, *, expected_revision,
-                now_ns=None, deadline_ns=None):
+                now_ns=None, deadline_ns=None, include_scene=True):
         if (not isinstance(image, PlaceFrame) or not isinstance(metric, LoopFrame)
                 or image.frame_id != metric.frame_id or image.receipt_ns != metric.receipt_ns
                 or image.calibration_id != self.map.calibration_id):
@@ -67,7 +67,7 @@ class LoopMappingSession:
         if result.status in ("invalid", "stale", "disconnected", "resource-limit"):
             raise ValueError(f"place admission refused: {result.reason}")
         scene = self.map.append(metric, odometry, epoch=image.epoch, expected_revision=expected_revision,
-                                deadline_ns=deadline_ns)
+                                deadline_ns=deadline_ns, include_scene=include_scene)
         # No expensive image operation remains after the frame is committed.
         # A timeout or failed pose generation above never populates the index.
         enrolled = self.places.commit(transaction)
@@ -92,7 +92,7 @@ class LoopMappingSession:
                           evidence.capture_time_uncertainty_ms, verification=verification)
         try:
             updated = self.map.accept(proof, epoch=image.epoch, expected_revision=scene["revision"],
-                                      deadline_ns=deadline_ns)
+                                      deadline_ns=deadline_ns, include_scene=include_scene)
         except TimeoutError:
             return LoopObservation(scene, result, "timeout", "metric-generation-deadline")
         except ValueError as exc:

@@ -223,9 +223,10 @@ class GlobalLoopMap:
     def snapshot(self):
         return self._scene(self._read())
 
-    def _write(self, change, epoch, expected_revision, deadline_ns):
+    def _write(self, change, epoch, expected_revision, deadline_ns, *, include_scene=True):
         _deadline(deadline_ns)
-        if not _integer(expected_revision) or (epoch is not None and not _integer(epoch)):
+        if (not _integer(expected_revision) or (epoch is not None and not _integer(epoch))
+                or type(include_scene) is not bool):
             raise ValueError('invalid graph epoch or revision')
         # Work against a single durable revision, but keep the writer lock
         # out of the nonlinear solve. An intervening writer wins cleanly.
@@ -239,7 +240,8 @@ class GlobalLoopMap:
         _deadline(deadline_ns)
         payload = _json(s)
         # Normalize the returned scene to precisely the persisted types.
-        result = self._scene(json.loads(payload))
+        result = (self._scene(json.loads(payload)) if include_scene else
+                  dict(revision=s["revision"], epoch=s["epoch"]))
         _deadline(deadline_ns)
         with self.db:
             self.db.execute('BEGIN IMMEDIATE')
@@ -258,7 +260,7 @@ class GlobalLoopMap:
             s['epoch'] = new_epoch
         return self._write(change, None, expected_revision, deadline_ns)
 
-    def append(self, frame, odometry=None, *, epoch, expected_revision, deadline_ns=None):
+    def append(self, frame, odometry=None, *, epoch, expected_revision, deadline_ns=None, include_scene=True):
         if not _integer(epoch):
             raise ValueError('invalid epoch')
         def change(s):
@@ -293,7 +295,7 @@ class GlobalLoopMap:
             _project(s['accumulators'], local, published)
             s['observations'] += len(local)
             s['latest_receipt'] = frame.receipt_ns
-        return self._write(change, epoch, expected_revision, deadline_ns)
+        return self._write(change, epoch, expected_revision, deadline_ns, include_scene=include_scene)
 
     def _check_proof(self, s, proof):
         if (not isinstance(proof, LoopProof) or proof.calibration_id != self.calibration_id
@@ -356,7 +358,7 @@ class GlobalLoopMap:
             _project(sums, f['landmarks'], poses[f['frame_id']])
         s['trajectory'], s['accumulators'] = poses, sums
 
-    def accept(self, proof, *, epoch, expected_revision, deadline_ns=None):
+    def accept(self, proof, *, epoch, expected_revision, deadline_ns=None, include_scene=True):
         if not _integer(epoch):
             raise ValueError('invalid epoch')
         def change(s):
@@ -372,7 +374,7 @@ class GlobalLoopMap:
                                                 accepted_revision=s['revision']+1, contradiction=None)
             s['latest_receipt'] = proof.receipt_ns
             self._solve(s, deadline_ns)
-        return self._write(change, epoch, expected_revision, deadline_ns)
+        return self._write(change, epoch, expected_revision, deadline_ns, include_scene=include_scene)
 
     def revoke(self, edge_id, contradiction, *, epoch, expected_revision, deadline_ns=None):
         if not _integer(epoch):

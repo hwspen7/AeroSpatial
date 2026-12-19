@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from importlib import import_module
 from dataclasses import asdict
 import json
 import math
@@ -133,6 +134,13 @@ class VisualSession:
                 epoch=values["mount"]["epoch"], model=model), mount,
                                                values["world_from_camera"], place_calibration_id=rig)
         elif mode.endswith("-imu"):
+            # Resolve production solver and its numerical backend during
+            # establishment, not inside an admitted image deadline.
+            for module in ("aerospatial_tools.Reconstruction.camera_replay",
+                           "aerospatial_tools.Reconstruction.incremental_vio",
+                           "aerospatial_tools.Reconstruction.stereo_depth",
+                           "aerospatial_tools.Integration.landmark_search"):
+                import_module(module)
             from aerospatial_tools.Tracking.loop_session import LoopMappingSession
             from aerospatial_tools.Mapping.visual_inertial import _transform, _vector
             imu_fields = {"initial_body", "initial_velocity", "initial_bias"}
@@ -146,6 +154,7 @@ class VisualSession:
                 raise RequestError("invalid", "invalid or unexpected calibrated stereo baseline")
             self.loop = LoopMappingSession(self.database, rig, rig, max_frames=frames, max_landmarks=points)
             snapshot = self.loop.snapshot()
+            self.graph_revision, self.graph_epoch = snapshot["revision"], snapshot["epoch"]
             self.count = len(snapshot["trajectory"])
             self.reopened = bool(self.count)
         else:
@@ -250,7 +259,6 @@ class VisualSession:
         else:
             trial = IncrementalVIO(self.intrinsics, current, *self.initial, tracks, stereo_baseline_m=self.baseline)
             pose, evidence = np.eye(4), None
-        snapshot = self.loop.snapshot()
         frame_id = str(stamp)
         keyframe = self.last_keyframe_ns is None or stamp - self.last_keyframe_ns >= SECOND
         if self.count:
@@ -270,18 +278,19 @@ class VisualSession:
             # Private frame keys do not assert a descriptor match. The production
             # place validator establishes independent metric constraints.
             positions = {f"{frame_id}:{index}": tuple(point) for index, point in enumerate(xyz)}
-            place = PlaceFrame(frame_id, self.count, snapshot["epoch"], stamp, self.rig, gray,
+            place = PlaceFrame(frame_id, self.count, self.graph_epoch, stamp, self.rig, gray,
                                np.array([[fx, 0., cx], [0., fy, cy], [0., 0., 1.]]), depth,
                                current.uncertainty_ns / 1e6, .08, .025)
             observation = self.loop.observe(place, LoopFrame(frame_id, stamp, positions), edge,
-                                            expected_revision=snapshot["revision"], now_ns=stamp,
-                                            deadline_ns=deadline_ns)
+                                            expected_revision=self.graph_revision, now_ns=stamp,
+                                            deadline_ns=deadline_ns, include_scene=False)
             scene, closure = observation.scene, observation.closure_status
             self.last_keyframe_ns = stamp
         else:
-            scene = self.loop.map.append(LoopFrame(frame_id, stamp, {}), edge, epoch=snapshot["epoch"],
-                                         expected_revision=snapshot["revision"], deadline_ns=deadline_ns)
+            scene = self.loop.map.append(LoopFrame(frame_id, stamp, {}), edge, epoch=self.graph_epoch,
+                                         expected_revision=self.graph_revision, deadline_ns=deadline_ns, include_scene=False)
             closure = "not-keyframe"
+        self.graph_revision = scene["revision"]
         self.vio, self.last_pose = trial, pose.copy()
         self.count, self.last_stamp = self.count+1, stamp
         return dict(state="tracking" if evidence is not None else "initial", frame="first-camera-meters",

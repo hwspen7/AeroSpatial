@@ -18,7 +18,9 @@ cc -std=c11 -O2 -I PACKAGE/include PACKAGE/share/aerospatial/host.c \
 ```
 
 For each admitted observation the production engine processes data and
-updates the live pose and associated map before replying. A call is
+updates the live pose and associated map before replying. Pose acknowledgements
+carry the committed revision without materializing the entire scene; hosts
+request the full scene independently. A call is
 synchronous and single-owner; use a dedicated host worker thread if the
 application must retain UI responsiveness. Configuration and map traffic
 have separate deadlines from the frame path. On an IPC timeout, the
