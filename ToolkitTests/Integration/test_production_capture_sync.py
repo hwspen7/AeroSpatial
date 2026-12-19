@@ -17,6 +17,10 @@ class ProductionCaptureSyncTests(unittest.TestCase):
         self.addCleanup(area.cleanup)
         self.root=Path(area.name)
         self.state=self.root/'session.sqlite3'
+        self.inbox=self.root/'inbox'
+        self.trust=self.root/'trust'
+        self.inbox.mkdir()
+        self.trust.mkdir()
         self.image=np.random.default_rng(23).integers(0,256,(128,192),np.uint8)
         self.eye=np.eye(4)
         self.times=100_000_001+100_000_000*np.arange(9)
@@ -56,7 +60,7 @@ class ProductionCaptureSyncTests(unittest.TestCase):
         else:
             tail=slice(-2,None) if truncated_imu else slice(None)
             archive.update(imu_ns=self.imu_times[tail],imu=self.imu[tail])
-        path=self.root/(name+'.npz')
+        path=self.inbox/(name+'.npz')
         np.savez(path,**archive)
         digest=sha256(path.read_bytes()).hexdigest()
         def proof(clock,sensor_times):
@@ -82,15 +86,67 @@ class ProductionCaptureSyncTests(unittest.TestCase):
         return record
 
     def save_proof(self,name,record):
-        (self.root/(name+'.clock.json')).write_text(json.dumps(record),encoding='utf-8')
+        (self.trust/(name+'.clock.json')).write_text(json.dumps(record),encoding='utf-8')
 
     def run_worker(self,requests,*extra,initial='initial',check=True):
-        cmd=[sys.executable,'-m','aerospatial_tools.camera_stream',str(self.root/(initial+'.npz')),
-             str(self.root),'--require-exposure-proof','--ready-event','--allow-explicit-reset',*map(str,extra)]
+        config=dict(schema='aerospatial.live-camera-source/1',capture_id='simulation-calibrated-rig',
+                    calibration='fixture-calibration',left_clock='left-clock',
+                    right_clock='right-clock' if initial.startswith('stereo') else None)
+        (self.trust/'source.json').write_text(json.dumps(config),encoding='utf-8')
+        cmd=[sys.executable,'-m','aerospatial_tools.camera_stream',str(self.inbox/(initial+'.npz')),
+             str(self.inbox),'--require-exposure-proof','--live-proof-directory',str(self.trust),
+             '--ready-event','--allow-explicit-reset',*map(str,extra)]
         process=subprocess.run(cmd,input=requests,text=True,capture_output=True,timeout=35,check=check)
         if not check:
             return process
         return list(map(json.loads,process.stdout.splitlines()))
+
+    def test_live_camera_and_replay_have_distinct_provenance(self):
+        inbox=self.root/'comparison-inbox'
+        trusted=self.root/'trusted-clock'
+        inbox.mkdir()
+        trusted.mkdir()
+        config=dict(schema='aerospatial.live-camera-source/1',capture_id='simulation-calibrated-rig',
+                    calibration='fixture-calibration',left_clock='left-clock',right_clock=None)
+        (trusted/'source.json').write_text(json.dumps(config),encoding='utf-8')
+        for name in ('initial','first','next'):
+            (self.inbox/(name+'.npz')).replace(inbox/(name+'.npz'))
+            (self.trust/(name+'.clock.json')).replace(inbox/(name+'.clock.json'))
+        argv=[sys.executable,'-m','aerospatial_tools.camera_stream',str(inbox/'initial.npz'),
+              str(inbox),'--ready-event']
+        def worker(*args,requests='first.npz\n'):
+            return subprocess.run([*argv,*map(str,args)],input=requests,text=True,capture_output=True,timeout=30)
+        replay=worker('--replay')
+        self.assertEqual(replay.returncode,0,replay.stderr)
+        events=list(map(json.loads,replay.stdout.splitlines()))
+        self.assertEqual(events[-1]['timing_provenance'],
+                         dict(mode='unverified-replay',exposure='unverified-archive-time',hardware_attested=False))
+        checked_replay=worker('--calibrated-replay')
+        self.assertEqual(checked_replay.returncode,0,checked_replay.stderr)
+        self.assertEqual(json.loads(checked_replay.stdout.splitlines()[-1])['timing_provenance']['mode'],'calibrated-replay')
+        missing=worker('--require-exposure-proof')
+        self.assertNotEqual(missing.returncode,0)
+        self.assertIn('--live-proof-directory',missing.stderr)
+        forged=worker('--live-proof-directory',trusted)
+        self.assertNotEqual(forged.returncode,0)  # Proof inside the inbox only.
+        (inbox/'initial.clock.json').replace(trusted/'initial.clock.json')
+        (inbox/'first.clock.json').replace(trusted/'first.clock.json')
+        valid=worker('--require-exposure-proof','--live-proof-directory',trusted,
+                     '--checkpoint',self.state,requests='first.npz\nnext.npz\n')
+        self.assertEqual(valid.returncode,0,valid.stderr)
+        ready,accepted,rejected=map(json.loads,valid.stdout.splitlines())
+        self.assertEqual([ready['status'],accepted['status'],rejected['status']],['ready','accepted','rejected'])
+        self.assertEqual(accepted['timing_provenance']['mode'],'verified-live-source')
+        self.assertEqual(accepted['timing_provenance']['exposure'],'calibrated-sensor-exposure')
+        self.assertEqual(accepted['capture_clock']['left']['maximum_uncertainty_ns'],50_000)
+        self.assertFalse(accepted['timing_provenance']['hardware_attested'])
+        replay_promotion=worker('--replay','--checkpoint',self.state)
+        self.assertNotEqual(replay_promotion.returncode,0)
+        self.assertIn('exposure-proof admission mode',replay_promotion.stderr)
+        (trusted/'source.json').write_text(json.dumps(config | {'left_clock':'not-enrolled'}),encoding='utf-8')
+        wrong=worker('--live-proof-directory',trusted,'--checkpoint',self.state)
+        self.assertNotEqual(wrong.returncode,0)
+        self.assertIn('enrolled exposure source',wrong.stderr)
 
     def test_production_worker_uses_calibrated_exposure_under_jitter_and_safe_reconnect(self):
         events=self.run_worker('first.npz\nfirst.npz\nfresh.npz\nnext.npz\nreset:reset.npz\nfresh.npz\n')
@@ -108,7 +164,7 @@ class ProductionCaptureSyncTests(unittest.TestCase):
     def test_missing_corrupt_or_contradictory_proof_preserves_durable_retry(self):
         base=self.make('first',[1,2])
         self.make('bad-holdout',[1,2])
-        proof=json.loads((self.root/'bad-holdout.clock.json').read_text())
+        proof=json.loads((self.trust/'bad-holdout.clock.json').read_text())
         proof['holdout'][0]['host_ns']=str(int(proof['holdout'][0]['host_ns'])+4_000_000)
         self.save_proof('bad-holdout',proof)
         bad_digest=self.make('bad-digest',[1,2])
@@ -124,11 +180,11 @@ class ProductionCaptureSyncTests(unittest.TestCase):
         receipt['source_kind']='host-receipt'
         self.save_proof('receipt',receipt)
         self.make('missing',[1,2])
-        (self.root/'missing.clock.json').unlink()
+        (self.trust/'missing.clock.json').unlink()
         self.make('too-large',[1,2])
-        (self.root/'too-large.clock.json').write_bytes(b'x'*(1024*1024+1))
+        (self.trust/'too-large.clock.json').write_bytes(b'x'*(1024*1024+1))
         noninteger=self.make('noninteger',[1,2])
-        noninteger_path=self.root/'noninteger.npz'
+        noninteger_path=self.inbox/'noninteger.npz'
         with np.load(noninteger_path,allow_pickle=False) as record:
             invalid_archive=dict(record)
         invalid_archive['exposure_ns']=np.array([np.inf,23.0])
@@ -147,8 +203,8 @@ class ProductionCaptureSyncTests(unittest.TestCase):
         resumed=self.run_worker('first.npz\nnext.npz\n','--checkpoint',self.state)
         self.assertEqual(resumed[0]['last_committed'],events[-1])
         self.assertEqual([x['status'] for x in resumed],['ready','rejected','accepted'])
-        legacy_run=subprocess.run([sys.executable,'-m','aerospatial_tools.camera_stream',str(self.root/'initial.npz'),
-                                   str(self.root),'--checkpoint',str(self.state),'--ready-event'],
+        legacy_run=subprocess.run([sys.executable,'-m','aerospatial_tools.camera_stream',str(self.inbox/'initial.npz'),
+                                   str(self.inbox),'--checkpoint',str(self.state),'--ready-event'],
                                   input='',capture_output=True,text=True,timeout=15)
         self.assertNotEqual(legacy_run.returncode,0)
         self.assertIn('exposure-proof admission mode',legacy_run.stderr)
@@ -166,10 +222,10 @@ class ProductionCaptureSyncTests(unittest.TestCase):
 
     def test_startup_time_limit_and_denied_proof_do_not_publish(self):
         self.make('bad-initial',[0],initial=True)
-        path=self.root/'bad-initial.clock.json'
+        path=self.trust/'bad-initial.clock.json'
         if os.name=='posix':
             path.unlink()
-            path.symlink_to(self.root/'initial.clock.json')
+            path.symlink_to(self.trust/'initial.clock.json')
         else:
             path.unlink()
         denied=self.run_worker('first.npz\n',initial='bad-initial',check=False)

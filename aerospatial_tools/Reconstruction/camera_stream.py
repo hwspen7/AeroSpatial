@@ -18,7 +18,8 @@ from zlib import error as CompressionError
 import numpy as np
 
 from aerospatial_tools.camera_replay import tracks
-from aerospatial_tools.capture_sync import check_continuity, proof_for_frames, read_proven_archive
+from aerospatial_tools.capture_sync import (check_continuity, check_enrolled_capture, load_live_source,
+                                             proof_for_frames, read_proven_archive)
 from aerospatial_tools.process_memory import (RSS_SCOPES, ResidentMemoryGuard, budget_allocation,
                                               check_host_budgets, resident_memory_guard)
 from aerospatial_tools.incremental_vio import CalibratedFrame, IncrementalVIO, StereoObservation
@@ -97,10 +98,10 @@ def _file(folder, name):
     return candidate
 
 
-def _open_segment(path, *, checkpoint=False, require_exposure_proof=False):
+def _open_segment(path, *, checkpoint=False, require_exposure_proof=False, proof_directory=None):
     proof = None
     if require_exposure_proof:
-        path,proof = read_proven_archive(path,MAX_ARCHIVE_BYTES)
+        path,proof = read_proven_archive(path,MAX_ARCHIVE_BYTES,proof_directory=proof_directory)
     extra = {'first_from_enu','max_features'} if checkpoint else set()
     with _archive(path, (INITIAL_FIELDS | extra, STEREO_INITIAL | extra)) as data:
         if (str(data['clock_domain']) != 'host-monotonic'
@@ -276,8 +277,23 @@ def _serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_n
           max_precommit_ns=None, ready_event=False, allow_reset=False, checkpoint=None,
           expected_checkpoint=None, max_rss_bytes=None, rss_scope='process', relocalization_catalog=None,
           relocalization_max_age_ns=2_000_000_000, require_exposure_proof=False,
-          resource_budget=None,allow_map_handoff=False):
+          resource_budget=None,allow_map_handoff=False,live_proof_directory=None,calibrated_replay=False):
     """Consume one local filename per line; emit one result before reading the next."""
+    if require_exposure_proof and live_proof_directory is None:
+        raise ValueError('live exposure proof requires --live-proof-directory; use --calibrated-replay for archive proof')
+    if calibrated_replay and live_proof_directory is not None:
+        raise ValueError('live source and calibrated replay are mutually exclusive')
+    live=live_proof_directory is not None
+    proof_directory=enrolled=None
+    if live:
+        proof_directory,enrolled=load_live_source(live_proof_directory,inbox)
+        if initial.resolve().parent!=inbox.resolve():
+            raise ValueError('live camera initialization must use the acquisition inbox')
+    require_exposure_proof=live or calibrated_replay
+    timing = dict(mode=('verified-live-source' if live else 'calibrated-replay'
+                        if calibrated_replay else 'unverified-replay'),
+                  exposure=('calibrated-sensor-exposure' if require_exposure_proof else 'unverified-archive-time'),
+                  hardware_attested=False)
     if type(allow_map_handoff) is not bool or allow_map_handoff and (
             relocalization_catalog is None or checkpoint is None):
         raise ValueError('map state handoff requires an explicitly enabled catalog and durable checkpoint')
@@ -315,7 +331,7 @@ def _serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_n
     capture_clock = None
     tracking_context = None
     if recovered is None:
-        initial_segment = _open_segment(initial,require_exposure_proof=require_exposure_proof)
+        initial_segment = _open_segment(initial,require_exposure_proof=require_exposure_proof,proof_directory=proof_directory)
         estimator, schema, scale, calibration, last_exposure = initial_segment[:5]
         if require_exposure_proof:
             capture_clock = initial_segment[5]
@@ -329,16 +345,20 @@ def _serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_n
         segment = last_response['segment']
         tracking_context = last_response.get('tracking_context')
         capture_clock = last_response.get('capture_clock')
-        if require_exposure_proof != (capture_clock is not None):
+        old_timing=last_response.get('timing_provenance',{})
+        old_live=old_timing.get('mode')=='verified-live-source'
+        if require_exposure_proof != (capture_clock is not None) or live!=old_live:
             raise ValueError('checkpoint exposure-proof admission mode does not agree with the worker')
         del payload
     del recovered
+    if live:
+        check_enrolled_capture(enrolled,capture_clock,calibration)
     has_accepted_anchor = last_response is not None and last_response['status'] == 'accepted'
     worker_nonce = token_bytes(32) if relocalization_catalog is not None else None
     if check_rss is not None:
         check_rss()
     if ready_event:
-        event = dict(status='ready', scale=scale, calibration=calibration, segment=segment)
+        event = dict(status='ready', scale=scale, calibration=calibration, segment=segment,timing_provenance=timing)
         if capture_clock is not None:
             event['capture_clock'] = capture_clock
         if tracking_context is not None:
@@ -351,7 +371,7 @@ def _serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_n
         if len(line) > MAX_LINE:
             while line and not line.endswith('\n'):
                 line = source.readline(MAX_LINE + 1)
-            print(json.dumps(dict(batch=None, status='rejected', reason='camera stream request too long')),
+            print(json.dumps(dict(batch=None, status='rejected', reason='camera stream request too long',timing_provenance=timing)),
                   file=output, flush=True)
             continue
         name = line.strip()
@@ -429,7 +449,7 @@ def _serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_n
                                     segment=segment,calibration=calibration,scale=scale,
                                     exposure_ns=[str(last_exposure)],frame=context['frame_id'],
                                     pose_matrices=[(trial._body@trial._anchor.body_from_camera).tolist()],
-                                    tracking_context=context)
+                                    tracking_context=context,timing_provenance=timing)
                         if capture_clock is not None:
                             result['capture_clock']=capture_clock
                         generation=checkpoint.commit(generation,_checkpoint(trial,calibration),result,
@@ -441,16 +461,18 @@ def _serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_n
                 if not allow_reset:
                     raise ValueError('explicit segment reset is not enabled')
                 candidate = _open_segment(_file(inbox, name.removeprefix('reset:')),
-                                          require_exposure_proof=require_exposure_proof)
+                                          require_exposure_proof=require_exposure_proof,proof_directory=proof_directory)
                 if require_exposure_proof:
                     check_continuity(capture_clock,candidate[5],reset=True)
+                if live:
+                    check_enrolled_capture(enrolled,candidate[5],candidate[3])
                 if candidate[4] <= last_exposure:
                     raise ValueError('replacement anchor must be newer than the last accepted exposure')
                 if deadline is not None and perf_counter_ns() > deadline:
                     raise ValueError('replacement segment exceeded service deadline')
                 result = dict(batch=name, status='reset', segment=segment+1, scale=candidate[2],
                               calibration=candidate[3], anchor_exposure_ns=str(candidate[4]),
-                              frame='first-sensor-meters')
+                              frame='first-sensor-meters',timing_provenance=timing)
                 if require_exposure_proof:
                     result['capture_clock'] = candidate[5]
                 if check_rss is not None:
@@ -469,7 +491,7 @@ def _serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_n
                 archive_path = _file(inbox,name)
                 measured = None
                 if require_exposure_proof:
-                    archive_path,proof = read_proven_archive(archive_path,MAX_ARCHIVE_BYTES)
+                    archive_path,proof = read_proven_archive(archive_path,MAX_ARCHIVE_BYTES,proof_directory=proof_directory)
                     if check_rss is not None:
                         check_rss()
                     if deadline is not None and perf_counter_ns()>deadline:
@@ -482,6 +504,8 @@ def _serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_n
                     if require_exposure_proof:
                         measured = proof_for_frames(proof,frames,calibration)
                         check_continuity(capture_clock,measured)
+                        if live:
+                            check_enrolled_capture(enrolled,measured,calibration)
                         if deadline is not None and perf_counter_ns()>deadline:
                             raise ValueError('camera exposure proof exceeded service deadline')
                     trial = (estimator if checkpoint is None and check_rss is None and not require_exposure_proof
@@ -492,7 +516,7 @@ def _serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_n
                               frame='first-sensor-meters' if tracking_context is None else tracking_context['frame_id'],
                               pose_matrices=poses.tolist(),
                               exposure_ns=[str(int(f.exposure_ns)) for f in frames],
-                              inliers=evidence.inliers, pixel_rms=evidence.pixel_rms)
+                              inliers=evidence.inliers, pixel_rms=evidence.pixel_rms,timing_provenance=timing)
                 if measured is not None:
                     result['capture_clock'] = measured
                 if tracking_context is not None:
@@ -517,6 +541,9 @@ def _serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_n
             # Neither a rejected trial nor the previous request's image arrays
             # should stay alive while the worker awaits the next input.
             frames = poses = evidence = trial = candidate = run_calibration = archive_path = proof = measured = None
+        if 'timing_provenance' not in result:
+            result['timing_provenance']=dict(mode=timing['mode'],exposure='not-an-admitted-exposure',
+                                             hardware_attested=False)
         print(json.dumps(result, allow_nan=False), file=output, flush=True)
 
 
@@ -531,8 +558,14 @@ def main():
     parser.add_argument('--ready-event', action='store_true', help='emit initialization acknowledgement')
     parser.add_argument('--allow-explicit-reset', action='store_true',
                         help='accept a reset:filename.npz request containing a new calibrated anchor')
+    mode=parser.add_mutually_exclusive_group()
+    mode.add_argument('--replay',action='store_true',help='explicit legacy unverified file replay (default)')
+    mode.add_argument('--calibrated-replay',action='store_true',
+                      help='validate archive exposure proof without claiming live source admission')
+    mode.add_argument('--live-proof-directory',type=Path,
+                      help='separate host-controlled directory containing source enrollment and clock proofs')
     parser.add_argument('--require-exposure-proof',action='store_true',
-                        help='require bounded measured-exposure proof beside each input NPZ')
+                        help='compatibility assertion for live mode; requires --live-proof-directory')
     parser.add_argument('--checkpoint', type=Path,
                         help='opt in to local durable recovery; stores the last frame and pose')
     parser.add_argument('--checkpoint-key-file', type=Path, help='encrypt a new checkpoint with a private raw key')
@@ -563,13 +596,16 @@ def main():
         parser.error('relocalization age must be between 1 and 60000 ms')
     if not 1 <= args.opencv_threads <= 16:
         parser.error('OpenCV thread count must be between 1 and 16')
+    if args.require_exposure_proof and args.live_proof_directory is None:
+        parser.error('--require-exposure-proof requires --live-proof-directory; use --calibrated-replay for archive proof')
     if not args.inbox.is_dir():
         parser.error('inbox must be a directory')
     import cv2
     cv2.setNumThreads(args.opencv_threads)
     max_rss = None if args.max_rss_mib is None else args.max_rss_mib*1024**2
     options = dict(ready_event=args.ready_event, allow_reset=args.allow_explicit_reset, max_rss_bytes=max_rss,
-                   require_exposure_proof=args.require_exposure_proof,
+                   require_exposure_proof=args.require_exposure_proof,calibrated_replay=args.calibrated_replay,
+                   live_proof_directory=args.live_proof_directory,
                    rss_scope=args.rss_scope,
                    relocalization_catalog=args.relocalization_catalog,allow_map_handoff=args.allow_map_state_handoff,
                    relocalization_max_age_ns=args.relocalization_max_age_ms*1_000_000,
