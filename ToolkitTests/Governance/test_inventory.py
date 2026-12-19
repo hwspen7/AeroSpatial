@@ -41,3 +41,17 @@ class InventoryTests(unittest.TestCase):
             doc = root/relpaths[1]
             doc.write_text(doc.read_text()+"\nThe app does not ingest live camera video.\n")
             self.assertFalse(verify(root)["platform_contract"])
+
+
+    def test_native_transport_is_visible_to_the_inventory(self):
+        import tempfile
+        from pathlib import Path
+        from aerospatial_tools.Governance.inventory import discover
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            target = root/"Kernel/include/camera_bus.h"
+            target.parent.mkdir(parents=True)
+            target.write_text("ASBusStatus as_bus_publish_camera(void);")
+            assert discover(root, ["Kernel/include/camera_bus.h"]) == {
+                "Kernel/include/camera_bus.h::as_bus_publish_camera": "native-binding"
+            }

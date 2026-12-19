@@ -241,6 +241,78 @@
       "responsibility": "Host controls subscriptions and destination consent"
     },
     {
+      "source": "Kernel/include/aerospatial_bus.h::as_bus_acquire",
+      "type": "native-binding",
+      "flow": "transport-boundary",
+      "responsibility": "Embedding host authorizes producers, subscribers and access to borrowed payloads in the native data path"
+    },
+    {
+      "source": "Kernel/include/aerospatial_bus.h::as_bus_lease_data",
+      "type": "native-binding",
+      "flow": "transport-boundary",
+      "responsibility": "Embedding host authorizes producers, subscribers and access to borrowed payloads in the native data path"
+    },
+    {
+      "source": "Kernel/include/aerospatial_bus.h::as_bus_open_publisher",
+      "type": "native-binding",
+      "flow": "transport-boundary",
+      "responsibility": "Embedding host authorizes producers, subscribers and access to borrowed payloads in the native data path"
+    },
+    {
+      "source": "Kernel/include/aerospatial_bus.h::as_bus_poll",
+      "type": "native-binding",
+      "flow": "transport-boundary",
+      "responsibility": "Embedding host authorizes producers, subscribers and access to borrowed payloads in the native data path"
+    },
+    {
+      "source": "Kernel/include/aerospatial_bus.h::as_bus_publish",
+      "type": "native-binding",
+      "flow": "transport-boundary",
+      "responsibility": "Embedding host authorizes producers, subscribers and access to borrowed payloads in the native data path"
+    },
+    {
+      "source": "Kernel/include/aerospatial_bus.h::as_bus_publish_fast",
+      "type": "native-binding",
+      "flow": "transport-boundary",
+      "responsibility": "Embedding host authorizes producers, subscribers and access to borrowed payloads in the native data path"
+    },
+    {
+      "source": "Kernel/include/aerospatial_bus.h::as_bus_subscribe",
+      "type": "native-binding",
+      "flow": "transport-boundary",
+      "responsibility": "Embedding host authorizes producers, subscribers and access to borrowed payloads in the native data path"
+    },
+    {
+      "source": "Kernel/include/aerospatial_runtime.h::as_graph_push_v1",
+      "type": "native-binding",
+      "flow": "transport-boundary",
+      "responsibility": "Embedding host authorizes producers, subscribers and access to borrowed payloads in the native data path"
+    },
+    {
+      "source": "Kernel/include/aerospatial_runtime.h::as_graph_read_v1",
+      "type": "native-binding",
+      "flow": "transport-boundary",
+      "responsibility": "Embedding host authorizes producers, subscribers and access to borrowed payloads in the native data path"
+    },
+    {
+      "source": "Kernel/include/aerospatial_work_queue.h::as_work_queue_pop",
+      "type": "native-binding",
+      "flow": "transport-boundary",
+      "responsibility": "Embedding host authorizes producers, subscribers and access to borrowed payloads in the native data path"
+    },
+    {
+      "source": "Kernel/include/aerospatial_work_queue.h::as_work_queue_pop_lease",
+      "type": "native-binding",
+      "flow": "transport-boundary",
+      "responsibility": "Embedding host authorizes producers, subscribers and access to borrowed payloads in the native data path"
+    },
+    {
+      "source": "Kernel/include/aerospatial_work_queue.h::as_work_queue_push",
+      "type": "native-binding",
+      "flow": "transport-boundary",
+      "responsibility": "Embedding host authorizes producers, subscribers and access to borrowed payloads in the native data path"
+    },
+    {
       "source": "Observation/Devices/DeviceDiscovery.swift::record",
       "type": "entrypoint",
       "flow": "local-store",
