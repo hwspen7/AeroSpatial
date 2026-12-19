@@ -230,3 +230,19 @@ class ConsumerObservationTests(unittest.TestCase):
         result = recover_motion_from_correspondences(before,after,intrinsics)
         self.assertIsNotNone(result)
         self.assertGreaterEqual(result.inliers,12)
+
+    def test_drifting_offset_covers_the_report_epoch(self):
+        from aerospatial_tools.Observation.callback_alignment import OffsetTracker
+
+        tracker = OffsetTracker()
+        for i in range(150):
+            t = i/20
+            delay = 0.10 + 0.01*t
+            rate = math.sin(7*t) + 0.6*math.cos(11*t) + 0.2*math.sin(t*t/2)
+            visible = TIME + round((t+delay)*S)
+            tracker.push("telemetry", TIME+round(t*S), rate)
+            tracker.push("video", visible, rate)
+            result = tracker.estimate(visible)
+        self.assertEqual(result.state, "inferred")
+        self.assertEqual(result.trend, "drifting")
+        self.assertLessEqual(abs(result.offset_ns-round(delay*S)), math.sqrt(3.84)*result.sigma_ns)
