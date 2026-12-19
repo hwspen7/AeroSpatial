@@ -70,6 +70,21 @@ class GlobalLoopTests(unittest.TestCase):
             self.assertFalse(restored['closures']['a'*64]['active'])
             self.assertEqual(restored['closures']['a'*64]['contradiction']['source_id'], 'survey')
             self.assertEqual(m.snapshot(), restored)
+            # Removing one false closure must reproduce the optimized
+            # counterfactual while preserving another valid constraint.
+            other = replace(proof('c', 'alternate-place', 9., 16, .05),
+                            edge=RelativeEdge('image-0', 'image-11', (9., 0., 0.), ZERO, .05, .05))
+            expected = clean.accept(other, epoch=0, expected_revision=baseline_later['revision'])
+            trial = self.make()
+            first_state = self.route(trial)
+            false_state = trial.accept(proof(), epoch=0, expected_revision=first_state['revision'])
+            full = append(trial, false_state, 11)
+            both = trial.accept(other, epoch=0, expected_revision=full['revision'])
+            solved = trial.revoke('a'*64, proof('b', 'survey', 10., 17, .04),
+                                  epoch=0, expected_revision=both['revision'])
+            self.assertTrue(solved['closures']['c'*64]['active'])
+            self.assertEqual(solved['trajectory'], expected['trajectory'])
+            self.assertEqual(solved['landmarks'], expected['landmarks'])
 
     def test_fake_and_replayed_geometry_do_not_commit(self):
         m = self.make()
