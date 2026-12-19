@@ -170,6 +170,11 @@ jobs:
           python -m aerospatial_tools.Validation.audit_gate sequence-truth-method
       - name: Verify required acceptance gates refuse incomplete tests
         run: python -m aerospatial_tools.Validation.audit_gate focused-test-enforcement
+      - name: Exercise camera protocol, transition, and durable commit boundaries
+        env:
+          AEROSPATIAL_SDK: ${{ github.workspace }}/build-native/libaerospatial_sdk.so
+          OPENBLAS_NUM_THREADS: '1'
+        run: python -m aerospatial_tools.Validation.audit_gate camera-service-boundaries
       - name: Python stream benchmark smoke test
         env:
           PYTHONPATH: .
