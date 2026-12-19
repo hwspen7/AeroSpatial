@@ -53,11 +53,11 @@ def verify_build_backend(text, pins):
     return reviewed
 
 
-def verify_actions(workflows, reviewed):
+def verify_actions(workflows, reviewed, *, all_workflows=False):
     seen={}
     for path,content in workflows.items():
         unquoted=content.replace(chr(34),'').replace(chr(39),'')
-        if not re.search(r'(?m)^\s*(?:[a-z-]+:\s*write|permissions:\s*write-all)\s*(?:#.*)?$',unquoted):
+        if not all_workflows and not re.search(r'(?m)^\s*(?:[a-z-]+:\s*write|permissions:\s*write-all)\s*(?:#.*)?$',unquoted):
             continue
         for line in content.splitlines():
             value=re.search(r'(?:^|\s)uses:\s*([^\s#]+)',line)
@@ -68,11 +68,26 @@ def verify_actions(workflows, reviewed):
             name,separator,ref=value.group(1).strip('\'"').partition('@')
             if (not separator or not re.fullmatch('[a-f0-9]{40}',ref)
                     or reviewed.get(name,{}).get('commit')!=ref):
-                raise ValueError(f'unreviewed action in write-capable workflow {path}: {name}@{ref}')
+                raise ValueError(f'unreviewed action in {path}: {name}@{ref}')
             seen[name]=ref
     if not seen:
         raise ValueError('no reviewed write-capable workflow references')
     return seen
+
+
+def verify_hosted_toolchains(workflows, toolchains, actions):
+    images = {}
+    for path, contents in workflows.items():
+        for container in re.findall(r'(?m)^\s*container:\s*(\S+)\s*$', contents):
+            image, separator, digest = container.partition('@')
+            if (not separator or not re.fullmatch(r'sha256:[a-f0-9]{64}', digest)
+                    or toolchains['images'].get(image) != digest):
+                raise ValueError(f'CI image is not pinned to a reviewed digest: {path} {container}')
+            images[image] = digest
+    if images != toolchains['images'] or not images:
+        raise ValueError('CI image lock coverage changed')
+    checked_actions = verify_actions(workflows, actions, all_workflows=True)
+    return dict(images=images, actions_count=len(checked_actions))
 
 
 def run(command,cwd=ROOT):
@@ -88,8 +103,12 @@ def receipt(profile):
     lock=FILES/(profile+'.lock')
     pins=locked_rows(lock.read_text(encoding='utf-8'))
     build_backend=verify_build_backend((ROOT/'pyproject.toml').read_text(encoding='utf-8'),pins)
-    actions=verify_actions({p.name:p.read_text(encoding='utf-8') for p in (ROOT/'.github/workflows').glob('*.yml')},
-                           json.loads((FILES/'actions.json').read_text(encoding='utf-8')))
+    workflows={p.name:p.read_text(encoding='utf-8') for p in (ROOT/'.github/workflows').glob('*.yml')}
+    actions_manifest=json.loads((FILES/'actions.json').read_text(encoding='utf-8'))
+    toolchain_path=FILES/'toolchains.json'
+    checked_toolchains=verify_hosted_toolchains(workflows,json.loads(toolchain_path.read_text(encoding='utf-8')),
+                                               actions_manifest)
+    actions=verify_actions(workflows,actions_manifest)
     with tempfile.TemporaryDirectory(prefix='as-dependencies-') as temp:
         root=Path(temp)
         venv.EnvBuilder(with_pip=True).create(root/'env')
@@ -142,7 +161,8 @@ def receipt(profile):
         return dict(passed=True,browser_manifest_sha256=browser_manifest,profile=profile,platform=platform.system(),machine=platform.machine(),
                     python=platform.python_version(),installer=actual['pip'],lock_sha256=sha256(lock.read_bytes()).hexdigest(),
                     project_wheel=dict(name=wheel.name,sha256=sha256(wheel.read_bytes()).hexdigest()),
-                    resolved=components,build_backend=build_backend,reviewed_write_workflow_actions=actions)
+                    resolved=components,build_backend=build_backend,reviewed_write_workflow_actions=actions,
+                    hosted_toolchains=checked_toolchains, toolchain_sha256=sha256(toolchain_path.read_bytes()).hexdigest())
 
 
 def main(argv=None):

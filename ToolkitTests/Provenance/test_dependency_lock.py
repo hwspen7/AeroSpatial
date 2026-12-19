@@ -37,3 +37,18 @@ class DependencyLockTests(unittest.TestCase):
                 item for item in rows if item[0] == 'setuptools'))
             with self.assertRaises(ValueError):
                 verify(pyproject.replace('setuptools==', 'setuptools>='), rows)
+
+    def test_hosted_images_and_readable_actions_also_require_reviewed_pins(self):
+        scripts = runpy.run_path(str(MODULE))
+        image = 'swift:example'
+        digest = 'sha256:' + 'ab' * 32
+        commit = 'cd' * 20
+        workflow = 'permissions:\n  contents: read\ncontainer: ' + image + '@' + digest
+        workflow += '\nsteps:\n  - uses: actions/checkout@' + commit
+        lock = dict(images={image: digest})
+        actions = {'actions/checkout': {'commit': commit}}
+        verify = scripts['verify_hosted_toolchains']
+        self.assertEqual(verify({'ci.yml': workflow}, lock, actions), dict(images=lock['images'], actions_count=1))
+        for unpinned in (workflow.replace('@' + digest, ''), workflow.replace(commit, 'v4')):
+            with self.assertRaises(ValueError):
+                verify({'ci.yml': unpinned}, lock, actions)
