@@ -651,7 +651,7 @@ jobs:
       - name: Exercise passive evidence intake, witness review, and the six device kits
         env:
           PYTHONPATH: .
-        run: python -m aerospatial_tools.Validation.audit_gate strict-tests --expected-count 27 ToolkitTests.Devices.test_device_file_identity ToolkitTests.Devices.test_iphone_endurance_trace_set ToolkitTests.Devices.test_nvidia_memory_pressure ToolkitTests.Devices.test_passive_capture_intake ToolkitTests.Devices.test_physical_attestation ToolkitTests.Devices.test_physical_device_kit ToolkitTests.Devices.test_power_loss_restart
+        run: python -m aerospatial_tools.Validation.audit_gate strict-tests --expected-count 28 ToolkitTests.Devices.test_device_file_identity ToolkitTests.Devices.test_iphone_endurance_trace_set ToolkitTests.Devices.test_nvidia_memory_pressure ToolkitTests.Devices.test_passive_capture_intake ToolkitTests.Devices.test_physical_attestation ToolkitTests.Devices.test_physical_device_kit ToolkitTests.Devices.test_power_loss_restart
       - name: Verify a disposable workload hits the kernel memory cap
         if: >-
           matrix.runner == 'ubuntu-latest' &&
