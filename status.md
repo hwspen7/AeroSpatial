@@ -983,3 +983,112 @@ recheck initially failed to connect to the Windows Docker daemon before
 loading the container. The three ordinary SDK package lanes passed and
 the clean-environment job was retried; the prior release evidence remains
 identified by its own exact source commit.
+
+## Spatial estimation and map acceptance
+
+Verified source revision: `504f62e28694e98b85226bc0db20ab65b17c24ad` (tree
+`a48e8911a616bc08434a8805d677c339550e9965`). Clean Linux checkout with a fresh
+native build and isolated dependencies; no field-hardware qualification is claimed.
+
+| Contract | State | Decision evidence |
+| --- | ---: | --- |
+| Public reference cold start | 0 | `0c45afa`; fixed full sequence executed, no reference initialization. 1,763/2,912 estimated and 1,742 paired (59.82%); first untracked frame index 1763. Four error checks passed on paired observations; whole-sequence coverage failed. |
+| Sensor combination contract | 1 | `06492ca`; 8/8, all six capability declarations, supported metric/relative execution, explicit unsupported/malformed rejection and installed capability query. No nonmetric meter position. |
+| Tracking loss and online recovery | 1 | `596789e`; 8/8, distinct malformed data vs visual loss, no valid pose while lost, surveyed reacquisition and reopen, timeout/corrupt proof/refused SQLite write, catalog revocation, pinned metric mode and byte-compatible durable receipt data. |
+| Committed map rollback | 1 | `818e5e1`; 13/13 in the original audit command and unified gate. Exact prior digest and source restored after reopen; stale receipt, downstream dependencies, concurrent locks, read-only, timeout, damaged revision, transaction refusal and process death exercised. |
+| Large scene scale | 1 | `45b01a7`; synthetic and recorded RGB-D geometry each reached 16 sessions, 16,384 stored landmarks, 8,192 merged landmarks, 64 windows and 32,768 aggregate window entries. Actual recorded peak 96,817,152 bytes; merge 221.317 ms; known-transform map preservation error 1.75e-15 m. Five independent capacity refusals left catalog bytes unchanged. |
+| Cross-calibration map interoperability | 1 | `caf8225`; 5/5, true production SQLite commit/reopen and scoped retrieval. 12 independent synthetic survey holdouts, max 4 mm vs 20 mm. Rejected incompatible, ambiguous, stale, corrupt, oversized and expired inputs without mutating map bytes. |
+
+### Clean focused command output
+
+```text
+$ audit-gate sensor-mode-matrix
+{"discovered": 8, "errors": 0, "expected": 8, "expected_failures": 0, "failures": 0, "passed": true, "run": 8, "skipped": 0}
+$ audit-gate tracking-recovery
+{"discovered": 8, "errors": 0, "expected": 8, "expected_failures": 0, "failures": 0, "passed": true, "run": 8, "skipped": 0}
+$ audit-gate map-revision-rollback
+{"discovered": 13, "errors": 0, "expected": 13, "expected_failures": 0, "failures": 0, "passed": true, "run": 13, "skipped": 0}
+$ audit-gate cross-rig-map
+{"discovered": 5, "errors": 0, "expected": 5, "expected_failures": 0, "failures": 0, "passed": true, "run": 5, "skipped": 0}
+$ audit-gate sequence-truth-method
+{"discovered": 6, "errors": 0, "expected": 6, "expected_failures": 0, "failures": 0, "passed": true, "run": 6, "skipped": 0}
+$ python -m unittest ToolkitTests.Storage.test_online_relocalization_and_merge
+.............
+----------------------------------------------------------------------
+Ran 13 tests in 2.079s
+
+OK
+```
+
+`sequence-truth-method` is the numerical and negative-control contract test;
+its success does not change the separate public archive result.
+
+### Recorded scene capacity receipt
+
+`audit-gate large-map --recorded-archive /path/to/redwood-apartment.zip` exited
+0 for both fresh workers. [Reproduction and dataset provenance](Docs/Reports/LARGE_SCENE_SCALE.md).
+Map error is coordinate preservation under a known transform on measured geometry.
+The separately reported physical fragment-overlap residual is descriptive, not
+a registered field-accuracy claim.
+
+```json
+{"passed": true, "recorded": {"archive_sha256": "010d20852749467cb83f9698663ae0774cdffc3758159646d2546a0295460245", "assigned_associations": true, "benchmark_frame": "deterministic fixture transform over recorded geometry", "catalog_limits": {"combined_window_work": 32768, "landmarks": 16384, "sessions": 16, "window_landmarks": 8192, "windows": 64}, "durable_snapshot": "a996df197009a050340329283ec4a5fe6dc9afa5a9d64ddafa2ac92ff77a0820", "incremental_elapsed_ns": 207716702, "landmarks": 16384, "map_max_error_m": 1.7519023829470347e-15, "map_rmse_m": 9.894766152768169e-16, "measured_fragment_overlap": {"eligible_pairs": 730, "max_residual_m": 0.019828367140281848, "mutual_pairs": 8737, "rmse_m": 0.011314629881352024, "search_radius_m": 0.02, "selected_pairs": 64}, "merge_elapsed_ns": 221317477, "merged_landmarks": 8192, "observer_frames": 12, "passed": true, "peak_rss_bytes": 96817152, "raw_vertices": [64365, 103388], "refusals": ["merged-landmarks", "window-limit", "landmarks", "sessions", "aggregate-window-work"], "reopen_elapsed_ns": 1299065, "scan_names": ["frag_115.ply", "frag_116.ply"], "sessions": 16, "shared_landmarks": 512, "source_kind": "recorded", "source_url": "https://github.com/isl-org/open3d_downloads/releases/download/20220201-data/DemoColoredICPPointClouds.zip", "thresholds": {"map_max_error_m": 1e-07, "merge_elapsed_ns": 10000000000, "peak_rss_bytes": 536870912}, "window_boundary": 64, "window_work": 32768}, "synthetic": {"catalog_limits": {"combined_window_work": 32768, "landmarks": 16384, "sessions": 16, "window_landmarks": 8192, "windows": 64}, "durable_snapshot": "10bf056e9c587278e550d97ddf177a66a3ee34a1b1e36c5144286b071c9d3af5", "incremental_elapsed_ns": 174600151, "landmarks": 16384, "map_max_error_m": 7.195067539997724e-16, "map_rmse_m": 2.4874744139974495e-16, "merge_elapsed_ns": 211749109, "merged_landmarks": 8192, "observer_frames": 12, "passed": true, "peak_rss_bytes": 92839936, "refusals": ["merged-landmarks", "window-limit", "landmarks", "sessions", "aggregate-window-work"], "reopen_elapsed_ns": 1559977, "seed": 497011, "sessions": 16, "shared_landmarks": 512, "source_kind": "synthetic", "thresholds": {"map_max_error_m": 1e-07, "merge_elapsed_ns": 10000000000, "peak_rss_bytes": 536870912}, "window_boundary": 64, "window_work": 32768}}
+```
+
+### Full public sequence receipt
+
+`OPENBLAS_NUM_THREADS=1 audit-gate sequence-truth /path/to/V1_01_easy.zip`
+exited **1**, not a skipped case. [Archive download and exact reproduction](Docs/ReleaseEngineering/public-sequence-truth.md).
+The original pinned archive length is 1,149,702,102 bytes; recorded CRC and
+SHA-256 matched. Source recording remained external.
+
+- Stationary initialization refused real motion: gyro mean norm 0.08047 rad/s
+  (limit 0.04) and peak accelerometer deviation 1.9009 m/s² (limit 0.60).
+  No reference or window selection was used to bootstrap.
+- The sensor-only moving bootstrap succeeded; full-sequence processing continued
+  past loss without inventing estimates. The first failure is reproducible:
+  rectified exposures 1761→1762 retain 171/192 valid optical tracks, 1762→1763
+  retain 7/174 (required 12), and 1763→1764 retain 178/192. At 1762→1767,
+  the 13 raw tracks do not satisfy the metric feature support gate. A healthy
+  new local track does not by itself recover the pre-loss world frame.
+- Independent timestamp coverage was tested for both provided measurements:
+  `state_groundtruth_estimate0`: 2,871/2,912 brackets, final truth sample
+  955,000,064 ns before the last exposure. Raw `vicon0`: 2,895/2,912 brackets,
+  last sample 824,025,600 ns before final exposure, even before any additional
+  spatial-frame calibration. Neither can supply the missing moments without
+  extrapolation. No guessed reference or lowered coverage was used.
+
+```json
+{"attitude_rmse_deg": 3.1204082251782497, "checks": {"attitude": true, "coverage": false, "position": true, "relative_attitude": true, "relative_position": true}, "coverage": 0.5982142857142857, "covered_frames": 1742, "estimate_sha256_before_reference_access": "d1ef10bea99ef85f034e9e584e907d08f36d4d54ed72e6d40597d14c8b31823c", "estimated_frames": 1763, "expected_frames": 2912, "failure": null, "first_losses": [{"frame_index": 1763, "reason": "lost tracks"}, {"frame_index": 1764, "reason": "lost tracks"}, {"frame_index": 1765, "reason": "lost tracks"}, {"frame_index": 1766, "reason": "lost tracks"}, {"frame_index": 1767, "reason": "insufficient metric feature support"}, {"frame_index": 1768, "reason": "insufficient metric feature support"}, {"frame_index": 1769, "reason": "lost tracks"}, {"frame_index": 1770, "reason": "lost tracks"}, {"frame_index": 1771, "reason": "lost tracks"}, {"frame_index": 1772, "reason": "lost tracks"}, {"frame_index": 1773, "reason": "missing inertial coverage"}, {"frame_index": 1774, "reason": "missing inertial coverage"}], "gauge": "post-estimation first-frame translation and yaw only, fixed metric scale", "hardware_attested": false, "input_archive_sha256": "a920fe5b5e69a6ad19b32f1cfaf90ac2f59d45dfd1ca18cc9722e07684ba45fa", "limits": {"attitude_rmse_deg": 5.0, "coverage": 1.0, "position_rmse_m": 0.25, "relative_attitude_p95_deg": 4.0, "relative_position_p95_m": 0.15}, "loss_recovery": {"passed": true, "reason": "lost tracks", "retry_exact": true, "state_unchanged": true}, "lost_frames": 1149, "passed": false, "position_rmse_m": 0.19358783318450146, "reference_frames": 2871, "relative_attitude_p95_deg": 0.9000103524620178, "relative_pair_count": 1722, "relative_position_p95_m": 0.06099805130260139, "sequence": "Vicon Room 1 01 easy", "startup": {"accepted": true, "mode": "metric stereo/inertial motion", "stationary_failure": "inertial startup must be stationary; refusing to guess velocity or gravity"}}
+```
+
+### Complete regression and hosted checks
+
+The earlier [macOS job](https://github.com/hwspen7/AeroSpatial/actions/runs/50421973859/job/155574265186)
+caught a timing race in the existing fault injection: a small inference could
+exit before process-list polling delivered the stop signal. The final source
+dispatches SIGSTOP at the actual ready/request boundary and verifies the child
+is stopped before it sends the production request. The original timeout, process
+reaping, reservation release, no receipt and healthy retry assertions are intact.
+The original evaluation and fault-injection time budgets were preserved.
+
+```text
+ctest --test-dir build-native --no-tests=error --output-on-failure
+100% tests passed out of 44
+python Scripts/Validation/run-regression-suite.py all
+Ran 547 tests in 134.592s
+OK
+python Scripts/check-layout.py
+Layout OK: shallow folders, dynamic C++ registration, Python imports and Markdown links verified.
+python Scripts/Validation/check-descriptive-naming.py
+Stage naming matches: 0
+```
+
+- [Foundation CI](https://github.com/hwspen7/AeroSpatial/actions/runs/50422375743):
+  16/16 jobs passed for the exact source revision. The
+  [Swift bridge job](https://github.com/hwspen7/AeroSpatial/actions/runs/50422375743/job/155575560917)
+  reported `Executed 159 tests, with 0 failures (0 unexpected)`. The
+  [macOS SDK job](https://github.com/hwspen7/AeroSpatial/actions/runs/50422375743/job/155575561171)
+  exercised the deterministic real worker timeout and all 19 containment tests passed.
+- [iPhone simulator compilation and integration](https://github.com/hwspen7/AeroSpatial/actions/runs/50422375677):
+  19/19 app integration tests passed on the same source revision.
