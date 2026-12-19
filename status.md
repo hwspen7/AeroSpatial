@@ -2001,7 +2001,7 @@ failed with exit 1. Mutations were restricted to fresh temporary copies.
 | Previously qualified TUM-VIE optical sequence | 1 | 429/429 estimates and references; 0.018941 m / 0.290588 deg RMSE. |
 | Stereo recovery and failure isolation | 1 | 9/9 focused tests and both adverse source mutations red. |
 | Clean Python and native regression | 1 | 731/731 Python, no skips; 44/44 native; naming hits: 0. |
-| Foundation CI | 0 | [Exact source run](https://github.com/hwspen7/AeroSpatial/actions/runs/50515156566): running at receipt. |
+| Foundation CI | 0 | [Exact source run](https://github.com/hwspen7/AeroSpatial/actions/runs/50515156566): the macOS regression reported one inference teardown test failure on the initial attempt. |
 | iPhone simulator | 1 | [Exact source run](https://github.com/hwspen7/AeroSpatial/actions/runs/50515156504): success; iPhone 16 Pro, iOS 18.5, 23 tests, no failures. |
 
 The H.264 replay used the unchanged decoder, frontend, reference reader and
@@ -2029,3 +2029,13 @@ Stage naming matches: 0
 $ audit-gate capability-score
 {"categories": [{"category": "Runtime architecture", "passed": 6, "score": 15.0, "total": 6, "weight": 15}, {"category": "Fusion and telemetry observations", "passed": 6, "score": 20.0, "total": 6, "weight": 20}, {"category": "Visual frontend and degradation", "passed": 13, "score": 20.0, "total": 13, "weight": 20}, {"category": "Backend optimization and loop closure", "passed": 10, "score": 15.0, "total": 10, "weight": 15}, {"category": "Mapping and geospatial alignment", "passed": 9, "score": 15.0, "total": 9, "weight": 15}, {"category": "Calibration and time offset", "passed": 8, "score": 10.0, "total": 8, "weight": 10}, {"category": "Robustness and graceful degradation", "passed": 7, "score": 5.0, "total": 7, "weight": 5}], "injected_faults_red": 16, "maximum": 100, "passed": true, "total_score": 100.0}
 ```
+
+Hosted macOS initial result: `731` tests ran, no skips, one failure. The
+[exact job log](https://github.com/hwspen7/AeroSpatial/actions/runs/50515156566/job/155867885528)
+records `test_live_scheduler_terminates_unresponsive_child_without_publishing`
+at line 240: `(12582912, 0) != (0, 0)` after
+`scheduled ONNX work exceeded its observed deadline`. The test and
+contained inference implementation are unchanged by the EuRoC commits.
+The local clean native-enabled Linux run passed all 731 tests. A job-only
+rerun request received HTTP 403 while the entire workflow was still running;
+the hosted Foundation result is not credited on the initial attempt.
