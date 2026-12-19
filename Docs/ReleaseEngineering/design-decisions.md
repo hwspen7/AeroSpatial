@@ -127,3 +127,17 @@ The host owns identity, keys and policy clocks; the engine owns file atomicity,
 encryption, and non-bypassable admission within this interface. Planned
 verification denies every action before sensitive I/O, tests restart/rotation,
 key loss, tampering and output races, and keeps existing unhosted APIs compatible.
+
+App recording injects its host policy into the recorder and rechecks
+authorization before every queue admission. The recording UI gates both
+the source read and share preparation before invoking the privacy reducer.
+The default app never grants backup; existing complete file protection and
+backup exclusion remain mandatory. App logging does not include paths,
+location, payloads or keys. App storage relies on iOS-managed data-protection
+keys; it does not extract those keys or reuse them for external packages.
+An embedding host uses the encrypted storage boundary with its own key
+service and durable audit, and serializes changes across store instances.
+Approve encrypted sharing separately from backup. An approved backup can
+be restored only with a matching subject and resolvable key, and cannot
+overwrite a live record. Legacy portable formats remain available outside
+the opt-in encrypted host interface.
