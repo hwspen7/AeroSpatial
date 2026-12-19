@@ -60,3 +60,15 @@ class DeviceFileIdentityTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "changed during"), open_exact(path, 64):
                     target.write_bytes(b"changed!")
                     target.replace(path)
+
+    def test_installed_windows_launcher_uses_the_same_public_command_name(self):
+        from contextlib import redirect_stderr
+        from io import StringIO
+        from aerospatial_tools.Devices.device_kit import main
+
+        stderr = StringIO()
+        with patch("sys.argv", ["aerospatial-device-kit.exe", "--help"]), redirect_stderr(stderr):
+            with self.assertRaises(SystemExit) as outcome:
+                main()
+        self.assertEqual(outcome.exception.code, 0)
+        self.assertIn("usage: aerospatial-device-kit ", stderr.getvalue())

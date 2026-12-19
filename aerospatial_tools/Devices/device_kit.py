@@ -154,7 +154,7 @@ def main():
     binary=sys.argv[1:2] in (['run'],['gate'],['session'])
     try:
         profile_map=profiles()
-        parser=GateParser(description=__doc__,
+        parser=GateParser(prog="aerospatial-device-kit",description=__doc__,
                           epilog='Direct local collectors: observe-nvidia and observe-apple (use --help).')
         sub=parser.add_subparsers(dest='command',required=True)
         for command in ('selfcheck','diagnose','capture','gate','run','bundle'):
