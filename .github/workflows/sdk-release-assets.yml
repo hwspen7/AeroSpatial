@@ -210,6 +210,11 @@ jobs:
                 --old "$old_tag" "$BASELINE_REVISION" "$old_pin" 4 \
                 --new "$new_tag" "$CANDIDATE_REVISION" "$new_pin" 6 | tee "$out/local-matrix.json"
             fi
+            if [[ "$RUNNER_OS" != Windows ]]; then
+              mkdir "$scratch/sdk-lifecycle-real"
+              ln -s "$scratch/sdk-lifecycle-real" "$scratch/sdk-lifecycle-alias"
+              export TMPDIR="$scratch/sdk-lifecycle-alias"
+            fi
             python -m aerospatial_tools.Validation.audit_gate clean-install-upgrade-rollback "$out/old" "$out/new" "$client/legacy-bin" \
               --old "$old_tag" "$BASELINE_REVISION" "$old_pin" 4 \
               --new "$new_tag" "$CANDIDATE_REVISION" "$new_pin" 6 | tee "$out/installation-lifecycle.json"
