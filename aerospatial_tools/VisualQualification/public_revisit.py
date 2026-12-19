@@ -36,6 +36,16 @@ def sample_frontier(stamps):
     return np.asarray(sample, np.int64)
 
 
+def observation_frontier(stamps, selected, *, splice=False):
+    """Carry the original source index separately from simulated receipt."""
+    separation = int(stamps[-1]) - int(stamps[0]) + MIN_REVISIT_NS
+    observations = [(int(i), int(i), int(stamps[i]), False) for i in selected]
+    if splice:
+        observations.extend((int(i), len(stamps) + int(i), int(stamps[i]) + separation, True)
+                            for i in selected)
+    return observations
+
+
 def score_references(stamps, poses, decisions):
     """Label accepted and withheld pairs with an independently opened reference."""
     if len(stamps) != len(poses) or poses.shape[1:] != (4, 4):
@@ -96,7 +106,7 @@ def score_references(stamps, poses, decisions):
     }
 
 
-def replay(path):
+def replay(path, *, splice=False):
     """Run the installed matcher against sealed imagery before reading labels."""
     from aerospatial_tools.VisualFrontend.place_recognition import PlaceFrame, PlaceRecognizer
 
@@ -120,8 +130,9 @@ def replay(path):
             intrinsics, extrinsics, maps, _, size = methods["calibrate"](archive)
             fx, fy, cx, cy = intrinsics
             k = np.array([[fx, 0., cx], [0., fy, cy], [0., 0., 1.]])
-            for order, source in enumerate(selected):
-                source_id, stamp = str(int(stamps[source])), int(stamps[source])
+            frontier = observation_frontier(stamps, selected, splice=splice)
+            for order, (source, seq, stamp, repeated) in enumerate(frontier):
+                source_id = str(stamp)
                 member = archive.getinfo(f"mav0/cam0/data/{names[source][0]}")
                 if not 0 < member.file_size <= 1024 * 1024:
                     raise ValueError("published image exceeds bounded decode")
@@ -130,7 +141,9 @@ def replay(path):
                 if image is None or image.shape != (size[1], size[0]):
                     raise ValueError("invalid published camera frame")
                 image = cv2.remap(image, *maps[0], cv2.INTER_LINEAR)
-                result = matcher.observe(PlaceFrame(source_id, int(source), 0, stamp,
+                if repeated:
+                    image = cv2.convertScaleAbs(image, alpha=.66, beta=41.)
+                result = matcher.observe(PlaceFrame(source_id, seq, 0, stamp,
                                                     contract.digest, image, k))
                 outcomes[f"{result.status}:{result.reason}"] += 1
                 e = result.evidence
@@ -140,12 +153,14 @@ def replay(path):
             payload = json.dumps(decisions, sort_keys=True, separators=(",", ":")).encode()
             decisions_digest = hashlib.sha256(payload).hexdigest()
             reference = methods["references"](archive, stamps, extrinsics, contract)
-            evidence = score_references(stamps[selected].tolist(), reference[selected], decisions)
+            sources, _, receipts, _ = zip(*frontier)
+            evidence = score_references(receipts, reference[list(sources)], decisions)
     return {**evidence,
             "source": contract.label, "source_sha256": contract.digest, "publisher": PUBLISHER,
             "rights": "In Copyright - Non-Commercial Use Permitted", "hardware_attested": False,
             "published_frames": len(stamps), "published_reference_frames": int(np.isfinite(reference).all(axis=(1, 2)).sum()),
-            "sampled_frames": len(selected), "sampled_exposure_ids": stamps[selected].tolist(),
+            "sampled_frames": len(selected), "processed_observations": len(frontier),
+            "recorded_splice": splice, "sampled_exposure_ids": stamps[selected].tolist(),
             "decisions": decisions, "decisions_sha256_before_reference": decisions_digest,
             "outcomes": dict(sorted(outcomes.items())),
             "diagnostic_passed": evidence["accepted_false"] == 0 and evidence["accepted_true"] > 0}
@@ -154,8 +169,10 @@ def replay(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("publisher_zip")
+    parser.add_argument("--recorded-splice", action="store_true",
+                        help="simulate a second illumination-shifted visit from the original recording")
     args = parser.parse_args()
-    result = replay(args.publisher_zip)
+    result = replay(args.publisher_zip, splice=args.recorded_splice)
     print(json.dumps(result, sort_keys=True, allow_nan=False))
     return 0 if result["diagnostic_passed"] else 1
 
