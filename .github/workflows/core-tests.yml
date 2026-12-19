@@ -451,7 +451,7 @@ jobs:
             --connect-timeout 15 --max-time 180 --max-filesize 500000000 \
             'https://tumevent-vi.vision.in.tum.de/mocap-desk2/mocap-desk2-vi_gt_data.tar.gz' -o "$archive"
           chmod 0644 "$archive"
-          bash Scripts/Validation/qualify-private-network.sh "$(command -v python)" "$archive"
+          bash Scripts/Networking/qualify-private-network.sh "$(command -v python)" "$archive"
 
       - name: Test durable pose recovery across worker process failures
         env:
