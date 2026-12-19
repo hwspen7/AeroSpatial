@@ -674,3 +674,11 @@ recall over reference-eligible queries, false-positive fraction among
 reference-labelled accepted queries, and rate over negative-only queries.
 Do not use these held-out observed rates to tune retrieval or to replace the
 existing independent full-coverage acceptance rule.
+
+In the controlled route the 0.2 m per-edge translation bias also supplies the
+declared odometry sigma. The independent loop sigma is one fifth of that
+single-edge budget (0.04 m). The known level, fixed camera attitude uses
+the existing 5-degree absolute attitude allocation for every edge; no yaw
+fault is injected. Evidence declares one independent projected support set
+at the same station. Its verified all-match ratio is one, and clock error
+is zero because the fixture knows the exact acquisition instant.
