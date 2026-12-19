@@ -578,3 +578,12 @@ There is no new numeric default in the orchestrator. A projectively
 verified image never authorizes a metric constraint without an independent
 scale-bearing observation. Preserve the complete existing scorecard and
 require that both injected shortcuts reach a named negative assertion.
+
+The passive adapter defaults to one appearance keyframe per second.
+The long-route fixture covers 3.2 km: a nominal five metres per second
+over that fixture is 640 seconds and yields at most 641 keyframes, within
+the existing 1,000-record bound. Logging every 20 Hz frame would fill the
+same index in 50 seconds. This is a storage/work allocation rather than
+a minimum aircraft speed. A host may configure a different positive
+monotonic interval for a different coverage budget. An expired observation
+does not move the keyframe sampling frontier.
