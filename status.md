@@ -804,3 +804,42 @@ The previous 13.0 qualification record remains historical. The approved desktop 
 | Audit item | State | Evidence |
 | --- | --- | --- |
 | macOS Golden Gate SDK floor | 0 | Deployment set to 27.0; older, newer and wrong-architecture binary metadata are rejected. Both exact generations must pass the native arm64 27.0.x package gate. The official current stable patch 27.3 requires separate native evidence. No package publication authorized. |
+
+## Desktop SDK deployment evidence
+
+The exact macOS scope-change commit `45f7143797cb036bd235e3ae17aad4eea0158cad`
+passed [Foundation CI](https://github.com/hwspen7/AeroSpatial/actions/runs/50414398133)
+(16/16), [the iPhone simulator application integration step](https://github.com/hwspen7/AeroSpatial/actions/runs/50414398005),
+and [the three platform SDK packaging jobs](https://github.com/hwspen7/AeroSpatial/actions/runs/50414397991).
+Independently downloaded and matched all three GitHub ZIP SHA-256 digests.
+The actual archiving evidence contains `os_release=27.0.1`, `os_build=26A434`,
+`architecture=arm64`, `passed=true` for both SDK generations. The exact
+27.3 runtime has no recorded run. iPhone deployment policy did not change.
+
+## SDK distribution acceptance
+
+- On exact retained artifacts from the deployment candidate, the new
+  `audit-gate supported-targets` returned exit 0, `status=passed`,
+  `verified_targets=3`, `verified_archives=6`, and
+  `other_targets=unsupported`. After the SDK rebuild, rerun it with the
+  freshly pinned archives and exact hosted logs.
+- Real Linux upgrade and rollback exercised both previously pinned archives:
+  selected legacy digest `8b9a1fe76fefb18170071878ad16446354e2e588991374e0cd40766cabf5d748`,
+  rejected a corrupt upgrade with the legacy loader still running, selected
+  current digest `c7dabcab0aa51247643a398880bb6ec068eb37c0091471f7e565b37330fd9202`,
+  restored and loaded the legacy digest, and removed two managed generations.
+  Third-party user data stayed byte-identical
+  (`e1f990806c196a806f8c9ab70ba760cda9d0491e572b5f2ee249adfdbfe46dce`).
+- The release tooling ran under real CPython 3.10.22 and 3.11.18; 28 focused
+  tests passed on each. The former failure on 3.10 was an
+  `AttributeError` for `hashlib.file_digest`; the corrected paths stream SHA-256.
+  Both release entry points on CPython 3.9.25 rejected the interpreter with exit 2.
+- Exact Linux ELF export cases matched 136 legacy and 142 current approved C
+  symbols, and the native old-header client ran on both. The historical
+  pre-fix Windows DLLs were rejected for importing MSVC runtime dependencies.
+- Anonymous GitHub release API lookups yielded `HTTP 404` with
+  `{"message":"Not Found","status":"404"}` for both tags. Actual
+  `python Scripts/Distribution/resume-sdk-public-matrix.py target-support-receipt.json`
+  (using the retained exact support receipt) exited 22 and printed
+  `public release is absent: hwspen7/AeroSpatial/native-sdk-1.4.0 (HTTP 404); no matrix dispatched`.
+  Release ownership stays with the repository owner.
