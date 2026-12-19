@@ -331,8 +331,11 @@ async function refreshHosts(epoch){
           try{
             const res=await fetch('/api/external-map/'+encodeURIComponent(item.source),{signal:AbortSignal.timeout(2000),cache:'no-store'});
             if(!res.ok)throw Error('Host map unavailable.');
-            const map=await res.json();
-            if(request===mapLoad&&epoch===hostEpoch)load(map,item.source+' · host map');
+            const bytes=await res.arrayBuffer();
+            const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),
+              b=>b.toString(16).padStart(2,'0')).join('');
+            const map=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
+            if(request===mapLoad&&epoch===hostEpoch)load(map,item.source+' · host map',digest);
           }catch(error){if(request===mapLoad&&epoch===hostEpoch)$('host-error').textContent=error.message}
         };
         row.append(' ',button);

@@ -10,7 +10,8 @@ An external producer atomically replaces its own snapshot (temporary file
 in the same directory, then rename). Use private owner-only files on POSIX
 and a private ACL on Windows; no symlink, hardlink or shared writer. The
 server accepts up to 16 independently named sources and at most 4 MiB
-per snapshot. Operator-assigned source names are the only public identifiers.
+per snapshot. Operator-assigned source names and explicitly shared coordinate frame names
+are public. Do not put private names in either field.
 
 ```json
 {"schema":"aerospatial.host-diagnostics/1","generation":1,"sequence":1,"observed_unix_ms":1710000000000,"connected":true,"decoded_frames":12,"callback_failures":0,"thermal_level":1}
@@ -30,7 +31,13 @@ violations, stale data and explicit disconnect each have distinct states.
 
 An optional `map` field contains the standard Studio map with frame
 `first-sensor-meters` and keys `schema`, `frame`, `points`, and
-`trajectory`. The producer must opt in to sending coordinates and map
+`trajectory`, or a `host-coordinates` map with the same declaration used
+for file import. A host declaration uses m, cm or mm, distinct source and
+target frames, a proper orthonormal rotation, and meter translation.
+The service rejects invalid converted geometry before exposure; Studio
+normalizes to target-frame meters and retains the public declaration for
+annotations. A trajectory review binds to the exact redacted map response
+bytes, not the private producer snapshot. The producer must opt in to sending coordinates and map
 timestamps; an accepted map appears under the corresponding source.
 The server validates all geometry, replaces landmark IDs with local row
 numbers, and drops labels. It never publishes filenames, private status

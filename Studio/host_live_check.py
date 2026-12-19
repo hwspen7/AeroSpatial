@@ -73,3 +73,60 @@ class HostStudioBrowser(unittest.TestCase):
                 finally:
                     server.shutdown()
                     thread.join()
+
+    def test_host_map_coordinates_are_validated_and_imported(self):
+        from copy import deepcopy
+        from hashlib import sha256
+        from Studio.coordinate_check import host_scene
+
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "snapshot.json"
+            scene = host_scene()
+            scene['points'][0].update(id='private device', label='private label')
+
+            def publish(sequence, content):
+                record = dict(schema="aerospatial.host-diagnostics/1", generation=1,
+                              sequence=sequence, observed_unix_ms=time.time_ns()//1_000_000,
+                              connected=True, decoded_frames=12, callback_failures=0,
+                              thermal_level=0, map=content)
+                staged = path.with_suffix(".tmp")
+                staged.write_text(json.dumps(record))
+                staged.chmod(0o600)
+                staged.replace(path)
+
+            publish(1, scene)
+            with listen(None, host_sources=[("survey", path)], port=0, stale_after=30) as server:
+                thread = Thread(target=server.serve_forever, daemon=True)
+                thread.start()
+                try:
+                    with sync_playwright() as pw:
+                        browser = pw.chromium.launch(executable_path=os.getenv("AEROSPATIAL_CHROMIUM"))
+                        page = browser.new_page()
+                        url = f"http://127.0.0.1:{server.server_port}"
+                        page.goto(url)
+                        page.get_by_text("External host diagnostics").click()
+                        page.get_by_role("button", name="Watch sources").click()
+                        survey = page.locator('[data-host="survey"]')
+                        expect(survey).to_contain_text("current")
+                        response = page.request.get(url + "/api/external-map/survey")
+                        self.assertEqual(response.status, 200)
+                        self.assertNotIn("private", response.text())
+                        survey.get_by_role("button", name="Open host map").click()
+                        expect(page.locator("#coordinate-frame")).to_contain_text("survey-grid (cm) → local-map-North (m)")
+                        self.assertEqual(page.evaluate('scene.points.map(p=>p.xyz)'), [[8,21,33], [9,19,28]])
+                        self.assertEqual(page.evaluate('scene.trajectory.map(p=>p.rms)'), [.1, .1])
+                        self.assertEqual(page.evaluate('mapDigest'), sha256(response.body()).hexdigest())
+                        for sequence, (name, value) in enumerate([
+                            ("unit", "feet"), ("rotation", [[1,0,0],[0,1,0],[0,0,-1]]),
+                            ("translation_m", [10**7,0,0]), ("source_frame", "local-map-North"),
+                        ], start=2):
+                            bad = deepcopy(scene)
+                            bad["coordinates"][name] = value
+                            publish(sequence, bad)
+                            expect(survey).to_contain_text("invalid")
+                            self.assertEqual(page.request.get(url + "/api/external-map/survey").status, 404)
+                        publish(6, scene)
+                        expect(survey).to_contain_text("current")
+                finally:
+                    server.shutdown()
+                    thread.join()
