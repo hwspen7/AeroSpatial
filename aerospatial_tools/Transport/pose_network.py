@@ -12,6 +12,7 @@ import json
 from secrets import token_hex
 import socket
 import time
+from time import monotonic_ns as _monotonic_ns
 from typing import Callable
 import zlib
 
@@ -154,12 +155,13 @@ class PoseObserver:
         if self._current is not None:
             now_ns = time.time_ns() if now_ns is None else now_ns
             stamp = self._current.pose.stamp_ros_ns
-            if (time.monotonic_ns() > self._expires_monotonic
+            if (_monotonic_ns() > self._expires_monotonic
                 or not -self._clock_error_ns <= now_ns - stamp <= LIVE_NS - self._clock_error_ns):
                 self.invalidate()
         return self._current
 
     def accept(self, data, nonce, now_ns):
+        received = _monotonic_ns()
         self.invalidate()
         try:
             fields = decode_packet(data)
@@ -186,21 +188,24 @@ class PoseObserver:
             return PoseResult("stale-pose")
         if stamp <= self._last_stamp:
             return PoseResult("old-pose")
+        expires = received + (LIVE_NS - self._clock_error_ns - delay)
+        if _monotonic_ns() > expires:
+            return PoseResult("stale-pose")
         self._last_stamp = stamp
         self._current = observation
-        self._expires_monotonic = time.monotonic_ns() + (LIVE_NS - self._clock_error_ns - delay)
+        self._expires_monotonic = expires
         return PoseResult("live", observation)
 
     def observe(self):
         nonce = token_hex(16)
-        deadline = time.monotonic_ns() + REQUEST_NS
+        deadline = _monotonic_ns() + REQUEST_NS
         try:
             self._channel.settimeout(REQUEST_NS / 1e9)
             self._channel.send(request_packet(nonce))
-            while (remaining := deadline - time.monotonic_ns()) > 0:
+            while (remaining := deadline - _monotonic_ns()) > 0:
                 self._channel.settimeout(remaining / 1e9)
                 data = self._channel.recv(MAX_PAYLOAD + 1)
-                if time.monotonic_ns() > deadline:
+                if _monotonic_ns() > deadline:
                     break
                 result = self.accept(data, nonce, time.time_ns())
                 if result.kind != "mismatched-response":

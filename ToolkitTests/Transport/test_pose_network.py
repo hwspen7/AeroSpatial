@@ -17,12 +17,21 @@ class PoseNetworkTests(unittest.TestCase):
         return PoseObserver(("127.0.0.1", 1), clock_error_ns=clock_error_ns)
 
     def test_live_expires_at_conservative_age_and_after_a_failure(self):
-        with self.observer() as observer:
+        with self.observer() as observer, patch(
+            "aerospatial_tools.Transport.pose_network._monotonic_ns", return_value=5_000_000
+        ) as tick:
             nonce = "0" * 32
             data = response_packet(nonce, Observation(self.pose(), "live"))
             self.assertEqual(observer.accept(data, nonce, 1_098_000_000).kind, "live")
+            tick.return_value = 6_000_000
             self.assertIsNotNone(observer.current(1_099_000_000))
             self.assertIsNone(observer.current(1_099_000_001))
+            renewed = response_packet(nonce, Observation(self.pose(1_001_000_000, 2), "live"))
+            self.assertEqual(observer.accept(renewed, nonce, 1_099_000_000).kind, "live")
+            tick.return_value = 7_000_000
+            self.assertIsNotNone(observer.current(1_099_000_000))
+            tick.return_value += 1
+            self.assertIsNone(observer.current(1_099_000_000))
             invalid = observer.accept(data, "1" * 32, 1_010_000_000)
             self.assertEqual(invalid.kind, "mismatched-response")
             self.assertIsNone(observer.current(1_010_000_000))
