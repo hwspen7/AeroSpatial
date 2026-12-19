@@ -1,0 +1,114 @@
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from aerospatial_tools.Mapping import global_loop
+from aerospatial_tools.Mapping.pose_graph import RelativeEdge
+
+ZERO = (0., 0., 0.)
+SIGMA = .10
+
+
+def proof(label='a', source='matcher', translation=8., stamp=12, sigma=SIGMA):
+    return global_loop.LoopProof(
+        RelativeEdge('image-0', 'image-10', (translation, 0., 0.), ZERO, sigma, sigma),
+        'surveyed', label * 64, source, stamp, 32, .8, 5.)
+
+
+def append(m, scene, n, **kwargs):
+    name = f'image-{n}'
+    edge = None if n == 0 else RelativeEdge(
+        f'image-{n-1}', name, (1., 0., 0.), ZERO, .2, .1)
+    return m.append(global_loop.LoopFrame(name, n+1, {f'point-{n}': (0., 1., 0.)}),
+                    edge, epoch=scene['epoch'], expected_revision=scene['revision'], **kwargs)
+
+
+class GlobalLoopTests(unittest.TestCase):
+    def make(self, path=':memory:', **kwargs):
+        m = global_loop.GlobalLoopMap(path, 'surveyed', **kwargs)
+        self.addCleanup(m.close)
+        return m
+
+    def route(self, m):
+        s = m.snapshot()
+        for i in range(11):
+            s = append(m, s, i)
+        return s
+
+    def test_accepted_loop_moves_trajectory_and_map_then_revokes_exactly_after_reopen(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / 'map.sqlite'
+            m, clean = self.make(path), self.make()
+            baseline, clean_scene = self.route(m), self.route(clean)
+            accepted = m.accept(proof(), epoch=0, expected_revision=baseline['revision'])
+            self.assertLess(accepted['trajectory']['image-10'][0][0], 9.)
+            self.assertLess(accepted['landmarks']['point-10'][0], 9.)
+            self.assertTrue(accepted['closures']['a'*64]['active'])
+            later = append(m, accepted, 11)
+            baseline_later = append(clean, clean_scene, 11)
+            reopened = self.make(path)
+            self.assertEqual(reopened.snapshot(), later)
+            evidence = proof('b', 'survey', 10., 15, .04)
+            restored = reopened.revoke('a'*64, evidence, epoch=0,
+                                       expected_revision=later['revision'])
+            self.assertEqual(restored['trajectory'], baseline_later['trajectory'])
+            self.assertEqual(restored['landmarks'], baseline_later['landmarks'])
+            self.assertTrue(restored['closures']['a'*64]['accepted'])
+            self.assertFalse(restored['closures']['a'*64]['active'])
+            self.assertEqual(restored['closures']['a'*64]['contradiction']['source_id'], 'survey')
+            self.assertEqual(m.snapshot(), restored)
+
+    def test_fake_and_replayed_geometry_do_not_commit(self):
+        m = self.make()
+        baseline = self.route(m)
+        false = global_loop.LoopProof(proof().edge, 'surveyed', 'c'*64, 'matcher', 12, 2, .4, 15.)
+        with self.assertRaises(ValueError):
+            m.accept(false, epoch=0, expected_revision=baseline['revision'])
+        self.assertEqual(m.snapshot(), baseline)
+        accepted = m.accept(proof(), epoch=0, expected_revision=baseline['revision'])
+        for contradiction in (proof('a', 'survey', 10., 20), proof('b', 'matcher', 10., 20),
+                              proof('b', 'survey', 8.2, 20), proof('b', 'survey', 10., 8),
+                              proof('b', 'survey', 10., 20, .2)):
+            with self.subTest(contradiction=contradiction), self.assertRaises(ValueError):
+                m.revoke('a'*64, contradiction, epoch=0, expected_revision=accepted['revision'])
+            self.assertEqual(m.snapshot(), accepted)
+
+    def test_timeout_disconnection_stale_and_capacity_are_atomic(self):
+        m = self.make(max_frames=11, max_landmarks=12)
+        original = self.route(m)
+        with self.assertRaises(TimeoutError):
+            m.accept(proof(), epoch=0, expected_revision=original['revision'],
+                     deadline_ns=time.monotonic_ns()-1)
+        with patch.object(global_loop.PoseGraph, 'optimize', side_effect=TimeoutError):
+            with self.assertRaises(TimeoutError):
+                m.accept(proof(), epoch=0, expected_revision=original['revision'])
+        with self.assertRaises(ValueError):
+            append(m, original, 11)
+        self.assertEqual(m.snapshot(), original)
+        reconnect = m.reconnect(2, expected_revision=original['revision'])
+        for epoch, revision in ((0, reconnect['revision']), (2, original['revision'])):
+            with self.assertRaises(ValueError):
+                m.accept(proof(), epoch=epoch, expected_revision=revision)
+        self.assertEqual(m.snapshot(), reconnect)
+
+    def test_nonfinite_corrupt_geometry_and_sql_rollback(self):
+        m = self.make()
+        original = self.route(m)
+        for vector in ((float('inf'), 0., 0.), (False, 0., 0.), (1., 0.)):
+            bad_frame = global_loop.LoopFrame('bad', 12, {'p': vector})
+            with self.assertRaises(ValueError):
+                m.append(bad_frame, RelativeEdge('image-10','bad',(1.,0.,0.),ZERO),
+                         epoch=0, expected_revision=original['revision'])
+        m.db.execute("CREATE TRIGGER fail_publication BEFORE UPDATE ON loop_graph_state "
+                     "BEGIN SELECT RAISE(ABORT, 'injected write failure'); END")
+        with self.assertRaisesRegex(Exception, 'injected write failure'):
+            m.accept(proof(), epoch=0, expected_revision=original['revision'])
+        m.db.execute('DROP TRIGGER fail_publication')
+        self.assertEqual(m.snapshot(), original)
+        accepted = m.accept(proof(), epoch=0, expected_revision=original['revision'])
+        self.assertEqual(accepted['revision'], original['revision']+1)
+        m.db.execute("UPDATE loop_graph_state SET payload='broken'")
+        with self.assertRaisesRegex(ValueError, 'corrupt'):
+            m.snapshot()
