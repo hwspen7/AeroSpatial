@@ -13,6 +13,8 @@ import subprocess
 import tarfile
 import tempfile
 
+from visual_sdk_notices import notices
+
 
 def run(command, **kwargs):
     return subprocess.run([os.fspath(x) for x in command], check=True, text=True, **kwargs)
@@ -35,13 +37,16 @@ def isolated_libraries(root, installed, host):
         with path.open("rb") as stream:
             if stream.read(4) == b"\x7fELF":
                 files.add(path)
+    # Audit individual ELF objects with the wheel-private directories
+    # available. Transitive RPATH can otherwise make ldd on a dependency
+    # differ from loading it as a legitimate parent module. The real
+    # isolated run below does not set this variable.
+    wheel_paths = sorted(path for path in installed.rglob("*.libs") if path.is_dir())
+    env = dict(PATH="/usr/bin:/bin", LC_ALL="C",
+               LD_LIBRARY_PATH=os.pathsep.join(map(str, [installed / "python/lib", *wheel_paths])))
     for file in sorted(files):
-        line_items = run(["ldd", file], capture_output=True).stdout
+        line_items = run(["ldd", file], capture_output=True, env=env).stdout
         if "not found" in line_items:
-            if file.name == "libpython3.so" and "libpython3.11.so.1.0" in line_items:
-                # This CPython developer stub is never loaded by the worker;
-                # its private real library is already present under python/lib.
-                continue
             raise RuntimeError(f"unresolved runtime dependency: {file.name}: {line_items}")
         for path in re.findall(r"(?m)^\s*(?:[^\n]+ => )?(/[^\n]+?)\s+\(0x[0-9a-f]+\)", line_items):
             source = Path(path)
@@ -87,6 +92,9 @@ def main():
             raise SystemExit("archive does not describe the exact candidate source and platform")
         if len(declared["wheels"]) != 4 or not all(re.fullmatch("[0-9a-f]{64}", pin) for pin in declared["wheels"].values()):
             raise SystemExit("archive wheel provenance is incomplete")
+        checked = notices(package)
+        if checked != declared.get("notices"):
+            raise SystemExit("packaged upstream license notice inventory drift")
         host = jail / "host"
         run([os.environ.get("CC", "cc"), "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
              "-I", package / "include", package / "share/aerospatial/host.c",
@@ -118,9 +126,16 @@ def main():
                 or not report.get("point_count") or not report.get("inertial_bundle_adjustment")
                 or not report.get("passive_no_exposure") or not report.get("relocalized")):
             raise RuntimeError("isolated C host failed the actual pose, map, timing or recovery requirements")
+        for name in ("depth_imu", "stereo_imu"):
+            evidence = report[name]
+            if (evidence["frames"] != report["frames"] or evidence["map_keyframes"] < 2
+                    or evidence["pose_p95_ms"] > 150 or evidence["pose_max_ms"] > 1000
+                    or evidence["max_error_m"] > .02):
+                raise RuntimeError(f"isolated {name} did not qualify")
         report.update(archive_sha256=digest(options.archive), source=declared["source"],
                       isolation="networkless-empty-chroot", no_system_python=True,
-                      platform_libraries=libraries, wheel_hashes=declared["wheels"])
+                      platform_libraries=libraries, wheel_hashes=declared["wheels"],
+                      verified_upstream_notices=len(checked))
         print(json.dumps(report, sort_keys=True, separators=(",", ":")))
 
 

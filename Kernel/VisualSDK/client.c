@@ -166,16 +166,19 @@ enum aero_visual_status aero_visual_call(aero_visual *session, uint32_t operatio
     int64_t start = milliseconds();
     if (start < 0) return AERO_VISUAL_DISCONNECTED;
     const int64_t deadline = start + timeout_ms;
-    unsigned char header[16];
+    unsigned char header[24];
     memcpy(header, "ASVW", 4);
     store32(header + 4, session->sequence);
     store32(header + 8, operation);
     store32(header + 12, (uint32_t)size);
+    const uint64_t deadline_ns = (uint64_t)deadline * UINT64_C(1000000);
+    store32(header + 16, (uint32_t)(deadline_ns >> 32));
+    store32(header + 20, (uint32_t)deadline_ns);
     enum aero_visual_status result = transfer(session->channel, header, sizeof(header), 1, deadline);
     if (result == AERO_VISUAL_OK)
         result = transfer(session->channel, (void *)input, size, 1, deadline);
     if (result == AERO_VISUAL_OK)
-        result = transfer(session->channel, header, sizeof(header), 0, deadline);
+        result = transfer(session->channel, header, 16, 0, deadline);
     if (result != AERO_VISUAL_OK) goto failed;
     const uint32_t remote = load32(header + 8), length = load32(header + 12);
     if (memcmp(header, "ASVW", 4) || load32(header + 4) != session->sequence ||

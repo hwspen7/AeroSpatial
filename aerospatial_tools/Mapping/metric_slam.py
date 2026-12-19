@@ -12,6 +12,7 @@ import __main__
 from dataclasses import dataclass
 import math
 import sqlite3
+from time import perf_counter_ns
 
 import numpy as np
 
@@ -79,6 +80,14 @@ def _ordered_landmark_rows(db, table, ids, columns):
         rows.update((row[0], row[1:]) for row in db.execute(
             f'SELECT id,{columns} FROM {table} WHERE id IN ({parameters})', keys))
     return {k: rows[k] for k in ids if k in rows}
+
+
+def _deadline_stamp(deadline_ns):
+    if deadline_ns is not None:
+        if type(deadline_ns) is not int or deadline_ns < 0:
+            raise ValueError("invalid metric observation deadline")
+        if perf_counter_ns() >= deadline_ns:
+            raise TimeoutError("metric observation deadline before commit")
 
 
 class MetricMap:
@@ -169,7 +178,8 @@ class MetricMap:
         with budget_allocation(self._resources,'mapping registration',self._workspace):
             return self._observe(time_ns,points,descriptors=descriptors)
 
-    def _observe(self,time_ns,points,*,descriptors=None):
+    def _observe(self,time_ns,points,*,descriptors=None,deadline_ns=None):
+        _deadline_stamp(deadline_ns)
         self._check_rss()
         if (type(time_ns) is not int or not 0 < time_ns < 2**63 or
                 not isinstance(points, dict) or not 4 <= len(points) <= 2048 or
@@ -236,6 +246,7 @@ class MetricMap:
             if reviewing:
                 self.db.execute("INSERT INTO visual_review(time_ns,status) VALUES(?,'candidate')", (time_ns,))
             self._check_rss()  # Still reversible, including pose, tracks and descriptors.
+            _deadline_stamp(deadline_ns)
         if self.loop_interval and (count+1) % self.loop_interval == 0:
             self._schedule_safely()
         return Registration(time_ns, r, t, len(accepted), rejected, new, rms)
@@ -407,12 +418,13 @@ class MetricMap:
         self._schedule_safely()
         return self.flush()
 
-    def rgbd(self, time_ns, gray, depth_m, intrinsics):
+    def rgbd(self, time_ns, gray, depth_m, intrinsics, *, deadline_ns=None):
         """Associate ORB descriptors with stored points using mutual Hamming matches."""
         with budget_allocation(self._resources,'mapping feature extraction',self._workspace):
-            return self._rgbd(time_ns,gray,depth_m,intrinsics)
+            return self._rgbd(time_ns,gray,depth_m,intrinsics,deadline_ns=deadline_ns)
 
-    def _rgbd(self,time_ns,gray,depth_m,intrinsics):
+    def _rgbd(self,time_ns,gray,depth_m,intrinsics,*,deadline_ns=None):
+        _deadline_stamp(deadline_ns)
         self._check_rss()
         import cv2
         from aerospatial_tools.landmark_search import rgbd_features
@@ -434,7 +446,7 @@ class MetricMap:
             name = matches.get(index, f'rgbd-{time_ns}-{index}')
             points[name] = point
             descriptors[name] = features[index].tobytes()
-        return self._observe(time_ns, points, descriptors=descriptors)
+        return self._observe(time_ns, points, descriptors=descriptors, deadline_ns=deadline_ns)
 
     def scene(self):
         """Read a bounded snapshot. Timestamps are decimal strings for JavaScript."""

@@ -25,7 +25,8 @@ have separate deadlines from the frame path. On an IPC timeout, the
 connection is poisoned. An application must reopen and inspect its
 durable frontier before repeating a potentially acknowledged operation.
 An inertial session needs a new independent initialization after worker
-loss; prior data persists as a separate map. Database paths are trusted
+loss; prior data persists and reopens for inspection without silently resuming an
+uninitialized live estimator. Database paths are trusted
 local application paths and are not used for interprocess framing. One
 writer is permitted per database.
 
@@ -36,6 +37,9 @@ The generic C request supplies one operation and its bounded payload.
 The C API adds and validates the pipe header; the wire envelope begins
 with four ASCII bytes ASVW, then request sequence, operation (response
 status for a reply) and payload bytes, all unsigned big-endian 32-bit.
+Requests append an unsigned big-endian 64-bit monotonic deadline in
+nanoseconds before the payload. The engine checks it before dispatch
+and before committing metric frame state. Responses omit that field.
 Sequences begin at one and increase on every frame, including semantic
 errors. An invalid header or interrupted payload disconnects. Results
 are UTF-8 JSON (length-delimited, no implicit trailing NUL).
@@ -72,6 +76,12 @@ are UTF-8 JSON (length-delimited, no implicit trailing NUL).
   metric scene and exposes global map refinement. The inertial route
   returns the actual pose graph and landmark revisions; the production
   verifier triggers optimization on admissible loop evidence.
+
+The package retains the pinned interpreter and wheel license files and
+OpenCV's redistributed third-party notices, including its FFmpeg notice.
+The inventory and byte hashes are in the packaged input manifest. The
+platform must supply its normal Linux dynamic loader and system C/C++
+libraries; private numerical and codec dependencies move with the SDK.
 
 All protocol clock values are host-mapped integer nanoseconds; JSON
 response receipt and exposure identifiers preserve integer bits as decimal

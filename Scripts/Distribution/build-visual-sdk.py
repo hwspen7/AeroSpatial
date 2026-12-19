@@ -15,6 +15,8 @@ import tempfile
 from urllib.parse import unquote, urlsplit
 from urllib.request import urlopen
 
+from visual_sdk_notices import notices
+
 ROOT = Path(__file__).resolve().parents[2]
 REQUIREMENTS = {"numpy", "opencv-python-headless", "psutil", "scipy"}
 
@@ -48,6 +50,9 @@ def main():
         raise SystemExit("the distributed visual worker is qualified for Linux x86_64 only")
     if archive.exists():
         raise SystemExit("refusing to overwrite an existing SDK archive")
+    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    if subprocess.check_output(["git", "status", "--porcelain", "--untracked-files=no"], cwd=ROOT).strip():
+        raise SystemExit("visual SDK build requires a clean tracked source checkout")
     pin = json.loads((ROOT / "Scripts/Dependencies/toolchains.json").read_text())["clock_python"]
     with tempfile.TemporaryDirectory(prefix="aerospatial-visual-build-") as scratch:
         work = Path(scratch)
@@ -90,8 +95,12 @@ def main():
             if location.scheme != "file" or wheel.parent != wheels.resolve() or sha256(wheel) != digest:
                 raise SystemExit("installed wheel origin mismatch")
             wheel_pins[wheel.name] = digest
-        shutil.copytree(ROOT / "aerospatial_tools", site / "aerospatial_tools",
-                        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        sources = subprocess.check_output(["git", "ls-files", "-z", "--", "aerospatial_tools"],
+                                          cwd=ROOT).split(b"\0")
+        for path in map(os.fsdecode, filter(None, sources)):
+            destination = site / path
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / path, destination)
         _run([interpreter, "-I", "-B", "-c",
               "import cv2,numpy,scipy,psutil; from aerospatial_tools.HostIO.visual_worker import VisualSession"])
         build = work / "c-sdk"
@@ -102,13 +111,12 @@ def main():
         docs = release / "share/aerospatial"
         docs.mkdir(parents=True)
         shutil.copy(ROOT / "LICENSE", docs / "LICENSE")
-        shutil.copy(ROOT / "Docs/Development/VISUAL_SDK.md", docs)
+        shutil.copy(ROOT / "Docs/VisualSDK/README.md", docs / "VISUAL_SDK.md")
         shutil.copy(ROOT / "Examples/VisualSDK/host.c", docs)
         shutil.copy(lock, docs)
         (docs / "worker-inputs.json").write_text(json.dumps(dict(
             python=pin, wheels=wheel_pins,
-            source=subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
-            platform="linux-x86_64"), indent=2, sort_keys=True)+"\n")
+            source=revision, platform="linux-x86_64", notices=notices(release)), indent=2, sort_keys=True)+"\n")
         with tarfile.open(archive, "x:gz") as output:
             output.add(release, arcname="aerospatial-visual-sdk")
     print(json.dumps(dict(archive=str(archive), sha256=sha256(archive), platform="linux-x86_64"), sort_keys=True))
