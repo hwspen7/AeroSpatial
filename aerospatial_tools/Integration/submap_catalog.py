@@ -230,6 +230,23 @@ class SubmapCatalog:
         return count,windows_count
 
     def query(self, time_ns, points, descriptors, *, calibration, tolerance=.08):
+        return self._query(time_ns,points,descriptors,calibration=calibration,tolerance=tolerance)
+
+    def query_cross_rig(self,time_ns,points,descriptors,*,calibration,source,target,
+                        registration,registration_sha256,tolerance=.08):
+        """Search exactly one independently registered foreign target, in its metric frame."""
+        from aerospatial_tools.submap_alignment import align_sessions
+        if registration is None or registration_sha256 is None:
+            raise ValueError('cross-rig query requires a registration file and trusted digest')
+        stamp=_revision(self.db)
+        proof=align_sessions(self,source,target,registration=registration,
+                             registration_sha256=registration_sha256)
+        if calibration!=proof.source_calibration:
+            raise ValueError('query calibration does not match the registered source')
+        return self._query(time_ns,points,descriptors,calibration=proof.calibration,tolerance=tolerance,
+                           target_evidence=(proof.target_session,proof.target_snapshot,stamp))
+
+    def _query(self,time_ns,points,descriptors,*,calibration,tolerance,target_evidence=None):
         if self.db.in_transaction or type(calibration) is not str or not 1<=len(calibration)<=128:
             raise ValueError('invalid catalog query')
         query,desc=prepare_query(time_ns,points,descriptors,tolerance)
@@ -238,10 +255,17 @@ class SubmapCatalog:
             stamp=_revision(self.db)
             inactive=sorted(_inactive_sessions(self.db))
             clause='' if not inactive else ' AND id NOT IN ('+','.join('?' for _ in inactive)+')'
+            bindings=(calibration,*inactive)
+            if target_evidence is not None:
+                session_id,expected_snapshot,expected_stamp=target_evidence
+                if stamp!=expected_stamp:
+                    raise ValueError('catalog changed after cross-rig validation; retry')
+                clause+=' AND id=? AND digest=?'
+                bindings+=session_id,bytes.fromhex(expected_snapshot)
             rows=self.db.execute('''SELECT id,frame,calibration,cell_m,landmarks,reviewed,
                                           window_count,work,length(payload),length(digest)
                                    FROM map_session WHERE calibration=?'''+clause+' ORDER BY id LIMIT ?',
-                                 (calibration,*inactive,_SESSIONS+1)).fetchall()
+                                 (*bindings,_SESSIONS+1)).fetchall()
             if not rows:
                 raise NoFeatureMatch('no catalog session for calibration')
             if len(rows)>_SESSIONS or any(type(r[4]) is not int or not 8<=r[4]<=_LANDMARKS or
@@ -315,6 +339,10 @@ def main():
     find.add_argument('catalog',type=Path)
     find.add_argument('frame',type=Path)
     find.add_argument('--calibration',required=True)
+    find.add_argument('--cross-rig-source')
+    find.add_argument('--cross-rig-target')
+    find.add_argument('--registration',type=Path)
+    find.add_argument('--registration-sha256')
     find.add_argument('--time-ns',required=True,type=int)
     args=cli.parse_args()
     try:
@@ -327,7 +355,17 @@ def main():
             with _archive(args.frame,({'luma','depth_m','intrinsics'},)) as data:
                 points,desc=rgbd_features(data['luma'],data['depth_m'],data['intrinsics'])
             with SubmapCatalog(args.catalog,read_only=True) as catalog:
-                hit=catalog.query(args.time_ns,points,desc,calibration=args.calibration)
+                directed=(args.cross_rig_source,args.cross_rig_target,args.registration,
+                          args.registration_sha256)
+                if any(value is not None for value in directed):
+                    if any(value is None for value in directed):
+                        raise ValueError('cross-rig query requires source, target, registration and digest')
+                    hit=catalog.query_cross_rig(args.time_ns,points,desc,calibration=args.calibration,
+                                                source=args.cross_rig_source,target=args.cross_rig_target,
+                                                registration=args.registration,
+                                                registration_sha256=args.registration_sha256)
+                else:
+                    hit=catalog.query(args.time_ns,points,desc,calibration=args.calibration)
             output=dict(mode='read-only-submap-candidate',session_id=hit.session_id,frame_id=hit.frame_id,
                         cell=hit.cell,agreeing_windows=hit.agreeing_windows,time_ns=str(hit.pose.timestamp_ns),
                         rotation=hit.pose.rotation.tolist(),position_m=hit.pose.position.tolist(),

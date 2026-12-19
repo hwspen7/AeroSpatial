@@ -12,7 +12,7 @@ import numpy as np
 from aerospatial_tools.landmark_search import MAX_REFERENCE, NoFeatureMatch, _revision, unique_matching
 from aerospatial_tools.metric_slam import _fit, _register
 from aerospatial_tools.submap_catalog import (AmbiguousSubmap, SubmapCatalog, _CELLS, _WIDTH,
-                                              _WINDOW_LANDMARKS, _checksum, _identity)
+                                              _WINDOW_LANDMARKS, _checksum, _identity, _inactive_sessions)
 
 
 @dataclass(frozen=True)
@@ -31,6 +31,14 @@ class SessionAlignment:
     holdout_inliers: int
     holdout_rms_m: float
     rms_m: float
+
+
+@dataclass(frozen=True)
+class CrossRigAlignment(SessionAlignment):
+    source_calibration: str
+    registration_sha256: str
+    survey_holdout_pairs: int
+    survey_holdout_max_m: float
 
 
 def _snapshot(db, session):
@@ -74,8 +82,9 @@ def _strict_mask(error,tolerance,minimum):
     return mask
 
 
-def _estimate(a,b,source_features,target_features,tolerance):
-    pairs,aliases=unique_matching(source_features,target_features,symmetric_aliases=True)
+def _estimate(a,b,source_features,target_features,tolerance,*,matching=None):
+    pairs,aliases=(unique_matching(source_features,target_features,symmetric_aliases=True)
+                   if matching is None else matching)
     if aliases>=8:
         raise AmbiguousSubmap('repeated descriptors could hide an alternate frame transform')
     if len(pairs)<max(24,math.ceil(.10*min(len(a),len(b)))):
@@ -111,21 +120,49 @@ def _estimate(a,b,source_features,target_features,tolerance):
             int(good.sum()),holdout_rms,float(np.sqrt(np.mean(err_final[final]**2))))
 
 
-def align_sessions(catalog, source, target, *, tolerance_m=.05):
+def align_sessions(catalog, source, target, *, tolerance_m=.05, registration=None,
+                   registration_sha256=None):
     """Return target_from_source; never mutate the catalogue, maps or live tracking."""
     source,target=_identity(source),_identity(target)
     if source==target or type(tolerance_m) not in (float,int) or not .001<=tolerance_m<=.08:
         raise ValueError('invalid source, target or metric tolerance')
     if not catalog.read_only or catalog.db.in_transaction:
         raise ValueError('alignment requires an idle read-only catalog')
+    if (registration is None)!=(registration_sha256 is None):
+        raise ValueError('cross-rig alignment requires both registration file and trusted digest')
     db=catalog.db
     db.execute('BEGIN')
     try:
         stamp=_revision(db)
-        a,ca,da,x,fx=_snapshot(db,source)
-        b,cb,db_hash,y,fy=_snapshot(db,target)
+        if registration is not None and ({source,target} & _inactive_sessions(db)):
+            raise ValueError('cross-rig registration references a retired source or target')
+        source_row=_snapshot(db,source)
+        target_row=_snapshot(db,target)
     finally:
         db.rollback()
+    a,ca,da,x,fx=source_row
+    b,cb,db_hash,y,fy=target_row
+    if registration is not None:
+        # Lazy bridge: independent verification also serves the durable merge.
+        from aerospatial_tools.online_map_merge import (
+            _CROSS_RIG_REGISTRATION, _agree_with_survey, _bind_registration, _digest,
+            _read_registration,
+        )
+        proof,rotation,shift,(survey_pairs,survey_error)=_read_registration(
+            registration,_digest(registration_sha256))
+        if proof['schema']!=_CROSS_RIG_REGISTRATION:
+            raise ValueError('cross-rig alignment requires directed cross-rig registration')
+        _bind_registration(proof,source,target,source_row,target_row)
+        _,_,_,evidence=_agree_with_survey(
+            x,y,fx,fy,rotation,shift,proof=proof,tolerance_m=tolerance_m)
+        matrix=np.eye(4)
+        matrix[:3,:3],matrix[:3,3]=rotation,shift
+        if _revision(db)!=stamp:
+            raise ValueError('catalog changed during alignment; retry')
+        # Return the surveyed transform measured without either holdout.
+        return CrossRigAlignment(source,a,da,target,b,db_hash,cb,
+                                 tuple(map(tuple,matrix.tolist())),*evidence[1:],
+                                 ca,registration_sha256,survey_pairs,survey_error)
     if ca!=cb or a==b:
         raise ValueError('alignment requires distinct frames under the same calibration')
     evidence=_estimate(x,y,fx,fy,tolerance_m)
@@ -199,10 +236,14 @@ def main():
     parser.add_argument('--target',required=True)
     parser.add_argument('--tolerance-m',type=float,default=.05)
     parser.add_argument('--aligned-view',action='store_true',help='print inert verified map view instead of transform')
+    parser.add_argument('--registration',type=Path)
+    parser.add_argument('--registration-sha256')
     parser.add_argument('--source-snapshot')
     parser.add_argument('--target-snapshot')
     parser.add_argument('--duplicate-tolerance-m',type=float,default=.02)
     args=parser.parse_args()
+    if args.aligned_view and (args.registration is not None or args.registration_sha256 is not None):
+        parser.error('use the independently registered merge for a cross-rig union')
     if not args.aligned_view and (args.source_snapshot is not None or args.target_snapshot is not None):
         parser.error('snapshot arguments require --aligned-view')
     try:
@@ -213,7 +254,9 @@ def main():
                                         expected_target_snapshot=args.target_snapshot,
                                         tolerance_m=args.tolerance_m,duplicate_tolerance_m=args.duplicate_tolerance_m)
             else:
-                result=asdict(align_sessions(catalog,args.source,args.target,tolerance_m=args.tolerance_m))
+                result=asdict(align_sessions(catalog,args.source,args.target,tolerance_m=args.tolerance_m,
+                                             registration=args.registration,
+                                             registration_sha256=args.registration_sha256))
         print(json.dumps(result,allow_nan=False))
     except (ValueError,OSError,sqlite3.Error) as exc:
         parser.error(str(exc))
