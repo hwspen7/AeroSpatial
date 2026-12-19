@@ -118,3 +118,61 @@ class SequenceTruthTests(unittest.TestCase):
         est[1,0,0]=2
         with self.assertRaisesRegex(ValueError,'rigid'):
             score_trajectory(stamp,est,gt,len(stamp))
+
+    def test_complete_left_frontier_refuses_stereo_gaps_and_unregistered_extras(self):
+        q=runpy.run_path(str(Path(__file__).resolve().parents[2]/
+                             'Scripts/Validation/qualify-sequence-truth.py'))
+        pair=q['stereo_frontier']
+        left=[(100,['100.png']),(200,['200.png']),(300,['300.png'])]
+        right=left+[(400,['400.png'])]
+        t,names,orphans=pair(left,right,allowed_right_only=(400,))
+        np.testing.assert_array_equal(t,[100,200,300])
+        self.assertEqual(names,[('100.png','100.png'),('200.png','200.png'),('300.png','300.png')])
+        self.assertEqual(orphans,(400,))
+        with self.assertRaisesRegex(ValueError,'unmatched'):
+            pair(left,right)
+        with self.assertRaisesRegex(ValueError,'stereo'):
+            pair(left,[right[0],*right[2:]],allowed_right_only=(400,))
+        with self.assertRaisesRegex(ValueError,'published stereo image'):
+            pair(left,right[:1]+[(200,['incorrect.png'])]+right[2:],allowed_right_only=(400,))
+
+    def test_independent_marker_uses_fixed_inverse_extrinsic_and_rejects_invalid_rotation(self):
+        q=runpy.run_path(str(Path(__file__).resolve().parents[2]/
+                             'Scripts/Validation/qualify-sequence-truth.py'))
+        transform=q['optical_camera_transform']
+        marker=np.eye(4)
+        marker[:3,:3]=Rotation.from_euler('x',27,degrees=True).as_matrix()
+        marker[:3,3]=[.043,.12,-.02]
+        camera=np.eye(4)
+        camera[:3,:3]=Rotation.from_euler('y',-38,degrees=True).as_matrix()
+        camera[:3,3]=[.11,-.02,.12]
+        np.testing.assert_allclose(transform(marker.round(5),camera),
+                                   np.linalg.inv(marker)@camera,atol=.00002)
+        marker[0,0]=.98
+        with self.assertRaisesRegex(ValueError,'proper rotation'):
+            transform(marker,camera)
+        marker[0,0]=-1
+        with self.assertRaisesRegex(ValueError,'proper rotation'):
+            transform(marker,camera)
+
+    def test_startup_seeks_spread_raw_stereo_support_without_lowering_minimum(self):
+        from aerospatial_tools.incremental_vio import CalibratedFrame, StereoObservation
+        q=runpy.run_path(str(Path(__file__).resolve().parents[2]/
+                             'Scripts/Validation/qualify-sequence-truth.py'))
+        rng=np.random.default_rng(564)
+        bright=rng.integers(5,250,(144,256),np.uint8)
+        weak=rng.integers(96,160,(48,256),np.uint8)
+        left=np.vstack((bright,weak))
+        right=np.vstack((rng.integers(5,250,bright.shape,np.uint8),np.roll(weak,-12,axis=1)))
+        first=CalibratedFrame(1,1,0,left,np.eye(4),None,StereoObservation(right,1,0))
+        later=CalibratedFrame(50_000_001,50_000_001,0,np.roll(left,-2,axis=1),np.eye(4),None,
+                              StereoObservation(np.roll(right,-2,axis=1),50_000_001,0))
+        raw=q['tracks']([first.image,later.image])
+        self.assertLess(np.isfinite(q['feature_depth'](left,right,raw[0],fx=150.,baseline_m=.16)).sum(),24)
+        one,two,d=q['startup_metric_correspondences'](first,later,150.,.16)
+        self.assertGreaterEqual(len(d),24)
+        np.testing.assert_allclose(np.median(d),2.,rtol=0,atol=.01)
+        np.testing.assert_allclose(np.median(two-one,axis=0),[-2.,0.],atol=.02)
+        occluded=CalibratedFrame(50_000_001,50_000_001,0,np.zeros_like(left),np.eye(4),None,None)
+        with self.assertRaises(ValueError):
+            q['startup_metric_correspondences'](first,occluded,150.,.16)

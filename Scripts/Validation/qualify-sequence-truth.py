@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Cold-start passive stereo/IMU qualification against one pinned full public sequence."""
+"""Cold-start passive stereo/IMU qualification against pinned full public sequences."""
 import argparse
 from copy import copy
 import csv
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from hashlib import sha256
 from io import TextIOWrapper
 import json
@@ -16,30 +16,75 @@ import cv2
 import numpy as np
 from scipy.spatial.transform import Rotation, Slerp
 
-from aerospatial_tools.camera_replay import tracks
+from aerospatial_tools.camera_replay import spatial_reserve_tracks, tracks
 from aerospatial_tools.incremental_vio import CalibratedFrame, IncrementalVIO, StereoObservation
 from aerospatial_tools.stereo_depth import feature_depth
+from aerospatial_tools.tracking_status import VisualTrackingLost
 from aerospatial_tools.Validation.sequence_truth import initialize, initialize_moving, score_trajectory
 
-SEQUENCE='Vicon Room 1 01 easy'
-ARCHIVE_SHA256='a920fe5b5e69a6ad19b32f1cfaf90ac2f59d45dfd1ca18cc9722e07684ba45fa'
-ARCHIVE_BYTES=1_149_702_102
+@dataclass(frozen=True)
+class SourceContract:
+    label: str
+    archive_bytes: int
+    digest: str
+    optical_reference: bool
+    right_only: tuple[int, ...] = ()
+
+
+LEGACY = SourceContract('Vicon Room 1 01 easy', 1_149_702_102,
+    'a920fe5b5e69a6ad19b32f1cfaf90ac2f59d45dfd1ca18cc9722e07684ba45fa', False)
+COMPLETE = SourceContract('Vicon Room 1 02 medium', 668_079_368,
+    '0cf5d44baf7aac5d6d705dfb6c5abdd097139bc95aa252dc0c00c66d479ebfc2', True,
+    (1403715609412143104,))
+SOURCES = {contract.archive_bytes: contract for contract in (LEGACY, COMPLETE)}
 PREFIX='mav0/'
-TRUTH_PATH='state_groundtruth_estimate0/data.csv'
 REFERENCE_GAP_NS=20_000_000
 
 
 def verify_archive(stream):
     before=Path(stream.name).stat()
-    if not stat.S_ISREG(before.st_mode) or before.st_size!=ARCHIVE_BYTES:
+    contract=SOURCES.get(before.st_size)
+    if not stat.S_ISREG(before.st_mode) or contract is None:
         raise ValueError('expected the exact pinned full public sequence archive size')
     h=sha256()
     for block in iter(lambda:stream.read(1024*1024),b''):
         h.update(block)
     after=Path(stream.name).stat()
-    if h.hexdigest()!=ARCHIVE_SHA256 or (before.st_size,before.st_mtime_ns)!=(after.st_size,after.st_mtime_ns):
+    if h.hexdigest()!=contract.digest or (before.st_size,before.st_mtime_ns)!=(after.st_size,after.st_mtime_ns):
         raise ValueError('public sequence archive digest mismatch')
     stream.seek(0)
+    return contract
+
+
+def stereo_frontier(left,right,*,allowed_right_only=()):
+    """Every original primary exposure must have its exact stereo partner."""
+    for camera in (left,right):
+        if any(names!=[str(ts)+'.png'] for ts,names in camera):
+            raise ValueError('invalid published stereo image paths')
+    left_stamps=np.array([ts for ts,_ in left],np.int64)
+    right_names={ts:names[0] for ts,names in right}
+    if len(set(left_stamps))!=len(left) or len(right_names)!=len(right):
+        raise ValueError('duplicate published stereo exposures')
+    if any(ts not in right_names for ts,_ in left):
+        raise ValueError('published stereo input lacks an exact primary partner')
+    extras=tuple(sorted(right_names.keys()-set(left_stamps)))
+    if extras!=allowed_right_only or any(ts<=left[-1][0] for ts in extras):
+        raise ValueError('unexpected unmatched right exposure in public sequence')
+    return left_stamps,[(name[0],right_names[ts]) for ts,name in left],extras
+
+
+def optical_camera_transform(body_from_marker,body_from_camera):
+    """Only repair decimal rounding of the publisher's fixed calibrated axes."""
+    marker=np.asarray(body_from_marker,dtype=float).copy()
+    if (marker.shape!=(4,4) or not np.isfinite(marker).all()
+            or not np.array_equal(marker[3],[0,0,0,1])):
+        raise ValueError('invalid optical marker extrinsic')
+    u,_,vt=np.linalg.svd(marker[:3,:3])
+    closest=u@vt
+    if (np.linalg.det(closest)<0 or np.linalg.norm(closest-marker[:3,:3],ord='fro')>2e-5):
+        raise ValueError('published optical extrinsic is not a proper rotation')
+    marker[:3,:3]=closest
+    return np.linalg.inv(marker)@body_from_camera
 
 
 def rows(archive,name, *, limit=200_000):
@@ -115,44 +160,70 @@ def frame_reader(archive,exposures,names,extrinsics,maps,size):
     return get
 
 
-def visual_prefix(get, exposures, intrinsics, baseline, extrinsics):
-    """Obtain a bounded metric startup history from passive stereo correspondences."""
-    camera_from_body=np.linalg.inv(extrinsics)
-    first_from_camera=np.eye(4)
-    poses=[camera_from_body]
-    prior=get(0)
+def startup_metric_correspondences(prior,current,fx,baseline):
+    """Reuse the production stereo reserve without lowering bootstrap support."""
+    for detector in (tracks,spatial_reserve_tracks):
+        try:
+            path=detector([prior.image,current.image])
+        except VisualTrackingLost:
+            continue
+        if path.ndim!=3 or path.shape[0]!=2 or path.shape[1]<24:
+            continue
+        depth=feature_depth(prior.image,prior.stereo.right_image,path[0],fx=fx,baseline_m=baseline)
+        valid=np.isfinite(depth)&(depth>=.05)&(depth<=30)
+        if int(valid.sum())>=24:
+            return path[0,valid],path[1,valid],depth[valid]
+    raise ValueError('moving cold-start lacks metric stereo geometry')
+
+
+def startup_relative_camera(prior,current,intrinsics,baseline):
     fx,fy,cx,cy=intrinsics
     k=np.array([[fx,0.,cx],[0.,fy,cy],[0.,0.,1.]])
+    previous,following,depth=startup_metric_correspondences(prior,current,fx,baseline)
+    rays=np.column_stack(((previous[:,0]-cx)/fx,(previous[:,1]-cy)/fy,np.ones(len(previous))))
+    good,rvec,vector,inliers=cv2.solvePnPRansac(rays*depth[:,None],following,k,None,
+            iterationsCount=100,reprojectionError=1.5,confidence=.99,flags=cv2.SOLVEPNP_EPNP)
+    if not good or inliers is None or len(inliers)<24 or len(inliers)<.45*len(previous):
+        raise ValueError('moving cold-start cannot validate metric stereo pose')
+    inds=inliers.ravel()
+    good,rvec,vector=cv2.solvePnP((rays*depth[:,None])[inds],following[inds],k,None,
+                 rvec,vector,useExtrinsicGuess=True,flags=cv2.SOLVEPNP_ITERATIVE)
+    if not good or np.linalg.norm(rvec)>.25 or np.linalg.norm(vector)>.35:
+        raise ValueError('moving cold-start stereo geometry regressed between nearby frames')
+    new_from_previous=np.eye(4)
+    new_from_previous[:3,:3]=cv2.Rodrigues(rvec)[0]
+    new_from_previous[:3,3]=vector.ravel()
+    return new_from_previous
+
+
+def visual_prefix(get, exposures, intrinsics, baseline, extrinsics):
+    """Measure every bootstrap pose, retaining no more than two prior frames."""
+    camera_from_body=np.linalg.inv(extrinsics)
+    first_from_camera=[np.eye(4)]
+    recent=[(0,get(0))]
     stop=np.searchsorted(exposures,exposures[0]+1_500_000_000,side='right')
     if not 12<=stop<=41:
         raise ValueError('moving cold-start lacks a bounded calibrated stereo prefix')
     for i in range(1,stop):
         current=get(i)
-        path=tracks([prior.image,current.image])
-        if path.ndim!=3 or path.shape[0]!=2 or path.shape[1]<24:
-            raise ValueError('moving cold-start lacks durable stereo correspondences')
-        depth=feature_depth(prior.image,prior.stereo.right_image,path[0],fx=fx,baseline_m=baseline)
-        valid=np.isfinite(depth)&(depth>=.05)&(depth<=30)
-        if valid.sum()<24:
-            raise ValueError('moving cold-start lacks metric stereo geometry')
-        previous,following=path[:,valid]
-        rays=np.column_stack(((previous[:,0]-cx)/fx,(previous[:,1]-cy)/fy,np.ones(len(previous))))
-        good,rvec,vector,inliers=cv2.solvePnPRansac(rays*depth[valid,None],following,k,None,
-                iterationsCount=100,reprojectionError=1.5,confidence=.99,flags=cv2.SOLVEPNP_EPNP)
-        if not good or inliers is None or len(inliers)<24 or len(inliers)<.45*len(previous):
-            raise ValueError('moving cold-start cannot validate metric stereo pose')
-        inds=inliers.ravel()
-        good,rvec,vector=cv2.solvePnP((rays*depth[valid,None])[inds],following[inds],k,None,
-                     rvec,vector,useExtrinsicGuess=True,flags=cv2.SOLVEPNP_ITERATIVE)
-        if not good or np.linalg.norm(rvec)>.25 or np.linalg.norm(vector)>.35:
-            raise ValueError('moving cold-start stereo geometry regressed between adjacent frames')
-        new_from_previous=np.eye(4)
-        new_from_previous[:3,:3]=cv2.Rodrigues(rvec)[0]
-        new_from_previous[:3,3]=vector.ravel()
-        first_from_camera=first_from_camera@np.linalg.inv(new_from_previous)
-        poses.append(first_from_camera@camera_from_body)
-        prior=current
-    return np.array(poses)
+        rejection=None
+        for j,prior in reversed(recent):
+            # Two neighboring camera cells with bounded 20 Hz replay jitter;
+            # a failed previous stereo anchor cannot falsify an exposure.
+            if current.exposure_ns-prior.exposure_ns>120_000_000:
+                continue
+            try:
+                current_from_prior=startup_relative_camera(prior,current,intrinsics,baseline)
+            except ValueError as exc:
+                rejection=exc
+                continue
+            first_from_camera.append(first_from_camera[j]@np.linalg.inv(current_from_prior))
+            break
+        else:
+            raise ValueError(f'moving cold-start frame {i} has no bounded metric pose: {rejection}')
+        recent.append((i,current))
+        recent=recent[-2:]
+    return np.array(first_from_camera)@camera_from_body
 
 
 def negative_control(estimator,new,stamps,imu):
@@ -179,23 +250,41 @@ def negative_control(estimator,new,stamps,imu):
     return observed,dict(passed=True,reason=reason,state_unchanged=unchanged,retry_exact=exact)
 
 
-def estimate(archive):
+def estimate(archive,contract=LEGACY):
     """This function reads calibrated passive sensor data only; no reference argument."""
     left,right=(rows(archive,f'cam{i}/data.csv',limit=20_000) for i in (0,1))
-    source_stamps=np.array([stamp for stamp,_ in left],np.int64)
-    if not np.array_equal(source_stamps,[stamp for stamp,_ in right]):
-        raise ValueError('full public stereo frame lists do not match')
-    if any(names!=[str(ts)+'.png'] for frames in (left,right) for ts,names in frames):
-        raise ValueError('invalid published stereo image paths')
+    source_stamps,names,extras=stereo_frontier(left,right,allowed_right_only=contract.right_only)
     origin=int(source_stamps[0])-2_000_000_000
     exposures=source_stamps-origin
-    names=list(zip((r[0] for _,r in left),(r[0] for _,r in right)))
     imu_rows=rows(archive,'imu0/data.csv')
     imu_stamps=np.array([s-origin for s,_ in imu_rows],np.int64)
+    if any(stamp<=imu_rows[-1][0] for stamp in extras):
+        raise ValueError('unmatched publisher right exposure overlaps the inertial frontier')
     imu=np.array([v for _,v in imu_rows],float)[:,[3,4,5,0,1,2]]
     calibration=calibrate(archive)
     ext=calibration[1]
     get=frame_reader(archive,exposures,names,ext,calibration[2],calibration[4])
+    return estimate_calibrated(source_stamps,exposures,imu_stamps,imu,calibration,get)
+
+
+def supported_batch_stops(begin, total, get, intrinsics, baseline):
+    """Prefer the complete batch, but only commit a reusable metric anchor."""
+    choices=[]
+    for stop in range(min(begin+5,total),begin,-1):
+        if stop<total:
+            anchor,following=get(stop-1),get(stop)
+            if following.exposure_ns-anchor.exposure_ns>120_000_000:
+                continue
+            try:
+                startup_metric_correspondences(anchor,following,intrinsics[0],baseline)
+            except ValueError:
+                continue
+        choices.append(stop)
+    return choices
+
+
+def estimate_calibrated(source_stamps,exposures,imu_stamps,imu,calibration,get,*,preserve_metric_anchor=False):
+    ext=calibration[1]
     poses=[]
     accepted_indices=[]
     failures=[]
@@ -229,8 +318,37 @@ def estimate(archive):
                 return outcome
             return worker.advance(frames,imu_stamps[lo:hi],preintegrate[lo:hi])[0],None
 
-        for begin in range(1,len(exposures),5):
+        begin=1
+        while begin<len(exposures):
             stop=min(begin+5,len(exposures))
+            if preserve_metric_anchor:
+                cache={}
+                def cached(index):
+                    if index not in cache:
+                        cache[index]=get(index)
+                    return cache[index]
+                choices=supported_batch_stops(begin,len(exposures),cached,calibration[0],calibration[3])
+                rejection=None
+                for endpoint in choices:
+                    frames=[cached(i) for i in range(begin,endpoint)]
+                    try:
+                        if int(exposures[endpoint-1])-worker._anchor.exposure_ns>2_000_000_000:
+                            raise ValueError('gap exceeds bounded inertial anchor')
+                        observed,probe=advance(endpoint,frames,control=not recovery['passed'])
+                    except ValueError as exc:
+                        rejection=exc
+                        continue
+                    if probe is not None:
+                        recovery=probe
+                    poses.extend(local_from_first@observed)
+                    accepted_indices.extend(range(begin,endpoint))
+                    begin=endpoint
+                    break
+                else:
+                    # Expose every unavailable frame; never interpolate a pose.
+                    failures.append((begin,str(rejection or 'no independently supported batch endpoint')))
+                    begin+=1
+                continue
             frames=[get(i) for i in range(begin,stop)]
             # Subsequent samples may reacquire the unchanged last anchor. Do
             # not fill missing poses, use reference, or extrapolate unsupported
@@ -243,6 +361,7 @@ def estimate(archive):
                     recovery=probe
                 poses.extend(local_from_first@observed)
                 accepted_indices.extend(range(begin,stop))
+                begin=stop
                 continue
             except ValueError:
                 pass
@@ -257,15 +376,22 @@ def estimate(archive):
                     accepted_indices.append(index)
                 except ValueError as exc:
                     failures.append((index,str(exc)))
+            begin=stop
     except (KeyError,ValueError,cv2.error) as exc:
         startup_failure=str(exc)
     return (source_stamps,source_stamps[accepted_indices],np.asarray(poses,dtype='<f8').reshape((-1,4,4)),
             ext,startup_failure,failures,recovery,startup)
 
 
-def references(archive, exposures, extrinsics):
+def references(archive, exposures, extrinsics, contract=LEGACY):
     """Called only after estimate has returned; rows without bracket remain missing."""
-    truth=rows(archive,TRUTH_PATH)
+    reference_name='vicon0' if contract.optical_reference else 'state_groundtruth_estimate0'
+    if contract.optical_reference:
+        marker=sensor(archive,reference_name)
+        if marker.get('sensor_type')!='pose':
+            raise ValueError('independent optical marker calibration is missing')
+        extrinsics=optical_camera_transform(np.array(marker['T_BS']['data']).reshape(4,4),extrinsics)
+    truth=rows(archive,reference_name+'/data.csv')
     stamps=np.array([s for s,_ in truth],np.int64)
     values=np.array([v[:7] for _,v in truth],float)
     if not np.isfinite(values).all():
@@ -295,16 +421,18 @@ def run(archive_path):
     cv2.setNumThreads(1)
     cv2.setRNGSeed(0)
     with archive_path.open('rb') as stream:
-        verify_archive(stream)
+        contract=verify_archive(stream)
         with ZipFile(stream) as archive:
-            stamps,published,estimate_poses,extrinsics,failure,losses,recovery,startup=estimate(archive)
+            stamps,published,estimate_poses,extrinsics,failure,losses,recovery,startup=estimate(archive,contract)
             published=published.astype('<i8')
             receipt=sha256(published.tobytes()+estimate_poses.tobytes()).hexdigest()
-            truth=references(archive,stamps,extrinsics)
+            truth=references(archive,stamps,extrinsics,contract)
             result=score_trajectory(published,estimate_poses,truth[np.searchsorted(stamps,published)],len(stamps))
             reference_count=int(np.isfinite(truth).all(axis=(1,2)).sum())
     return result|dict(passed=result['passed'] and recovery['passed'] and failure is None,
-                       input_archive_sha256=ARCHIVE_SHA256,sequence=SEQUENCE,hardware_attested=False,
+                       input_archive_sha256=contract.digest,sequence=contract.label,hardware_attested=False,
+                       reference_source='raw-vicon' if contract.optical_reference else 'publisher-vicon-imu-smoother',
+                       rejected_right_only_timestamps_ns=list(map(str,contract.right_only)),
                        gauge='post-estimation first-frame translation and yaw only, fixed metric scale',
                        estimate_sha256_before_reference_access=receipt,failure=failure,
                        first_losses=[dict(frame_index=i,reason=r) for i,r in losses[:12]],
@@ -313,7 +441,7 @@ def run(archive_path):
 
 def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('archive',type=Path,help='exact pinned Vicon Room 1 sequence archive')
+    parser.add_argument('archive',type=Path,help='exact pinned official EuRoC sequence archive')
     args=parser.parse_args(argv)
     try:
         result=run(args.archive)

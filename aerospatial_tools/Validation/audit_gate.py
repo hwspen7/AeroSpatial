@@ -15,7 +15,12 @@ import unittest
 _CONTRACTS = {
     "cross-rig-map": ("ToolkitTests.Mapping.test_cross_rig_map",),
     "sensor-mode-matrix": ("ToolkitTests.ExternalHost.test_sensor_modes",),
-    "sequence-truth-method": ("ToolkitTests.Mapping.test_sequence_truth",),
+    "sequence-truth-method": (
+        "ToolkitTests.Mapping.test_sequence_truth",
+        "ToolkitTests.Mapping.test_photometric_tracking",
+        "ToolkitTests.Mapping.test_public_corpus_intake",
+        "ToolkitTests.Mapping.test_tumvie_public_adapter",
+    ),
     "exposure-clock-contract": (
         "ToolkitTests.Spatial.test_incremental_camera",
         "ToolkitTests.Integration.test_production_capture_sync",
@@ -65,6 +70,9 @@ def main(argv=None):
     large_map.add_argument("--recorded-archive", type=Path, required=True)
     sequence = commands.add_parser("sequence-truth", help="Qualify the exact full public stereo-inertial sequence")
     sequence.add_argument("archive", type=Path, help="original pinned public sequence archive")
+    sequence.add_argument("--capture", help="fixed TUM-VIE optical capture name")
+    sequence.add_argument("--camera-calibration", type=Path)
+    sequence.add_argument("--marker-calibration", type=Path)
     strict = commands.add_parser("strict-tests", help="Run required repository test modules")
     strict.add_argument("--expected-count", type=int)
     strict.add_argument("modules", nargs="+")
@@ -125,6 +133,14 @@ def main(argv=None):
         from aerospatial_tools.MapQualification.large_map_scale import main as qualify_large_map
         return qualify_large_map(["--recorded-archive", str(args.recorded_archive)])
     if args.command == "sequence-truth":
+        if args.capture is not None:
+            if args.camera_calibration is None or args.marker_calibration is None:
+                parser.error("the optical capture requires both pinned calibration inputs")
+            qualifier = runpy.run_path(str(checkout / "Scripts/Validation/qualify-tumvie-sequence.py"))
+            return qualifier["main"]([args.capture, str(args.archive), str(args.camera_calibration),
+                                      str(args.marker_calibration)])
+        if args.camera_calibration is not None or args.marker_calibration is not None:
+            parser.error("calibration arguments require a named optical capture")
         qualifier = runpy.run_path(str(checkout / "Scripts/Validation/qualify-sequence-truth.py"))
         return qualifier["main"]([str(args.archive)])
     if args.command == "strict-tests":
