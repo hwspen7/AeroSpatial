@@ -20,7 +20,8 @@ class CapabilityScoreTests(unittest.TestCase):
             shadow = Path(temp) / card.name
             for broken in (text.replace("run=44", "run=1", 1),
                            text.replace("Runtime architecture (15)", "Runtime architecture (16)", 1),
-                           text.replace("audit-gate installed-import-identity", "bash echo passes", 1)):
+                           text.replace("audit-gate installed-import-identity", "bash echo passes", 1),
+                           text.replace("| calibrated-row-scan |", "| uncalibrated-row-scan |", 1)):
                 shadow.write_text(broken, encoding="utf-8")
                 with self.assertRaises(ValueError):
                     load_card(shadow)

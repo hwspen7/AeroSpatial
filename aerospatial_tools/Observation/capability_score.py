@@ -17,7 +17,8 @@ CATEGORIES = (("Runtime architecture", 15), ("Fusion and telemetry observations"
               ("Visual frontend and degradation", 20), ("Backend optimization and loop closure", 15),
               ("Mapping and geospatial alignment", 15), ("Calibration and time offset", 10),
               ("Robustness and graceful degradation", 5))
-BASELINE_SHA256 = "3289ded3548f80f8a0977bbe2d7fa739464663e0d7c481d8c3aefe27051f83bc"
+FROZEN_ROWS = (6, 6, 9, 6, 8, 8, 7)
+BASELINE_SHA256 = "ca30a774d65b6ecbd0848d2b6a1a5ab472d2df9d05260d6712ef5bf440539ace"
 ENTRY = ("-m", "aerospatial_tools.Validation.audit_gate")
 SUITE = "ToolkitTests.Observation.test_consumer_observations.ConsumerObservationTests."
 MUTATIONS = {
@@ -119,10 +120,10 @@ def load_card(path):
                 raise ValueError("capability command is outside the allowed test runners")
             gate = Gate(name, argv, False, count)
         slots = categories[active][2]
-        if len(slots) < 6:
+        if len(slots) < FROZEN_ROWS[active]:
             first_rows.append(line)
         slots.append(gate)
-    if len(first_rows) != 42 or hashlib.sha256("\n".join(first_rows).encode()).hexdigest() != BASELINE_SHA256:
+    if len(first_rows) != sum(FROZEN_ROWS) or hashlib.sha256("\n".join(first_rows).encode()).hexdigest() != BASELINE_SHA256:
         raise ValueError("frozen baseline rows changed")
     total = sum(len(c[2]) for c in categories)
     if 5*sum(g.mutation for _, _, gates in categories for g in gates) < total:
