@@ -7,7 +7,7 @@ from math import isfinite
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event, Lock, Thread
-from time import monotonic_ns, perf_counter_ns, sleep
+from time import monotonic_ns, sleep
 from uuid import uuid4
 
 from aerospatial_tools.onnx_inference import VerifiedONNXRunner
@@ -38,20 +38,6 @@ class DispatchReceipt:
     execution_events: int
     elapsed_ns: int
     physical_qualification: bool = False
-
-
-def _retain_worker_resources(worker,resources):
-    """Keep the private capsule and reservations alive until verified teardown."""
-    finished=Event()
-    def reap():
-        while not worker.cleanup():
-            sleep(.1)
-        try:
-            resources.close()
-        finally:
-            finished.set()
-    Thread(target=reap,name='inference-worker-cleanup',daemon=True).start()
-    return finished
 
 
 def require_provider_profile(events,provider):
@@ -127,7 +113,6 @@ class ScheduledONNXRunner:
         self._last=None
         self._active=None
         self._resources=resource_budget
-        self._cleanup_debt=None
         budget_allocation(self._resources,'scheduled inference',
                           self._host_workspace if self._resources is not None else None)
 
@@ -143,7 +128,7 @@ class ScheduledONNXRunner:
         return self._submit(image,decoded=True)
 
     def _remaining(self,started):
-        ns=self._deadline-(perf_counter_ns()-started)
+        ns=self._deadline-(monotonic_ns()-started)
         if ns<=0:
             raise TimeoutError('scheduled ONNX work exceeded its observed deadline')
         return ns
@@ -278,7 +263,7 @@ class ScheduledONNXRunner:
         return self._submit(image,decoded=False)
 
     def _submit(self,image,*,decoded):
-        started=perf_counter_ns()
+        started=monotonic_ns()
         submission=_Submission()
         with self._lock:
             if self._active is not None:
@@ -312,7 +297,7 @@ class ScheduledONNXRunner:
                 if submission.error is not None:
                     raise submission.error
                 result,summary,receipt=submission.value
-                elapsed=perf_counter_ns()-started
+                elapsed=monotonic_ns()-started
                 report=replace(summary,elapsed_ns=elapsed)
                 dispatch=replace(receipt,elapsed_ns=elapsed)
                 self._remaining(started)
@@ -329,10 +314,6 @@ class ScheduledONNXRunner:
         self._remaining(started)
         gate=ExitStack()
         try:
-            if self._cleanup_debt is not None:
-                if not self._cleanup_debt.is_set():
-                    raise TimeoutError('previous inference worker termination is pending')
-                self._cleanup_debt=None
             # A strict NPU-only request does not stage a worker, model or
             # device reservation when there is no enforceable authority.
             if self._preference==('npu',):
@@ -423,20 +404,27 @@ class ScheduledONNXRunner:
                      authority=authority)
         self._remaining(started)
         payload=json.dumps(request,separators=(',',':'),allow_nan=False).encode()
-        # WorkerCleanupPending retains ownership when verification itself
-        # cannot finish. For ordinary native cancellation give the reaper its
-        # own budget *within* the wall deadline, including one process poll.
+        # One absolute monotonic domain for the caller and pipe/process
+        # waits. Leave a reap opportunity strictly inside the caller's wall
+        # cutoff. Successful cleanup is verified, not inferred from time.
         reap_ns=int(WORKER_CLEANUP_GRACE_SECONDS*1e9)+_PROCESS_WAIT_POLL_NS
-        remaining=self._remaining(started)-min(self._deadline//5,reap_ns)
-        if remaining<=0:
+        deadline=started+self._deadline-min(self._deadline//5,reap_ns)
+        if deadline<=monotonic_ns():
             raise TimeoutError('scheduled ONNX work exceeded its observed deadline')
-        deadline=monotonic_ns()+remaining
         try:
             with ContainedWorker('onnx',root) as worker:
                 response=worker.request(payload,deadline)
         except WorkerCleanupPending as exc:
-            self._cleanup_debt=_retain_worker_resources(exc.worker,gate.pop_all())
-            raise
+            # A transient process-group/job observation does not complete
+            # submission. The same lane owns the reservation and capsule
+            # until native teardown is actually verified. If it lingers,
+            # the caller's outer wait independently expires; the lane
+            # continues reaping and won't admit another submission.
+            while not exc.worker.cleanup():
+                sleep(.01)
+            if isinstance(exc.__context__,TimeoutError):
+                raise exc.__context__ from None
+            raise TimeoutError('inference worker required verified teardown; output discarded') from exc
         self._remaining(started)
         result,summary,receipt=open_result(root,response,generation=generation,max_elements=self._output_limit,
                                           preference=preference,artifact=self._artifact)
@@ -523,7 +511,7 @@ class ScheduledONNXRunner:
             self._remaining(started)
             check_host_budgets(None,self._resources)
             self._remaining(started)
-            elapsed=perf_counter_ns()-started
+            elapsed=monotonic_ns()-started
             self._last=DispatchReceipt(kind,provider,tuple(unavailable),count,elapsed)
             return result,replace(summary,elapsed_ns=elapsed)
         raise RuntimeError(f'no compatible admitted backend: {", ".join(unavailable)}')

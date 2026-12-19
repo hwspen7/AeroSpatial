@@ -25,8 +25,12 @@ the reserve; preparation is still charged to that same budget. A single
 50 ms lead did not cover ordinary cleanup on a hosted macOS test host.
 The regression explicitly delays supervision of an actually stopped child
 by 75 ms, then requires that its real PID and its budget reservation have
-both been released when the caller observes the timeout. Slower reaping still retains outstanding resources;
-no late result becomes visible. This reservation is inside, not in
+both been released when the caller observes the timeout. A process group
+that appears transiently after leader reap is polled by the same owning
+admission lane, with the capsule and lease retained; it does not emit a
+premature terminal software error. Slower reaping still retains resources
+when the independent wall deadline expires, and no late result becomes
+visible. This reservation is inside, not in
 addition to, the caller's original budget. As with the native watchdog,
 the bound applies while the host itself is running and scheduled.
 
