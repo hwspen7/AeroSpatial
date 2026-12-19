@@ -77,7 +77,10 @@ def file_sha(path,limit):
     require(path.is_file() and not path.is_symlink() and 0<path.stat().st_size<=limit,
             'unexpected SDK asset type or size')
     with path.open('rb') as stream:
-        return hashlib.file_digest(stream,'sha256').hexdigest()
+        digest=hashlib.sha256()
+        for chunk in iter(lambda: stream.read(1024*1024),b''):
+            digest.update(chunk)
+        return digest.hexdigest()
 
 
 def source_project_license(revision):
@@ -463,4 +466,7 @@ def main():
 
 
 if __name__=='__main__':
+    if sys.version_info < (3,10) or not hasattr(tarfile,'data_filter'):
+        print("SDK release verification requires Python 3.10+ with tarfile extraction filters (CPython 3.10.12 or newer patch release).",file=sys.stderr)
+        raise SystemExit(2)
     raise SystemExit(main())

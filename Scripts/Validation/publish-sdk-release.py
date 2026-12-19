@@ -189,7 +189,10 @@ class GitHub:
 
 def digest(path):
     with path.open('rb') as stream:
-        return hashlib.file_digest(stream,'sha256').hexdigest()
+        digest=hashlib.sha256()
+        for chunk in iter(lambda: stream.read(1024*1024),b''):
+            digest.update(chunk)
+        return digest.hexdigest()
 
 
 def asset_names(system,architecture):
@@ -557,4 +560,7 @@ def main():
 
 
 if __name__=='__main__':
+    if sys.version_info < (3,10):
+        print("SDK publication requires Python 3.10 or later.",file=sys.stderr)
+        raise SystemExit(2)
     raise SystemExit(main())

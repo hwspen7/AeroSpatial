@@ -80,7 +80,9 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
+          python-version: '3.10'
+      - name: Exercise release tools using the minimum Python minor
+        run: python -m unittest ToolkitTests.Storage.test_release_python_floor -v
       - name: Build SDK assets and test the exact release bundles
         shell: bash
         run: |
