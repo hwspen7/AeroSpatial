@@ -19,6 +19,19 @@ def _fail(message):
     return HardResourceLimitUnavailable('kernel memory domain: '+message)
 
 
+def _require_unprivileged_tree(status,euid):
+    privileges={}
+    for row in status.splitlines():
+        name,separator,value=row.partition(b':')
+        if separator and name in (b'CapEff',b'CapPrm'):
+            if name in privileges:
+                raise _fail('unprivileged workload has ambiguous Linux capability status')
+            privileges[name]=value.strip()
+    if (euid==0 or set(privileges)!={b'CapEff',b'CapPrm'}
+            or any(re.fullmatch(rb'0{1,32}',mask) is None for mask in privileges.values())):
+        raise _fail('unprivileged workload without effective or permitted capabilities required')
+
+
 def _path(value,pattern):
     return (type(value) is str and pattern.fullmatch(value) is not None
             and not any(part in ('.','..') for part in value.split('/')))
@@ -118,9 +131,18 @@ class KernelMemoryDomain:
         return self._anchor[2]
 
     def check(self):
+        return self._inspect()
+
+    def tree_snapshot(self):
+        """A separately enforced tree policy; reject a delegable workload."""
+        return self._inspect(strict_tree=True)
+
+    def _inspect(self, strict_tree=False):
         if not sys.platform.startswith('linux'):
             raise _fail('verification requires Linux')
         try:
+            if strict_tree:
+                _require_unprivileged_tree(_bounded('/proc/self/status',65536),os.geteuid())
             member=_membership(_bounded('/proc/self/cgroup',65536))
             mounts=_candidate_mounts(_bounded('/proc/self/mountinfo',_PROC_LIMIT))
         except HardResourceLimitUnavailable:
@@ -140,13 +162,16 @@ class KernelMemoryDomain:
                 key=(info.st_dev,info.st_ino)
                 if key in choices:
                     continue
+                if strict_tree:
+                    self._immutable_tree(mount, member, device, fd)
                 first=self._limits(fd)
                 current=_count(_bounded('memory.current',64,fd),'memory.current')
+                peak=_count(_bounded('memory.peak',64,fd),'memory.peak') if strict_tree else None
                 second=self._limits(fd)
                 members=_bounded('cgroup.procs',65536,fd).splitlines()
                 if str(os.getpid()).encode() not in members or first!=second:
                     raise _fail('membership or configured limit changed during verification')
-                choices[key]=(*first,current)
+                choices[key]=(*first,current,peak)
             except HardResourceLimitUnavailable:
                 raise
             except OSError as exc:
@@ -161,14 +186,39 @@ class KernelMemoryDomain:
             raise _fail('cannot reconfirm process membership') from exc
         if len(choices)!=1 or not unchanged:
             raise _fail('kernel group identity could not be verified uniquely')
-        key,(maximum,swap,oom,current)=next(iter(choices.items()))
+        key,(maximum,swap,oom,current,peak)=next(iter(choices.items()))
         identity=(*key,maximum,swap,oom)
         if self._anchor is not None and identity!=self._anchor:
             raise _fail('kernel job identity or limit changed after admission')
         self._anchor=identity
         if current>maximum:
             raise _fail('transient kernel usage above limit; refusing admission')
-        return KernelMemorySnapshot(member,maximum,swap,current,oom)
+        snapshot=KernelMemorySnapshot(member,maximum,swap,current,oom)
+        if strict_tree:
+            if peak < current:
+                raise _fail('kernel peak contradicts kernel memory charge')
+            return snapshot,peak
+        return snapshot
+
+    @staticmethod
+    def _immutable_tree(mount,group,device,fd):
+        # Test effective permission of the actual workload on the pinned
+        # kernel hierarchy, not file-owner flags or a separate demo directory.
+        # A writable ancestor migration file can move a worker out of the cap.
+        for control in ('.','memory.max','memory.swap.max','memory.oom.group',
+                        'memory.peak','cgroup.procs','cgroup.threads','cgroup.subtree_control'):
+            if os.access(control,os.W_OK,dir_fd=fd,effective_ids=True):
+                raise _fail('workload can change the group policy or membership')
+        parts=group.split('/')[1:]
+        for depth in range(len(parts)):
+            ancestor='/'+'/'.join(parts[:depth])
+            ancestor_fd=_open_group(mount,ancestor,device)
+            try:
+                if any(os.access(control,os.W_OK,dir_fd=ancestor_fd,effective_ids=True)
+                       for control in ('.','cgroup.procs','cgroup.threads','cgroup.subtree_control')):
+                    raise _fail('workload can modify ancestor cgroup policy or membership')
+            finally:
+                os.close(ancestor_fd)
 
     def _limits(self,fd):
         # memory.high is advisory; it must not be accepted as a hard limit.

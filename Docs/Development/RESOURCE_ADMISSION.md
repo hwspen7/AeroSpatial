@@ -216,3 +216,62 @@ interfaces are not inspectable. A strict NPU request with no authority
 does not start a model worker; in mixed preferences the worker enforces the
 same rule before loading the provider and may select a separately admitted
 CPU path only when the caller permitted it.
+
+## Strict cross-process jobs
+
+For a trusted decoder/inference/mapping host and its descendants, launch
+the whole workload under one operating-system authority. The host can keep
+using `ResourceBudget` for per-process early rejection, but those reservations
+are not synchronized between independent workers and are not the hard cap.
+
+On Linux, an operator starts the entire workload in a dedicated, named
+cgroup with `memory.max` at or below the declared bytes, `memory.swap.max=0`
+and grouped OOM. Start the unprivileged workload without supervisor or
+migration privileges. The verifier checks real kernel membership, maximum,
+swap, OOM policy, current and peak charges. It refuses a mount that does not
+corroborate real process membership or exposes writable migration/limit
+controls to the workload. The existing per-process cgroup checker is
+unchanged. For a managed Linux job, use the same named group for all workers:
+
+```sh
+python -m aerospatial_tools.Memory.process_tree --linux-group "$JOB" --max-bytes 1073741824 --inspect
+python -m aerospatial_tools.Memory.process_tree --linux-group "$JOB" --max-bytes 1073741824 python -m my_host
+```
+
+The wrapper replaces itself with the workload after admission. Linux
+continues to enforce the job ceiling and the external supervisor owns
+lifecycle and termination; the wrapper never joins a neighboring group.
+Linux kernel charges include cache and can exceed the ceiling transiently
+during reclaim; grouped OOM is the enforcement action. RSS, huge pages not
+charged by the memory controller, and accelerator memory are separate.
+
+On Windows, launch the same workload with no Linux group argument:
+
+```powershell
+python -m aerospatial_tools.Memory.process_tree --max-bytes 1073741824 python -m my_host
+```
+
+The supervisor creates a single unnamed [Windows Job Object](https://learn.microsoft.com/windows/win32/procthread/job-objects)
+with the requested [job-wide committed-memory limit](https://learn.microsoft.com/windows/win32/api/winnt/ns-winnt-jobobject_extended_limit_information),
+no breakaway, and kill-on-close. It starts the workload suspended, proves
+inclusion and exact applied policy, and then resumes it. Descendants inherit
+the bound, including workers with their own compatible nested cleanup jobs.
+The host can query the cap, peak charge and active process totals. The job
+handle is not inherited. On macOS and systems without an equivalent verified
+tree authority, strict launch exits 2 before executing the supplied command.
+Single-process address-space limits, sample-based RSS, container labels and
+task monitors are not substitutes for either verified controller. Neither
+launcher is a security sandbox: use only trusted, non-privileged workload
+code that does not ask an external broker to launch out-of-tree work.
+
+The regression uses one GiB job charge and two overlapping attempts of half
+that cap. Each half is individually admissible; together they consume the
+entire cap before the actual decoder, inference host and map processes'
+baseline costs. The below-cap phase must obtain an MJPEG decode, an actual
+scheduled ONNX numerical result and a durable map reopen in distinct living
+processes. Qualification requires a real grouped Linux OOM with a surviving
+out-of-job witness, or a real Windows aggregate commit refusal and successful
+retry after releasing the first charge. It refuses to turn a missing
+controller, absent witness or ordinary timeout into a positive result.
+The Linux fixture runs only on a disposable, approved GitHub-hosted runner.
+The Darwin lane tests the intentional strict refusal.
