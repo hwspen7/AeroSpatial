@@ -678,3 +678,29 @@ state never relaxes the original deadline, and process-state inspection never
 authorizes publication or releases budget. The decision is checked with a
 real stopped child, ordinary blocked work and a transport that cannot
 inspect the child. Existing scheduler and containment tests stay unchanged.
+
+### Explicit site datums and external map tie
+
+A longitude/latitude pair carries no vertical datum. Flight-controller
+height relative to takeoff also cannot be inserted directly into a
+geocentric conversion. A degree-to-metre approximation drops curvature,
+changes scale with latitude, and fails near the antimeridian. An always
+implicit geoid offset would silently mix vertical references. Select
+WGS 84 geocentric conversion and an explicitly enrolled ENU frame, with
+per-point signed geoid separation for an identified orthometric reference.
+Keep the legacy consumer adapter and add a surveyed origin/takeoff option:
+relative height stays a local Up observation, and a longitude/latitude
+pair can intersect that Up plane without inventing an ellipsoidal sensor.
+
+For an external metric map, a scale fit or reuse of training marks as
+validation can hide a faulty reconstruction. Use one directed proper rigid
+fit against surveyed training marks, with separately identified withheld
+points and absolute residuals on both groups. Controls within the declared
+survey error budget cannot establish spatial independence and are rejected
+across both groups, even if they have different identifiers. Export external positions in
+longitude, latitude, ellipsoidal-height order; the map cannot silently
+inherit the source survey's orthometric height. Site and map frame
+identities, sample counts, and training/holdout residuals travel with the
+transform. Verify independently published ENU controls, datum mismatches,
+round trips at the dateline and high latitude, non-rigid or degenerate
+maps, and failure of conflicting holdouts without replacing the fit.

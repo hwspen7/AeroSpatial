@@ -12,6 +12,7 @@ import tempfile
 
 from aerospatial_tools.video_source import VideoFileSource
 from aerospatial_tools.bus_events import MAX_LINE
+from aerospatial_tools.Geometry.site_geodesy import GeodeticPoint, LocalSite
 from .consumer_camera import PassiveCameraEngine
 from .consumer_fusion import ConsumerFusion, ObservationModel, SECOND, Telemetry, _clock, _real
 from .moving_mount import MovingMount
@@ -102,27 +103,28 @@ def _events(source):
 class DJIInput:
     """Convert a passive SDK snapshot to ENU without treating height as GNSS altitude."""
 
-    def __init__(self, *, latitude, longitude, altitude_offset_m, mount_signs):
-        if (not _real(latitude) or not _real(longitude) or not -90 < latitude < 90
-                or not -180 <= longitude <= 180 or not _real(altitude_offset_m)
-                or not isinstance(mount_signs, (list, tuple)) or len(mount_signs) != 3
+    def __init__(self, *, latitude=None, longitude=None, altitude_offset_m=None, mount_signs,
+                 site=None, takeoff=None):
+        if (not isinstance(mount_signs, (list, tuple)) or len(mount_signs) != 3
                 or any(type(s) is not int or s not in (-1, 1) for s in mount_signs)):
-            raise ValueError("surveyed ENU origin, takeoff height offset, and mount signs are required")
-        self._lat, self._lon = math.radians(latitude), math.radians(longitude)
-        self._origin = self._ecef(self._lat, self._lon)
-        self._altitude_offset = altitude_offset_m
-        self._mount_signs = mount_signs
+            raise ValueError("explicit mount signs are required")
+        self.geographic_site = None
+        if site is None and takeoff is None:
+            if (not _real(latitude) or not _real(longitude) or not -90 < latitude < 90
+                    or not -180 <= longitude <= 180 or not _real(altitude_offset_m)):
+                raise ValueError("legacy ENU origin and takeoff height offset are required")
+            # Preserve the legacy horizontal shell and independent local
+            # offset, which do not establish a surveyed geographic site.
+            self._site = LocalSite(GeodeticPoint(latitude, longitude, 0.), "legacy-telemetry-site")
+            self._altitude_offset = altitude_offset_m
+        else:
+            if (not isinstance(site, LocalSite) or not isinstance(takeoff, GeodeticPoint)
+                    or any(x is not None for x in (latitude, longitude, altitude_offset_m))):
+                raise ValueError("surveyed mode requires an explicit site and takeoff point only")
+            self.geographic_site = self._site = site
+            self._altitude_offset = site.to_enu(takeoff)[2]
+        self._mount_signs = tuple(mount_signs)
         self._mount_frontier = None
-
-    @staticmethod
-    def _ecef(lat, lon):
-        # WGS 84 reference ellipsoid. The horizontal datum never uses the
-        # relative takeoff altitude as an ellipsoidal height.
-        equatorial = 6_378_137.0
-        eccentricity_sq = 0.0066943799901413165
-        radius = equatorial/math.sqrt(1-eccentricity_sq*math.sin(lat)**2)
-        return (radius*math.cos(lat)*math.cos(lon), radius*math.cos(lat)*math.sin(lon),
-                radius*(1-eccentricity_sq)*math.sin(lat))
 
     def convert(self, value, *, epoch, sequence):
         if (not isinstance(value, dict) or value.get("source") != "dji" or value.get("connected") is not True
@@ -133,22 +135,18 @@ class DJIInput:
         if not _clock(stamp):
             raise ValueError("invalid DJI fused receipt clock")
         telemetry = dict(kind="telemetry", epoch=epoch, sequence=sequence, receipt_ns=stamp)
-        position = value.get("position")
-        if position is not None:
-            lat, lon = position.get("latitude"), position.get("longitude")
-            if not (_real(lat) and _real(lon) and abs(lat) <= 90 and abs(lon) <= 180):
-                raise ValueError("invalid geodetic telemetry")
-            location = self._ecef(math.radians(lat),math.radians(lon))
-            x, y, z = (p-o for p,o in zip(location,self._origin))
-            east = -math.sin(self._lon)*x+math.cos(self._lon)*y
-            north = (-math.sin(self._lat)*(math.cos(self._lon)*x+math.sin(self._lon)*y)
-                     +math.cos(self._lat)*z)
-            telemetry["horizontal_m"] = [east, north]
-        if value.get("altitudeMeters") is not None:
-            altitude = value["altitudeMeters"]
-            if not _real(altitude):
+        altitude = value.get("altitudeMeters")
+        if altitude is not None:
+            if not _real(altitude) or not _real(altitude + self._altitude_offset):
                 raise ValueError("invalid relative altitude")
             telemetry["altitude_m"] = altitude + self._altitude_offset
+        position = value.get("position")
+        if position is not None:
+            if not isinstance(position, dict):
+                raise ValueError("invalid geodetic telemetry")
+            local_up = telemetry.get("altitude_m") if self.geographic_site is not None else None
+            telemetry["horizontal_m"] = list(self._site.horizontal_enu(
+                position.get("latitude"), position.get("longitude"), up_m=local_up))
         if value.get("headingDegrees") is not None:
             angle = value["headingDegrees"]
             if not _real(angle):
