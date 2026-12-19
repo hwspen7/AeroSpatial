@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from aerospatial_tools.Validation import sdk_release_signatures as signing
+from aerospatial_tools.Distribution import sdk_release_signatures as signing
 
 
 REVISION = "a" * 40

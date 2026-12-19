@@ -1,6 +1,6 @@
 import unittest
 
-from aerospatial_tools.Validation.sdk_language_receipts import check_language_receipt
+from aerospatial_tools.Distribution.sdk_language_receipts import check_language_receipt
 
 
 class SDKLanguageReceiptTests(unittest.TestCase):
