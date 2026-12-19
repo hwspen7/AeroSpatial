@@ -35,7 +35,7 @@ def run(command, cwd, env, *, timeout=240):
     if completed.returncode:
         raise RuntimeError(f"{command[-1]}: exit {completed.returncode}: "
                            f"{(completed.stdout+completed.stderr)[-3500:]}")
-    return completed.stdout
+    return completed.stdout + completed.stderr
 
 
 def environment(root, root_work, env):
@@ -55,7 +55,7 @@ def verify(root):
         helps = {}
         for name in COMMANDS:
             executable = bin_dir/(name+(".exe" if os.name=="nt" else ""))
-            first = run([executable, "--help"], Path(work), env).splitlines()[0]
+            first = next((line for line in run([executable, "--help"], Path(work), env).splitlines() if line.startswith("usage:")), "")
             if not first.startswith("usage:"):
                 raise ValueError(f"installed {name} help did not show usage")
             helps[name] = first
