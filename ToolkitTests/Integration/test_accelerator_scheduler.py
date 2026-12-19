@@ -187,9 +187,12 @@ class AcceleratorSchedulerTests(unittest.TestCase):
             stopped=[]
             presented_cleanup_delay=[]
             observed_pending_group=[]
+            signalled=[]
             real_killpg=os.killpg
 
             def transient_group_presence(pid,sig):
+                if sig==signal.SIGKILL and pid in stopped:
+                    signalled.append(pid)
                 if sig==0 and pid in stopped and len(observed_pending_group)<2:
                     # Emulate a transient group-exit observation after the
                     # actual leader has exited/reaped; subsequent queries
@@ -217,6 +220,8 @@ class AcceleratorSchedulerTests(unittest.TestCase):
                 # stopped worker. The original 50 ms watchdog lead cannot
                 # finish this legitimate cleanup inside the public wait.
                 if worker.pid in stopped and worker.pid not in presented_cleanup_delay:
+                    self.assertIn(worker.pid,signalled,
+                                  "timeout must signal the child before deferred cleanup")
                     presented_cleanup_delay.append(worker.pid)
                     time.sleep(.075)
                 return real_cleanup(worker,*args,**kwargs)

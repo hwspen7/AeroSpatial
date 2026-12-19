@@ -41,7 +41,12 @@ class ContainedInferenceWorkerTests(unittest.TestCase):
                     worker.ready(deadline())
                     if os.name=='posix':
                         os.kill(worker.pid,signal.SIGSTOP)
-                    worker.request(b'block',deadline(.2))
+                    try:
+                        worker.request(b'block',deadline(.2))
+                    except TimeoutError:
+                        self.assertTrue(worker._kill_sent)
+                        self.assertIsNotNone(worker._reap_result)
+                        raise
             self.assertTrue(worker.reaped)
             if os.name=='posix':
                 with self.assertRaises(ProcessLookupError):

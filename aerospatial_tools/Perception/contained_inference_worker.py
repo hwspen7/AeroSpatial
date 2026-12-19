@@ -125,6 +125,15 @@ class ContainedWorker:
     def request(self,data,deadline):
         if type(data) is not bytes or len(data)>_LIMIT or self._used:
             raise ValueError('invalid or repeated inference worker request')
+        try:
+            return self._exchange(data,deadline)
+        except TimeoutError:
+            # Stop native work immediately on the transport cutoff, without
+            # waiting for deferred context cleanup on the admission lane.
+            self._begin_teardown()
+            raise
+
+    def _exchange(self,data,deadline):
         self.ready(deadline)
         self._used=True
         child=self._process
@@ -162,7 +171,7 @@ class ContainedWorker:
             raise WorkerProtocolError(f'inference worker exited with status {code}')
         return bytes(record[4:])
 
-    def cleanup(self,grace=WORKER_CLEANUP_GRACE_SECONDS):
+    def _begin_teardown(self):
         child=self._process
         if not self._kill_sent and not self._reaped:
             try:
@@ -177,12 +186,16 @@ class ContainedWorker:
             except OSError:
                 return False
             self._kill_sent=True
+        if not self._reaped and self._reap_result is None:
+            # Begin exactly one blocking wait without consuming caller grace.
+            self._reap_result=_thread(child.wait)
+        return True
+
+    def cleanup(self,grace=WORKER_CLEANUP_GRACE_SECONDS):
+        child=self._process
+        if not self._begin_teardown():
+            return False
         if not self._reaped:
-            # Wait for native process exit once in the background rather than
-            # polling POSIX waitpid via Popen.wait(timeout=...). The cleanup
-            # caller still observes the existing grace and retains authority.
-            if self._reap_result is None:
-                self._reap_result=_thread(child.wait)
             try:
                 reaped,_=self._reap_result.get(timeout=grace)
             except queue.Empty:
