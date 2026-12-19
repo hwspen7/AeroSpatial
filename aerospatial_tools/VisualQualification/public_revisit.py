@@ -39,10 +39,10 @@ def sample_frontier(stamps):
 def observation_frontier(stamps, selected, *, splice=False):
     """Carry the original source index separately from simulated receipt."""
     separation = int(stamps[-1]) - int(stamps[0]) + MIN_REVISIT_NS
-    observations = [(int(i), int(i), int(stamps[i]), False) for i in selected]
+    observations = [(int(i), sequence, int(stamps[i]), False) for sequence, i in enumerate(selected)]
     if splice:
-        observations.extend((int(i), len(stamps) + int(i), int(stamps[i]) + separation, True)
-                            for i in selected)
+        observations.extend((int(i), sequence, int(stamps[i]) + separation, True)
+                            for sequence, i in enumerate(selected, start=len(observations)))
     return observations
 
 
@@ -132,7 +132,7 @@ def replay(path, *, splice=False):
             k = np.array([[fx, 0., cx], [0., fy, cy], [0., 0., 1.]])
             frontier = observation_frontier(stamps, selected, splice=splice)
             for order, (source, seq, stamp, repeated) in enumerate(frontier):
-                source_id = str(stamp)
+                source_id = f"{source}:{stamp}"
                 member = archive.getinfo(f"mav0/cam0/data/{names[source][0]}")
                 if not 0 < member.file_size <= 1024 * 1024:
                     raise ValueError("published image exceeds bounded decode")
@@ -148,7 +148,9 @@ def replay(path, *, splice=False):
                 outcomes[f"{result.status}:{result.reason}"] += 1
                 e = result.evidence
                 decisions.append(dict(query=order, old=index[e.first_frame] if e else None,
-                                      trace=e.trace_id if e else None))
+                                      trace=e.trace_id if e else None, source_index=source,
+                                      source_exposure_ns=int(stamps[source]), keyframe_sequence=seq,
+                                      model=e.model if e else None, disposition=result.reason))
                 index[source_id] = order
             payload = json.dumps(decisions, sort_keys=True, separators=(",", ":")).encode()
             decisions_digest = hashlib.sha256(payload).hexdigest()

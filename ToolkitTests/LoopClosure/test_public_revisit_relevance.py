@@ -12,7 +12,7 @@ class PublicRevisitRelevanceTests(unittest.TestCase):
         self.assertEqual(sample_frontier(np.delete(stamps, 20)).tolist(), [0, 39])
         visits = observation_frontier(stamps, sample_frontier(stamps), splice=True)
         self.assertEqual([v[0] for v in visits], [0, 20, 40, 0, 20, 40])
-        self.assertEqual([v[1] for v in visits], [0, 20, 40, 45, 65, 85])
+        self.assertEqual([v[1] for v in visits], list(range(6)))
         self.assertEqual([v[2] for v in visits],
                          [0, 1_000_000_000, 2_000_000_000,
                           22_200_000_000, 23_200_000_000, 24_200_000_000])
