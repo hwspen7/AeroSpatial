@@ -843,3 +843,18 @@ The actual archiving evidence contains `os_release=27.0.1`, `os_build=26A434`,
   (using the retained exact support receipt) exited 22 and printed
   `public release is absent: hwspen7/AeroSpatial/native-sdk-1.4.0 (HTTP 404); no matrix dispatched`.
   Release ownership stays with the repository owner.
+
+### Exact hosted rejection and correction
+
+[SDK asset run 50416197211](https://github.com/hwspen7/AeroSpatial/actions/runs/50416197211)
+correctly rejected the candidate. GitHub's macOS and Windows tool caches
+selected Python 3.10.11, which raised `TypeError: TarFile.extractall() got an unexpected keyword argument 'filter'`.
+Linux proceeded with its patched interpreter and reproduced a provenance
+`JSONDecodeError` from trying to process the unrelated TOML authors table
+as a dependency array. The provenance snapshot also rejected duplicate
+workflow records created before the merge index was resolved. These were
+corrected by using maintained 3.11 on build hosts, retaining the separate
+Linux system-floor run, parsing only recognized dependency arrays, and
+rebuilding the workflow source snapshot from the resolved index. The
+parsed-input focused suite ran 7/7 on CPython 3.10.22 and again on 3.12.
+No extraction checks were relaxed.
