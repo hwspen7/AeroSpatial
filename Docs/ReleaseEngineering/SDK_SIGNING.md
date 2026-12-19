@@ -32,3 +32,15 @@ and SLSA build provenance. Both generations are built by that workflow; their
 independent source-revision pins are in the signed manifests. A missing
 signature, digest mismatch, or signer mismatch rejects before loading any
 downloaded binaries. Signatures alone do not establish native compatibility.
+
+After manual publication, run the anonymous-download matrix in one command:
+
+```sh
+python Scripts/Validation/resume-sdk-public-matrix.py target-support-receipt.json
+```
+
+Use the target-support receipt from the same signing run. The command first
+checks anonymous release visibility. HTTP 404 returns exit 22 before any
+dispatch or asset download. The read-only workflow runs on the published
+candidate tag and independently refuses a different commit, unsigned content,
+and a mismatched manifest or archive digest.
