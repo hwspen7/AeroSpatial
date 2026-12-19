@@ -39,6 +39,25 @@ class HostDiagnostics(unittest.TestCase):
         self.publish(self.b, sequence=3)
         self.assertEqual(self.sources.get("rig", 3)[0]["state"], "replayed")
 
+    def test_isolated_timeline_keeps_good_counters_across_peer_errors(self):
+        self.publish(self.a, callback_failures=3, thermal_level=1)
+        self.publish(self.b, callback_failures=1, thermal_level=0)
+        first = self.sources.snapshot(3)
+        self.assertEqual(first[0]["history"][-1]["callback_failures"], 3)
+        self.assertEqual(first[1]["history"][-1]["thermal_level"], 0)
+        self.a.write_text('{"invalid":')
+        self.publish(self.b, sequence=2, connected=False, thermal_level=3,
+                     callback_failures=5, observed_unix_ms=self.now+5)
+        time.sleep(.008)
+        first, second = self.sources.snapshot(3)
+        self.assertEqual([x["state"] for x in first["history"]], ["current", "invalid"])
+        self.assertNotIn("callback_failures", first["history"][-1])
+        self.assertEqual([x["state"] for x in second["history"]], ["current", "disconnected"])
+        self.assertEqual(second["history"][-1]["callback_failures"], 5)
+        self.assertEqual(second["history"][-1]["thermal_level"], 3)
+        self.assertNotIn("map", second["history"][-1])
+        self.assertNotIn("observed_unix_ms", second["history"][-1])
+
     def test_permission_size_and_unknown_source(self):
         self.assertEqual(self.sources.get("unknown", 3), (None, None))
         self.publish(self.a)

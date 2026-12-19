@@ -307,6 +307,7 @@ $('review-file').onchange=async e=>{
 };
 let live=false,liveEpoch=0,liveTimer,liveFetch;
 let hostTimer=null, hostBusy=false, hostEpoch=0;
+const openHostHistories=new Set();
 async function refreshHosts(epoch){
   if(hostBusy)return;
   hostBusy=true;
@@ -335,6 +336,27 @@ async function refreshHosts(epoch){
           }catch(error){if(request===mapLoad&&epoch===hostEpoch)$('host-error').textContent=error.message}
         };
         row.append(' ',button);
+      }
+      if(Array.isArray(item.history)&&item.history.length<=256){
+        const details=document.createElement('details');
+        details.open=openHostHistories.has(item.source);
+        details.ontoggle=()=>{if(details.open)openHostHistories.add(item.source);else openHostHistories.delete(item.source)};
+        const summary=document.createElement('summary');summary.textContent='Diagnostic history';
+        const history=document.createElement('ol');history.setAttribute('aria-label',item.source+' diagnostic history');
+        history.style.maxHeight='12rem';history.style.overflow='auto';
+        const states={current:'Current',disconnected:'Disconnected',invalid:'Invalid',stale:'Stale',
+          unavailable:'Unavailable',replayed:'Replayed','rate-limited':'Rate limited'};
+        for(const observation of item.history){
+          if(!observation||!Object.hasOwn(states,observation.state)||!Number.isSafeInteger(observation.age_ms)||observation.age_ms<0)continue;
+          const entry=document.createElement('li'), values=[states[observation.state]];
+          if(Number.isSafeInteger(observation.callback_failures)&&observation.callback_failures>=0)
+            values.push(observation.callback_failures+' callback failures');
+          if(Number.isInteger(observation.thermal_level)&&Object.hasOwn(thermalLevels,observation.thermal_level))
+            values.push('thermal '+thermalLevels[observation.thermal_level]);
+          entry.textContent=values.join(' · ')+' ('+(observation.age_ms/1000).toFixed(1)+' s ago)';
+          history.append(entry);
+        }
+        details.append(summary,history);row.append(details);
       }
       return row;
     });
@@ -461,7 +483,6 @@ liveButton.onclick=()=>{
   liveStatus.textContent=live?'Connecting':'Stopped';
   graphProfile.textContent=live?'Connecting to graph profile':'Graph profile stopped';
   $('live-device-status').textContent=live?'Connecting to device feed':'Device feed stopped';
-  if(!live){deviceTimeline=[];renderDeviceHistory();}
   if(live)pollLive(liveEpoch);
 };
 $('commit-check').onclick=async()=>{
