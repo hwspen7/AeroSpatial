@@ -553,3 +553,10 @@ the initial rotations, then the existing nonlinear robust objective with
 Jacobian column scaling, keeping the old initialization if the warm start
 has a higher robust cost. Validate on a long route with several returns and
 re-run the original graph tests to preserve previous behavior.
+
+A raw-image periodicity check is independent of the descriptor pyramid.
+Descriptor-only patch identity can acquire a physically misleading identity
+from a downsampled pixel grid: distinct off-phase resampling coordinates
+can produce locally unique ORB descriptions of an identical periodic
+scene. A size-bounded template search tests for repeated texture in the
+image itself. It is an ambiguity gate rather than a loop ranking input.

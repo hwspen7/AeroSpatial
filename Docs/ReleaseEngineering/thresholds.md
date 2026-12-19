@@ -618,3 +618,12 @@ a tied boundary means the candidate set exceeds the provable work budget.
 Use compact sorted per-frame postings and count all qualifying candidates
 before ranking, avoiding unbounded per-word Python posting objects.
 Frame and calibration identities retain the pose-graph 64-character limit.
+
+Image-domain alias corroboration uses the existing 640 by 360 qualification
+image bound (aspect preserved) and the existing six-pixel corner spacing as
+the minimum independent displacement. Compare the central half-width and
+half-height template with displaced windows; a normalized correlation at or
+above the existing 0.90 planar support fraction leaves less than one in ten
+independent intensity variation under the period hypothesis. Require this
+check in both camera images, regardless of which ORB octaves supplied
+matches. It uses a transient grayscale buffer, not a second image archive.
