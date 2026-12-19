@@ -49,9 +49,12 @@ public extension AircraftSnapshot {
             position = nil
             altitudeMeters = nil
             headingDegrees = nil
+            velocityENU = nil
+            aircraftAttitudeDegrees = nil
         }
         if !current || (source == .dji && !ObservationPolicy.fresh(gimbalUptime, at: now, limit: 0.5)) {
             gimbalPitchDegrees = nil
+            gimbalAttitudeDegrees = nil
             gimbalUptime = nil
         }
         if !current || (source == .dji && !ObservationPolicy.fresh(batteryUptime, at: now)) {

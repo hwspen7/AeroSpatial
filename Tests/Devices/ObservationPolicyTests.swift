@@ -21,6 +21,33 @@ final class ObservationPolicyTests: XCTestCase {
         XCTAssertNil(a.position)
     }
 
+    func testFusedKinematicsAreOptionalAndExpireAtTheirOwnCallback() throws {
+        let legacy = Data(#"{"uptime":10,"source":"dji","connected":true,"flying":false}"#.utf8)
+        var sample = try JSONDecoder().decode(AircraftSnapshot.self, from: legacy)
+        XCTAssertNil(sample.velocityENU)
+        XCTAssertNil(sample.aircraftAttitudeDegrees)
+        XCTAssertNil(sample.gimbalAttitudeDegrees)
+        sample.velocityENU = AircraftVelocity(north: 2, east: 3, down: 4)
+        sample.aircraftAttitudeDegrees = HeadPose(yaw: 3, pitch: 4, roll: 5)
+        sample.gimbalAttitudeDegrees = HeadPose(yaw: 6, pitch: 7, roll: 8)
+        sample.gimbalUptime = 9.5
+        XCTAssertEqual(sample.velocityENU?.east, 3)
+        XCTAssertEqual(sample.velocityENU?.north, 2)
+        XCTAssertEqual(sample.velocityENU?.up, -4)
+        XCTAssertEqual(try JSONDecoder().decode(AircraftSnapshot.self,
+            from: JSONEncoder().encode(sample)), sample)
+        sample.expireMeasurements(at: 10.01)
+        XCTAssertNil(sample.gimbalAttitudeDegrees)
+        XCTAssertNotNil(sample.aircraftAttitudeDegrees)
+        XCTAssertNotNil(sample.velocityENU)
+        sample.connected = false
+        sample.expireMeasurements(at: 10.01)
+        XCTAssertNil(sample.aircraftAttitudeDegrees)
+        XCTAssertNil(sample.velocityENU)
+        sample.velocityENU = AircraftVelocity(north: .infinity, east: 3, down: 4)
+        XCTAssertFalse(sample.isValid)
+    }
+
     func testBenchRevocationAndClockBounds() throws {
         let session = UUID(), model = "Mavic Air 2"
         let check = try XCTUnwrap(BenchReview(session: session, model: model, firmware: "1.2",
