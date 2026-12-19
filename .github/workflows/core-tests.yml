@@ -25,7 +25,7 @@ jobs:
           url=$(sed -n '/"clock_python": {/,/  },/s/.*"archive": "\([^"]*\)".*/\1/p' "$locked")
           digest=$(sed -n '/"clock_python": {/,/  },/s/.*"sha256": "\([^"]*\)".*/\1/p' "$locked")
           folder=$(mktemp -d)
-          curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location "$url" -o "$folder/python.tar.gz"
+          swift Scripts/Dependencies/fetch-runtime.swift "$url" "$folder/python.tar.gz"
           printf '%s  %s\n' "$digest" "$folder/python.tar.gz" | sha256sum -c -
           tar -xzf "$folder/python.tar.gz" -C "$folder"
           "$folder/python/bin/python3" -V
