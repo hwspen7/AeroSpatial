@@ -62,3 +62,61 @@ translation and gravity-axis yaw gauge at the first paired frame. There is no
 best-fit alignment, scale fit, tilt alignment, truth-fed initialization or
 truth-fed relocalization. Report all metric checks independently and return 1
 if any check or the recovery subcase fails.
+
+## Metric corner reserve after depleted stereo support
+
+The reserve is activated only by the existing minimum metric support
+contract, never to override a rejected fit or fill a missing pose. The
+initial detector remains unchanged. If it cannot supply a valid solve,
+reuse the existing four-row by six-column feature-spread grid to keep
+low-ranking regions from being crowded out. Divide the existing
+256-candidate limit evenly over 24 cells (10 proposals per cell,
+240 total), so the reserve fits one call to the existing raw stereo
+checker. The configured solver limit applies unchanged; use the same
+texture, disparity,
+ambiguity, reverse-match, temporal-track and estimator checks.
+
+The bounded search addresses detector ranking, not a reduction of
+confidence. On the pinned public Vicon Room stereo stream the first
+depleted anchor provides 191 temporal tracks but only nine accepted raw
+metric points among the strongest corners. The grid search on those same
+raw exposures finds 55 already-conforming metric points (spread 690 by
+410 pixels) with unchanged camera and disparity calibration. Enlarging the
+disparity span or introducing dense disparity did not restore sufficient
+independently agreed support on that anchor.
+
+### Independently measured full optical reference
+
+The full-source qualification can use the official EuRoC Vicon Room 1 02
+medium archive, selected from the publisher's bytes for complete independent
+optical-reference brackets before scoring any pose. The inner archive is
+668,079,368 bytes, ZIP CRC-32 `369b3afd`, and SHA-256
+`0cf5d44baf7aac5d6d705dfb6c5abdd097139bc95aa252dc0c00c66d479ebfc2`.
+The left imager is the pose frontier. Each of its 1,710 original exposures
+must have an exact published right-camera exposure, an estimate, and an
+independent optical reference bracket of at most 20 ms. The one published
+right-only record occurs after the last left exposure and after the IMU ends;
+report it as an unmatched auxiliary observation, never as an accepted pose.
+Missing left exposure pairs or any other right-only records reject the intake.
+
+The reference is the original Vicon rigid-body measurements at publisher
+timestamps transformed by the publisher's Vicon-to-IMU extrinsic. Do not use the
+alternate reference that fuses the same IMU stream for this qualification.
+The published 3×3 extrinsic rotation is rounded to five decimal places:
+a projection to the nearest proper rotation is admissible only within a
+Frobenius norm of `0.00002` (the worst 3×3 component-rounding error is
+`sqrt(9) × 0.000005`, plus a small numerical allowance). The fixed spatial
+calibration and all previously declared position, orientation, relative
+drift, coverage, and loss/retry thresholds remain unchanged. The original
+source hash and actual incomplete-reference rejection also remain in force
+when replaying Vicon Room 1 01 easy.
+
+### Bounded exposure-anchor continuity
+
+Keep at most two preceding startup exposures when checking a metric stereo
+anchor. At the declared 20 Hz camera rate this is 100 ms, plus 10 ms of interval jitter per camera cell for a total 120 ms.
+This is a sensor-only anchor search horizon, not a reference error budget. This does not change the independent reference interpolation policy
+or any estimator, inlier, residual, motion, or coverage threshold. Each
+exposure obtains its own validated metric measurement. Select normal replay
+batch endpoints only inside the existing five-frame limit using measured
+stereo support; report any exposure for which there is no valid solve.
