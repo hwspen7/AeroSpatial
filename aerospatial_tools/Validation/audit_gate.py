@@ -130,6 +130,7 @@ def main(argv=None):
     minimum.add_argument("legacy_probe_dir", type=Path)
     minimum.add_argument("--old", required=True, nargs=4)
     minimum.add_argument("--new", required=True, nargs=4)
+    commands.add_parser("multi-process-quotas", help="Qualify the actual shared kernel process-tree limit")
     for contract in sorted(_CONTRACTS):
         commands.add_parser(contract)
     args = parser.parse_args(argv)
@@ -147,6 +148,9 @@ def main(argv=None):
             return 1
         print(json.dumps(receipt, sort_keys=True, allow_nan=False))
         return 0 if receipt["passed"] else 1
+    if args.command == "multi-process-quotas":
+        from aerospatial_tools.Validation.process_tree_qualification import main as qualify_tree
+        return qualify_tree([])
     if args.command == "large-map":
         from aerospatial_tools.MapQualification.large_map_scale import main as qualify_large_map
         return qualify_large_map(["--recorded-archive", str(args.recorded_archive)])
