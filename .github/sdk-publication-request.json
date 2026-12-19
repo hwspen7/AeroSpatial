@@ -1,0 +1,63 @@
+{
+  "schema": "aerospatial.sdk-publication-request/1",
+  "candidate": "fff7eb636d6a4652d22a434296c97e93b0027451",
+  "prerelease": true,
+  "publication_path": "draft-prerelease",
+  "runs": {
+    "foundation": 50402341703,
+    "simulator": 50402341540,
+    "dji": 50402341568,
+    "packaging": 50402341735
+  },
+  "tags": {
+    "old": "native-sdk-1.4.0",
+    "new": "native-sdk-1.6.0"
+  },
+  "platforms": {
+    "ubuntu-22.04": {
+      "architecture": "x86_64",
+      "artifact_id": 17272774935,
+      "zip_sha256": "e9101d537c17c3630fb0bba61d64e18fe60480c6eccbd5770bad80862c208c79",
+      "old": {
+        "manifest_sha256": "15512e1f6fd134f7c6165d64c2ecf34514a39585c168de985a294c72f3bfdc74",
+        "archive_sha256": "90576d7bf1d0e05bd00dc9894d537c04bf9d22c57b60c847e5cfbeaa7512187d",
+        "library_sha256": "8b9a1fe76fefb18170071878ad16446354e2e588991374e0cd40766cabf5d748"
+      },
+      "new": {
+        "manifest_sha256": "36d38ded64a59227ae6eee24b5970f914340512ac8cd5e6beb1308d328bcf7a7",
+        "archive_sha256": "c540c5882db625ede1ee37600fb0428e7741c357ad489ab2a521d762eaf91beb",
+        "library_sha256": "f7c355b28096037d9f52bb6b6d6d5b8968767c2ca74276c308694715c134c1c3"
+      }
+    },
+    "windows-latest": {
+      "architecture": "x86_64",
+      "artifact_id": 17272459158,
+      "zip_sha256": "123c49143557b7b184d2934e1e4e1204e53d649c13dbea50b055fc03cbbea0d8",
+      "old": {
+        "manifest_sha256": "9b886024d81150b4e363e4444fb2f590691fed23b100e512591e59e122fe84cd",
+        "archive_sha256": "265c8422cf4771955b5c4f23a5debe8eb5017bb5d76f114e2aa18e4e2ad3e74e",
+        "library_sha256": "9cd97c7def5e6af42ef9409568c61f5117b79d1933896540372d391809974758"
+      },
+      "new": {
+        "manifest_sha256": "a524200f7999183d02652721677b2091be3eb23f40db5b030aabb9ff984a37c0",
+        "archive_sha256": "a61f9b4ab88ccc67cc8b1f72dffe7e62af96fffd359000a4175bb9e441c664ab",
+        "library_sha256": "34d0ec063104d15e5289c5bff4324a8faad93889984056f2bd5b450f6e8b9db7"
+      }
+    },
+    "macos-latest": {
+      "architecture": "arm64",
+      "artifact_id": 17274025396,
+      "zip_sha256": "b4727d58a0e62644d5d236aea457d977ae5f81a5e596ce2024ac43a7e79aff39",
+      "old": {
+        "manifest_sha256": "edf0f443fa326559e9ddeb9e960e67d33c7d797eff04a15ca7bc5a3fc4fbda88",
+        "archive_sha256": "cb6e8cd6a4f39054a4e6529a17e726e8d82f4cc43e60c6c75c0bdad148a94618",
+        "library_sha256": "dfb464a084ac8757089b3a77fd2ec77af58f8c967baa7fef2ff2a61786b37633"
+      },
+      "new": {
+        "manifest_sha256": "007bc63d9cf595c629e98197649d0c2605626ae60dd58be0564746946bab1da3",
+        "archive_sha256": "a93e03f6d4d2d2b914fa0261945008f4293417c61d719f8a27d316685108150d",
+        "library_sha256": "db8bb143a7ec474e16f4de1ee5bcbd833045b1ebd44a90b5f6291b07cf82e1a0"
+      }
+    }
+  }
+}

@@ -1,0 +1,172 @@
+name: Controlled SDK publication
+
+on:
+  push:
+    branches: [refactor/organized-source-layout]
+    paths: ['.github/sdk-publication-request.json']
+  workflow_dispatch:
+    inputs:
+      request_sha:
+        description: 'Read-only public matrix: exact previously reviewed publication request commit'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: controlled-sdk-publication
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    if: github.repository == 'hwspen7/AeroSpatial' && github.ref == 'refs/heads/refactor/organized-source-layout' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: a0929f934da5e2a516437254f87556d68eeb62e2
+          path: legacy-source
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - name: Verify exact source, all green gates, and all artifact pins
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SDK_TRIGGER: ${{ github.event_name }}
+          SDK_VERIFY_REQUEST: ${{ inputs.request_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mode=preflight
+          if [[ "$SDK_TRIGGER" == workflow_dispatch ]]; then mode=verify-public-preflight; fi
+          python Scripts/Validation/publish-sdk-release.py "$mode"
+
+  publish:
+    if: github.repository == 'hwspen7/AeroSpatial' && github.ref == 'refs/heads/refactor/organized-source-layout' && github.event_name == 'push'
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: a0929f934da5e2a516437254f87556d68eeb62e2
+          path: legacy-source
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - name: Revalidate inputs, create exclusive drafts, upload and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python Scripts/Validation/publish-sdk-release.py publish 2>&1 | tee "$RUNNER_TEMP/sdk-publication-evidence.log"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: sdk-publication-permission-evidence
+          path: ${{ runner.temp }}/sdk-publication-evidence.log
+          if-no-files-found: ignore
+
+  published-compatibility:
+    needs: [preflight, publish]
+    if: ${{ always() && needs.preflight.result == 'success' && (needs.publish.result == 'success' || github.event_name == 'workflow_dispatch') }}
+    runs-on: ${{ matrix.runner == 'macos-latest' && 'xcode-27' || matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-22.04, windows-latest, macos-latest]
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      HOST_RUNNER: ${{ matrix.runner }}
+      SDK_TRIGGER: ${{ github.event_name }}
+      SDK_VERIFY_REQUEST: ${{ inputs.request_sha }}
+      LEGACY_REVISION: a0929f934da5e2a516437254f87556d68eeb62e2
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ env.LEGACY_REVISION }}
+          path: legacy-source
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - name: Compile the old-header client and verify both public downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            scratch="$(cygpath -m "$RUNNER_TEMP")"
+          else
+            scratch="$RUNNER_TEMP"
+          fi
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            export CC=gcc-11 CXX=g++-11
+            "$CC" --version
+            getconf GNU_LIBC_VERSION
+          fi
+          request=".github/sdk-publication-request.json"
+          if [[ "$SDK_TRIGGER" == workflow_dispatch ]]; then
+            request="$scratch/validated-public-request.json"
+            python Scripts/Validation/publish-sdk-release.py read-approved-request > "$request"
+          fi
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            export MACOSX_DEPLOYMENT_TARGET=27.0
+          fi
+          test "$(git -C legacy-source rev-parse HEAD)" = "$LEGACY_REVISION"
+          cmake -S legacy-source/Kernel -B "$scratch/legacy-build" -DCMAKE_BUILD_TYPE=Release \
+                -DBUILD_TESTING=OFF -DAEROSPATIAL_SHARED_SDK=ON -DCMAKE_INSTALL_PREFIX="$scratch/legacy-sdk"
+          cmake --build "$scratch/legacy-build" --config Release --target aerospatial_native aerospatial_sdk --parallel 4
+          cmake --install "$scratch/legacy-build" --config Release
+          cmake -S Examples/Consumer -B "$scratch/legacy-client" -DCMAKE_BUILD_TYPE=Release \
+                -DCMAKE_PREFIX_PATH="$scratch/legacy-sdk" -DAEROSPATIAL_LEGACY_INCLUDE="$scratch/legacy-sdk/include"
+          cmake --build "$scratch/legacy-client" --config Release --target legacy_sdk_runtime
+          mkdir "$scratch/published-evidence"
+          python - "$scratch/legacy-client/legacy-bin" "$request" <<'PYTHON' | tee "$scratch/published-evidence/downloaded-binary-review.json"
+          import json, os, subprocess, sys
+          from pathlib import Path
+
+          request = json.loads(Path(sys.argv[2]).read_bytes())
+          pins = request["platforms"][os.environ["HOST_RUNNER"]]
+          command = [sys.executable, "Scripts/Validation/qualify-sdk-release.py", "published",
+                     "hwspen7/AeroSpatial", sys.argv[1],
+                     "--old", request["tags"]["old"], os.environ["LEGACY_REVISION"], pins["old"]["manifest_sha256"], "4",
+                     "--new", request["tags"]["new"], request["candidate"], pins["new"]["manifest_sha256"], "6"]
+          if request["prerelease"]:
+              command.append("--require-prerelease")
+          subprocess.run(command, check=True)
+          PYTHON
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: published-sdk-compatibility-${{ matrix.runner }}
+          path: ${{ runner.temp }}/published-evidence
+          if-no-files-found: error

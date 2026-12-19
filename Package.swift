@@ -3,20 +3,26 @@ import PackageDescription
 
 let package = Package(
     name: "AeroSpatialCore",
-    platforms: [.iOS(.v17), .macOS(.v13)],
+    platforms: [.iOS(.v17), .macOS("27.0")],
     products: [
         .library(name: "AeroSpatialCore", targets: ["AeroSpatialCore"]),
+        .library(name: "AeroSpatialPortableCore", targets: ["AeroSpatialPortableCore"]),
+        .library(name: "AeroSpatialObservation", targets: ["AeroSpatialObservation"]),
+        .library(name: "AeroSpatialDemo", targets: ["AeroSpatialDemo"]),
         .executable(name: "aerospatial-replay", targets: ["AeroSpatialReplay"]),
         .executable(name: "aerospatial-scenario", targets: ["AeroSpatialScenario"]),
         .executable(name: "aerospatial-bench", targets: ["AeroSpatialBench"])
     ],
     targets: [
-        .target(name: "AeroSpatialNative", path: "Kernel", exclude: ["CMakeLists.txt", "probe.cpp", "benchmark.cpp", "bus_benchmark.cpp", "wire_probe.cpp", "qos_probe.cpp", "estimation_benchmark.cpp", "work_benchmark.cpp"], publicHeadersPath: "include"),
-        .target(name: "AeroSpatialCore", dependencies: ["AeroSpatialNative"], path: "Core"),
-        .executableTarget(name: "AeroSpatialReplay", dependencies: ["AeroSpatialCore"], path: "Replay"),
-        .executableTarget(name: "AeroSpatialScenario", dependencies: ["AeroSpatialCore"], path: "Scenario"),
-        .executableTarget(name: "AeroSpatialBench", dependencies: ["AeroSpatialCore"], path: "Bench"),
-        .testTarget(name: "AeroSpatialCoreTests", dependencies: ["AeroSpatialCore"], path: "Tests")
+        .target(name: "AeroSpatialNative", path: "Kernel", exclude: ["CMakeLists.txt", "Tools", "cmake"], publicHeadersPath: "include", cxxSettings: [.headerSearchPath(".")]),
+        .target(name: "AeroSpatialPortableCore", dependencies: ["AeroSpatialNative"], path: "Core"),
+        .target(name: "AeroSpatialObservation", dependencies: ["AeroSpatialPortableCore", "AeroSpatialNative"], path: "Observation"),
+        .target(name: "AeroSpatialDemo", dependencies: ["AeroSpatialObservation", "AeroSpatialPortableCore", "AeroSpatialNative"], path: "Demo"),
+        .target(name: "AeroSpatialCore", dependencies: ["AeroSpatialPortableCore", "AeroSpatialObservation", "AeroSpatialDemo"], path: "Compatibility"),
+        .executableTarget(name: "AeroSpatialReplay", dependencies: ["AeroSpatialPortableCore"], path: "Replay"),
+        .executableTarget(name: "AeroSpatialScenario", dependencies: ["AeroSpatialPortableCore", "AeroSpatialDemo"], path: "Scenario"),
+        .executableTarget(name: "AeroSpatialBench", dependencies: ["AeroSpatialObservation"], path: "Bench"),
+        .testTarget(name: "AeroSpatialCoreTests", dependencies: ["AeroSpatialCore", "AeroSpatialPortableCore", "AeroSpatialObservation", "AeroSpatialDemo"], path: "Tests")
     ],
     cxxLanguageStandard: .cxx17
 )

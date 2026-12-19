@@ -1,35 +1,24 @@
 cmake_minimum_required(VERSION 3.16)
-project(AeroSpatialNative LANGUAGES CXX)
+project(AeroSpatialNative VERSION 1.6.0 LANGUAGES CXX)
+include(CMakePackageConfigHelpers)
 include(CTest)
 find_package(Threads REQUIRED)
 set(NATIVE_ROOT "${CMAKE_CURRENT_LIST_DIR}")
-add_library(aerospatial_native STATIC
-    "${NATIVE_ROOT}/geometry.cpp"
-    "${NATIVE_ROOT}/orientation.cpp"
-    "${NATIVE_ROOT}/filter.cpp"
-    "${NATIVE_ROOT}/frames.cpp"
-    "${NATIVE_ROOT}/slerp.cpp"
-    "${NATIVE_ROOT}/transform.cpp"
-    "${NATIVE_ROOT}/batch.cpp"
-    "${NATIVE_ROOT}/wire.cpp"
-    "${NATIVE_ROOT}/qos.cpp"
-    "${NATIVE_ROOT}/camera.cpp"
-    "${NATIVE_ROOT}/calibration.cpp"
-    "${NATIVE_ROOT}/tracking.cpp"
-    "${NATIVE_ROOT}/pose.cpp"
-    "${NATIVE_ROOT}/inertial.cpp"
-    "${NATIVE_ROOT}/runtime_metrics.cpp"
-    "${NATIVE_ROOT}/h264.cpp"
-    "${NATIVE_ROOT}/access_unit.cpp"
-    "${NATIVE_ROOT}/work_queue.cpp"
-    "${NATIVE_ROOT}/memory.cpp"
-    "${NATIVE_ROOT}/executor.cpp"
-    "${NATIVE_ROOT}/fusion.cpp"
-    "${NATIVE_ROOT}/adaptive.cpp"
-    "${NATIVE_ROOT}/bus_core.cpp"
-    "${NATIVE_ROOT}/bus_consumer.cpp"
-    "${NATIVE_ROOT}/bus_lease.cpp")
-target_include_directories(aerospatial_native PUBLIC "${NATIVE_ROOT}/include")
+# Automatically discover each C++ implementation in approved subsystem folders.
+file(GLOB NATIVE_SOURCES CONFIGURE_DEPENDS
+    "${NATIVE_ROOT}/Bus/*.cpp"
+    "${NATIVE_ROOT}/Engine/*.cpp"
+    "${NATIVE_ROOT}/Geometry/*.cpp"
+    "${NATIVE_ROOT}/Estimation/*.cpp"
+    "${NATIVE_ROOT}/Video/*.cpp"
+    "${NATIVE_ROOT}/Runtime/*.cpp")
+if(NOT NATIVE_SOURCES)
+    message(FATAL_ERROR "No native C++ implementation files were discovered")
+endif()
+add_library(aerospatial_native STATIC ${NATIVE_SOURCES})
+target_include_directories(aerospatial_native PUBLIC
+        "$<BUILD_INTERFACE:${NATIVE_ROOT}/include>" "$<INSTALL_INTERFACE:include>"
+        PRIVATE "${NATIVE_ROOT}")
 target_compile_features(aerospatial_native PUBLIC cxx_std_17)
 target_link_libraries(aerospatial_native PUBLIC Threads::Threads)
 if(MSVC)
@@ -37,44 +26,120 @@ if(MSVC)
 else()
     target_compile_options(aerospatial_native PRIVATE -Wall -Wextra -Wpedantic)
 endif()
-add_executable(aerospatial-native-probe "probe.cpp")
-target_link_libraries(aerospatial-native-probe PRIVATE aerospatial_native)
-add_executable(aerospatial-wire-probe "wire_probe.cpp")
-add_executable(aerospatial-qos-probe "qos_probe.cpp")
-target_link_libraries(aerospatial-qos-probe PRIVATE aerospatial_native)
-target_link_libraries(aerospatial-wire-probe PRIVATE aerospatial_native)
+function(aerospatial_add_tool target source)
+    add_executable(${target} "${NATIVE_ROOT}/Tools/${source}")
+    target_include_directories(${target} PRIVATE "${NATIVE_ROOT}")
+    target_link_libraries(${target} PRIVATE aerospatial_native)
+endfunction()
+aerospatial_add_tool(aerospatial-native-probe probe.cpp)
+aerospatial_add_tool(aerospatial-wire-probe wire_probe.cpp)
+aerospatial_add_tool(aerospatial-qos-probe qos_probe.cpp)
 if(BUILD_TESTING)
     target_compile_definitions(aerospatial_native PRIVATE AEROSPATIAL_TEST_HOOKS)
-    foreach(name geometry orientation filter frames slerp transform batch bus bus_concurrency bus_resources bus_budget_race bus_faults bus_soak wire qos camera calibration tracking runtime_metrics h264 access_unit h264_real work_queue estimation adaptive memory executor fusion access_dual work_lease)
-        add_executable(test_${name} "../NativeTests/test_${name}.cpp")
+    set(NATIVE_TEST_ROOT "${NATIVE_ROOT}/../NativeTests")
+    file(GLOB NATIVE_TEST_SOURCES CONFIGURE_DEPENDS
+         "${NATIVE_TEST_ROOT}/*/test_*.cpp")
+    if(NOT NATIVE_TEST_SOURCES)
+        message(FATAL_ERROR "No native regression tests were discovered")
+    endif()
+    foreach(source IN LISTS NATIVE_TEST_SOURCES)
+        get_filename_component(stem "${source}" NAME_WE)
+        string(REGEX REPLACE "^test_" "" name "${stem}")
+        if(TARGET test_${name})
+            message(FATAL_ERROR "Duplicate native test target: test_${name}")
+        endif()
+        add_executable(test_${name} "${source}")
+        target_include_directories(test_${name} PRIVATE
+            "${NATIVE_TEST_ROOT}/Common" "${NATIVE_TEST_ROOT}")
         target_link_libraries(test_${name} PRIVATE aerospatial_native)
         if(name STREQUAL "h264_real")
-            target_compile_definitions(test_${name} PRIVATE AEROSPATIAL_FIXTURE_DIR="${NATIVE_ROOT}/../Fixtures")
+            target_compile_definitions(test_${name} PRIVATE
+                AEROSPATIAL_FIXTURE_DIR="${NATIVE_ROOT}/../Fixtures")
         endif()
         add_test(NAME native_${name} COMMAND test_${name})
+        if(name STREQUAL "engine_contracts")
+            add_test(NAME native_release_negative_control COMMAND test_engine_contracts --negative-control)
+            set_tests_properties(native_release_negative_control PROPERTIES WILL_FAIL TRUE)
+        endif()
     endforeach()
 endif()
 
 option(AEROSPATIAL_BUILD_BUS_BENCHMARK "Build bus benchmark executable" OFF)
 if(AEROSPATIAL_BUILD_BUS_BENCHMARK)
-    add_executable(aerospatial-bus-bench "bus_benchmark.cpp")
-    target_link_libraries(aerospatial-bus-bench PRIVATE aerospatial_native)
+    aerospatial_add_tool(aerospatial-bus-bench bus_benchmark.cpp)
 endif()
 
 option(AEROSPATIAL_BUILD_BENCHMARKS "Build native benchmark executable" OFF)
 if(AEROSPATIAL_BUILD_BENCHMARKS)
-    add_executable(aerospatial-bench "benchmark.cpp")
-    target_link_libraries(aerospatial-bench PRIVATE aerospatial_native)
+    aerospatial_add_tool(aerospatial-bench benchmark.cpp)
 endif()
 
 option(AEROSPATIAL_BUILD_ESTIMATION_BENCHMARK "Build inertial estimator benchmark" OFF)
 if(AEROSPATIAL_BUILD_ESTIMATION_BENCHMARK)
-    add_executable(aerospatial-estimation-bench "estimation_benchmark.cpp")
-    target_link_libraries(aerospatial-estimation-bench PRIVATE aerospatial_native)
+    aerospatial_add_tool(aerospatial-estimation-bench estimation_benchmark.cpp)
 endif()
 
 option(AEROSPATIAL_BUILD_WORK_BENCHMARK "Build bounded native task queue benchmark" OFF)
 if(AEROSPATIAL_BUILD_WORK_BENCHMARK)
-    add_executable(aerospatial-work-bench "work_benchmark.cpp")
-    target_link_libraries(aerospatial-work-bench PRIVATE aerospatial_native)
+    aerospatial_add_tool(aerospatial-work-bench work_benchmark.cpp)
+endif()
+
+option(AEROSPATIAL_BUILD_SOAK "Build bounded native lifecycle soak executable" OFF)
+if(AEROSPATIAL_BUILD_SOAK)
+    aerospatial_add_tool(aerospatial-soak soak_runtime.cpp)
+endif()
+option(AEROSPATIAL_BUILD_FUZZ_SMOKE "Build deterministic malformed-input fuzz smoke test" OFF)
+if(AEROSPATIAL_BUILD_FUZZ_SMOKE)
+    aerospatial_add_tool(aerospatial-fuzz-smoke fuzz_parsers.cpp)
+    target_compile_definitions(aerospatial-fuzz-smoke PRIVATE AS_FUZZ_STANDALONE)
+endif()
+option(AEROSPATIAL_BUILD_LIBFUZZER "Build instrumented libFuzzer target" OFF)
+if(AEROSPATIAL_BUILD_LIBFUZZER)
+    if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        message(FATAL_ERROR "LibFuzzer target requires Clang")
+    endif()
+    add_executable(aerospatial-fuzz "${NATIVE_ROOT}/Tools/fuzz_parsers.cpp")
+    target_compile_options(aerospatial-fuzz PRIVATE -fsanitize=fuzzer)
+    target_link_options(aerospatial-fuzz PRIVATE -fsanitize=fuzzer)
+    target_link_libraries(aerospatial-fuzz PRIVATE aerospatial_native)
+endif()
+
+target_include_directories(aerospatial_native PUBLIC
+    "$<BUILD_INTERFACE:${NATIVE_ROOT}/Engine>")
+option(AEROSPATIAL_BUILD_ENGINE_DEMO "Build the standalone host demonstration" ON)
+if(AEROSPATIAL_BUILD_ENGINE_DEMO OR BUILD_TESTING)
+    aerospatial_add_tool(aerospatial-engine engine_demo.cpp)
+endif()
+set_target_properties(aerospatial_native PROPERTIES EXPORT_NAME Engine)
+install(TARGETS aerospatial_native EXPORT AeroSpatialTargets ARCHIVE DESTINATION lib)
+install(DIRECTORY include/ DESTINATION include)
+install(FILES "${NATIVE_ROOT}/../LICENSE" DESTINATION share/licenses/aerospatial)
+install(FILES Engine/engine.hpp Engine/modules.hpp Engine/temporal_join.hpp Engine/graph_config.hpp Engine/aerospatial_graph.h DESTINATION include)
+option(AEROSPATIAL_SHARED_SDK "Build shared C ABI for local SDK clients" OFF)
+if(AEROSPATIAL_SHARED_SDK)
+    add_library(aerospatial_sdk SHARED ${NATIVE_SOURCES})
+    target_include_directories(aerospatial_sdk PUBLIC
+        "$<BUILD_INTERFACE:${NATIVE_ROOT}/include>" "$<INSTALL_INTERFACE:include>"
+        PRIVATE "${NATIVE_ROOT}")
+    target_compile_features(aerospatial_sdk PUBLIC cxx_std_17)
+    target_link_libraries(aerospatial_sdk PUBLIC Threads::Threads)
+    if(NOT COMMAND aerospatial_apply_export_boundary)
+        include("${CMAKE_CURRENT_SOURCE_DIR}/../Scripts/Distribution/sdk-native-policy.cmake")
+    endif()
+    aerospatial_apply_export_boundary("${CMAKE_CURRENT_SOURCE_DIR}/../Scripts/Distribution/sdk-public-current.symbols")
+    set_target_properties(aerospatial_sdk PROPERTIES EXPORT_NAME SDK
+        VERSION "${PROJECT_VERSION}" SOVERSION "${PROJECT_VERSION_MAJOR}")
+    install(TARGETS aerospatial_sdk EXPORT AeroSpatialTargets
+        ARCHIVE DESTINATION lib LIBRARY DESTINATION lib RUNTIME DESTINATION bin)
+endif()
+set(package_dir lib/cmake/AeroSpatial)
+configure_package_config_file(cmake/AeroSpatialConfig.cmake.in
+    "${CMAKE_CURRENT_BINARY_DIR}/AeroSpatialConfig.cmake" INSTALL_DESTINATION "${package_dir}")
+write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/AeroSpatialConfigVersion.cmake"
+    VERSION "${PROJECT_VERSION}" COMPATIBILITY SameMajorVersion)
+install(EXPORT AeroSpatialTargets NAMESPACE AeroSpatial:: DESTINATION "${package_dir}")
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/AeroSpatialConfig.cmake"
+    "${CMAKE_CURRENT_BINARY_DIR}/AeroSpatialConfigVersion.cmake" DESTINATION "${package_dir}")
+if(BUILD_TESTING)
+    add_test(NAME engine_sensor_fusion COMMAND aerospatial-engine --functional-test)
 endif()

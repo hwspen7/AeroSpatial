@@ -14,14 +14,27 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - name: Install project and dependency tooling
-        run: brew install xcodegen cocoapods
+        run: |
+          bash Scripts/Dependencies/install-xcodegen.sh
+          expected="$(python3 -c 'import json; print(json.load(open("Scripts/Dependencies/toolchains.json"))["cocoapods_runner"]["version"])')"
+          actual="$(pod --version)"
+          printf 'Runner CocoaPods: %s (expected %s)\n' "$actual" "$expected"
+          test "$actual" = "$expected"
       - name: Validate iOS app configuration
         run: |
           plutil -lint App/Info.plist
           xcodegen generate
-          pod install --repo-update
+          git diff --exit-code -- App/Info.plist
+          for key in NSMotionUsageDescription NSLocationWhenInUseUsageDescription DJISDKAppKey; do
+            test -n "$(plutil -extract "$key" raw App/Info.plist)"
+          done
+          spec_dir="$(mktemp -d)"
+          python3 Scripts/Dependencies/prepare-dji-spec.py "$spec_dir/DJI-SDK-iOS.podspec.json"
+          AEROSPATIAL_DJI_PODSPEC="$spec_dir/DJI-SDK-iOS.podspec.json" pod install
       - name: Compile the DJI-linked application without signing
         run: |
           xcodebuild -workspace AeroSpatial.xcworkspace \

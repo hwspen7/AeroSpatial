@@ -21,11 +21,34 @@ targets:
     deploymentTarget: "17.0"
     sources:
       - path: App
-    info:
-      path: App/Info.plist
+        excludes: [PrivacyInfo.xcprivacy]
+      - path: App/PrivacyInfo.xcprivacy
+        buildPhase: resources
     settings:
       base:
+        INFOPLIST_FILE: App/Info.plist
         PRODUCT_BUNDLE_IDENTIFIER: com.example.aerospatial
         CODE_SIGN_STYLE: Automatic
     dependencies:
       - package: AeroSpatialCore
+        product: AeroSpatialCore
+  AeroSpatialTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [AppTests]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.aerospatial.tests
+        GENERATE_INFOPLIST_FILE: YES
+    dependencies:
+      - target: AeroSpatial
+      - package: AeroSpatialCore
+        product: AeroSpatialCore
+schemes:
+  AeroSpatial:
+    build:
+      targets:
+        AeroSpatial: all
+    test:
+      targets:
+        - AeroSpatialTests

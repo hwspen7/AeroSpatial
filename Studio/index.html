@@ -1,0 +1,522 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AeroSpatial Studio · Local map</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0d141c;color:#e9f0f6;font:14px system-ui,sans-serif;--line:#283743;--mint:#75efd0;--dim:#99aeba}
+header,footer,.bar{display:flex;gap:12px;align-items:center;flex-wrap:wrap}header{padding:18px 26px;border-bottom:1px solid var(--line)}
+header a{color:var(--mint)}header b{font-size:19px;letter-spacing:-.6px}header b span,output{color:var(--mint)}header small{color:var(--dim);margin-right:auto}
+button,input[type=text]{font:inherit;border-radius:7px;border:1px solid #394956;background:#192633;color:inherit;padding:9px 14px}
+button{cursor:pointer}button:hover{border-color:var(--mint)}button.primary{color:#09251f;background:var(--mint);font-weight:650}input{accent-color:var(--mint);max-width:100%}
+main{display:grid;grid-template-columns:1fr 310px;min-height:calc(100dvh - 81px)}
+article{display:grid;grid-template-rows:1fr auto;min-width:0}section{position:relative;min-height:440px;overflow:hidden;background:radial-gradient(ellipse at center,#1b3040,#0c151f 85%)}
+canvas{position:absolute;width:100%;height:100%;touch-action:none;cursor:grab}canvas:active{cursor:grabbing}
+.legend,.hint{position:absolute;pointer-events:none;left:22px;color:var(--dim);font-size:12px}.legend{top:20px}.hint{bottom:20px}
+i{display:inline-block;border-radius:50%;width:8px;height:8px;background:#60b5ff;margin:0 5px 0 14px}i:first-child{background:var(--mint);margin-left:0}
+i:last-child{background:#ffc16d}footer{border-top:1px solid var(--line);padding:20px 24px}footer input{flex:1;min-width:110px}aside{padding:22px;border-left:1px solid var(--line)}
+h2{margin:0 0 12px;color:var(--dim);font-size:11px;letter-spacing:1.6px;text-transform:uppercase}
+strong{display:block;color:#fff;font:500 29px ui-monospace,monospace;margin:12px 0 20px}hr{border:0;border-bottom:1px solid var(--line);margin:22px 0}
+dl{display:grid;grid-template-columns:1fr auto;gap:12px;margin:0}dt,p{color:var(--dim)}dd{margin:0;font-family:ui-monospace,monospace}
+p{font-size:12px;line-height:1.6}label{display:flex;align-items:center;gap:8px;margin:9px 0}#details{word-break:break-word}#edit input{width:100%;margin-bottom:8px}#error{color:#ffb79c}
+#review-chart{position:static;width:100%;height:84px;cursor:default;touch-action:auto;display:block;margin:9px 0}
+#review-name,#review-row{overflow-wrap:anywhere}#review-controls{display:flex;gap:8px;flex-wrap:wrap}
+#review-controls input{width:100%}#review-error{color:#ffb79c}
+@media(max-width:760px){main{display:block}section{height:55dvh;min-height:310px}aside{border-top:1px solid var(--line)}header{padding:14px}header small{width:100%}}
+</style>
+<header><b>AeroSpatial <span>Studio</span></b><small id="source">Synthetic scene · local only</small>
+<input id="file" type="file" accept=".json" hidden><button id="open">Open map</button><a href="graph.html">Graph editor</a><button id="save" class="primary">Save copy ↓</button></header>
+<main><article><section>
+<canvas id="view" aria-label="Orbit view of metric landmarks and sensor path"></canvas>
+<div class="legend"><i></i>Trajectory <i></i>Landmarks <i></i>Selected</div>
+<div class="hint">Drag to orbit · Scroll to zoom · Select a point to annotate</div>
+</section>
+<footer><button id="play">Play</button><input id="step" aria-label="Pose index" type="range" min="0" value="0"><output id="count"></output><button id="reset">Fit view</button></footer>
+</article>
+<aside><h2>Registration</h2><strong id="rms"></strong>
+<dl><dt>Landmarks</dt><dd id="points"></dd><dt>Inliers</dt><dd id="good"></dd><dt>Rejected</dt><dd id="bad"></dd><dt>New points</dt><dd id="added"></dd></dl><p id="xyz"></p><hr>
+<h2>Layers</h2><label><input type="checkbox" id="path" checked> Sensor trajectory</label>
+<label><input type="checkbox" id="grid" checked> Reference plane</label>
+<label><input type="checkbox" id="confirmed"> Seen at least twice</label><hr>
+<h2>Annotation editor</h2><p id="details">Select a landmark to edit its label.</p>
+<form id="edit" hidden><input id="label" type="text" maxlength="80" aria-label="Landmark label"><button>Apply label</button></form>
+<hr><h2>Trajectory diagnostics</h2>
+<details id="host-console"><summary>External host diagnostics</summary>
+<button id="host-start" type="button">Watch sources</button><p id="host-error" aria-live="polite"></p>
+<ul id="host-status" aria-live="polite"></ul></details>
+<input id="review-file" type="file" accept=".json" hidden><button id="review-open">Open review report</button>
+<p id="review-error" role="alert"></p>
+<div id="review-panel" hidden>
+<p id="review-name"></p><p id="review-summary"></p>
+<canvas id="review-chart" aria-label="Trajectory error plot; orange marks an outlier, gray marks no reference."></canvas>
+<div id="review-controls"><input id="review-step" aria-label="Review sample" type="range" min="0" value="0">
+<button id="review-first">First divergence</button></div>
+<p id="review-row" aria-live="polite"></p></div>
+<p id="review-link">Not linked · Import a review bound to the exact map export.</p>
+<p>Linkage selects an existing map pose. It does not verify reference alignment, align frames or modify the map.</p>
+<div id="live-panel" hidden><hr><h2>Local live camera diagnostics</h2>
+<button id="live-start" type="button">Start diagnostics</button>
+<p id="live-status" aria-live="polite">Stopped</p>
+<p id="live-graph-profile" aria-live="polite">Graph profile stopped</p>
+<p id="live-device-status" aria-live="polite">Device feed stopped</p>
+<h3>Device diagnostic timeline</h3>
+<ol id="live-history" aria-label="Device diagnostic timeline" style="max-height:12rem;overflow:auto"></ol>
+<button id="commit-check" type="button">Verify camera commit</button>
+<p id="commit-status" aria-live="polite">Not checked · Verifies storage, not live tracking accuracy.</p></div>
+<p id="error" role="alert"></p><p id="coordinate-frame">Coordinates use the first sensor frame in meters.</p><p>Replay shows the final landmark estimates from their first observation onward. Edits affect the exported copy only.</p></aside></main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id), canvas=$('view'), ctx=canvas.getContext('2d');
+let scene, center, extent, selected, projected=[], yaw, pitch, zoom, timer, drag;
+let mapDigest=null,mapLoad=0,reviewData,reviewLoad=0,linked=false,hostScene=null;
+const vec=v=>Array.isArray(v)&&v.length===3&&v.every(x=>Number.isFinite(x)&&Math.abs(x)<=1e7);
+const stamp=v=>typeof v==='string'&&/^[1-9][0-9]{0,18}$/.test(v);
+const hostUnits=Object.freeze({m:1,cm:.01,mm:.001});
+const hostFrameId=s=>typeof s==='string'&&/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/.test(s);
+function hostCoordinates(c){
+  if(!c||Object.keys(c).sort().join(',')!=='rotation,source_frame,target_frame,translation_m,unit'||
+     !hostFrameId(c.source_frame)||!hostFrameId(c.target_frame)||c.source_frame===c.target_frame||
+     typeof c.unit!=='string'||!Object.hasOwn(hostUnits,c.unit))throw Error('Unknown unit or invalid host frame declaration.');
+  const r=c.rotation,t=c.translation_m,scale=hostUnits[c.unit],eps=1e-6;
+  const dot=(u,v)=>u.reduce((total,x,i)=>total+x*v[i],0);
+  if(!vec(t)||!Array.isArray(r)||r.length!==3||
+     !r.every(row=>Array.isArray(row)&&row.length===3&&row.every(x=>Number.isFinite(x)&&Math.abs(x)<=1+eps)))
+    throw Error('Invalid host rigid transform.');
+  for(let i=0;i<3;i++)for(let j=0;j<3;j++){
+    if(Math.abs(dot(r[i],r[j])-(i===j?1:0))>eps)throw Error('Host rotation must be orthonormal.');
+  }
+  const [a,b]=r,cross=[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+  if(Math.abs(dot(cross,r[2])-1)>eps)throw Error('Host transform must preserve handedness.');
+  return function position(xyz){
+    if(!vec(xyz))throw Error('Invalid host coordinates or capacity exceeded.');
+    const converted=r.map((row,i)=>t[i]+dot(row,xyz)*scale);
+    if(!vec(converted))throw Error('Converted host coordinates exceed capacity.');
+    return converted;
+  };
+}
+function load(data,name,digest=null){
+  if(data?.schema!==1||!['first-sensor-meters','host-coordinates'].includes(data.frame)||!Array.isArray(data.points)||!Array.isArray(data.trajectory)||
+     !data.points.length||data.points.length>100000||!data.trajectory.length||data.trajectory.length>10000)throw Error('Unsupported map or capacity exceeded.');
+  const importSource=data.frame==='host-coordinates'?data:null;
+  if(importSource){
+    const position=hostCoordinates(data.coordinates),scale=hostUnits[data.coordinates.unit];
+    data={...data,frame:'first-sensor-meters',
+      points:data.points.map(p=>({...p,xyz:position(p?.xyz)})),
+      trajectory:data.trajectory.map(p=>{
+        if(!Number.isFinite(p?.rms)||p.rms<0)throw Error('Invalid trajectory residual.');
+        return {...p,xyz:position(p.xyz),rms:p.rms*scale};
+      })};
+  }
+  const ids=new Set();
+  for(const p of data.points){
+    if(!vec(p.xyz)||!stamp(p.first)||!stamp(p.last)||BigInt(p.last)<BigInt(p.first)||!Number.isInteger(p.hits)||p.hits<1||
+        typeof p.id!=='string'||!p.id.length||p.id.length>128||ids.has(p.id)||
+        (p.label!==undefined&&(typeof p.label!=='string'||p.label.length>80)))throw Error('Invalid landmark.');
+    ids.add(p.id);
+  }
+  let last=0n;
+  for(const pose of data.trajectory){
+    if(!vec(pose.xyz)||!stamp(pose.time)||BigInt(pose.time)<=last||!Number.isFinite(pose.rms)||pose.rms<0||
+       ![pose.inliers,pose.rejected,pose.added].every(n=>Number.isInteger(n)&&n>=0))throw Error('Invalid trajectory.');
+    last=BigInt(pose.time);
+  }
+  const lo=[Infinity,Infinity,Infinity],hi=lo.map(x=>-x);
+  for(const item of [...data.points,...data.trajectory])item.xyz.forEach((v,i)=>{lo[i]=Math.min(lo[i],v);hi[i]=Math.max(hi[i],v)});
+  center=lo.map((v,i)=>(hi[i]+v)/2); extent=Math.max(.01,...hi.map((v,i)=>v-lo[i]));
+  pause(); scene=data; hostScene=importSource; mapDigest=digest; $('source').textContent=name;
+  $('coordinate-frame').textContent=hostScene?
+    'Coordinates: '+hostScene.coordinates.source_frame+' ('+hostScene.coordinates.unit+') → '+hostScene.coordinates.target_frame+' (m).':
+    'Coordinates use the first sensor frame in meters.'; $('step').max=data.trajectory.length-1; $('step').value=$('step').max;
+  $('error').textContent=''; choose(null); fit(); syncLink(); renderDeviceHistory();
+}
+function fit(){yaw=.48;pitch=.52;zoom=1;draw()}
+function choose(p){
+  selected=p;$('edit').hidden=!p;
+  $('details').textContent=p?p.id+' · '+p.hits+' observations · '+p.xyz.map(x=>x.toFixed(2)).join(', ')+' m':'Select a landmark to edit its label.';
+  $('label').value=p?.label||'';
+}
+function draw(){
+  const w=canvas.clientWidth,h=canvas.clientHeight,d=Math.min(devicePixelRatio,2);
+  canvas.width=w*d;canvas.height=h*d;ctx.scale(d,d);
+  const k=.72*Math.min(w,h)*zoom/extent, c=Math.cos(yaw),s=Math.sin(yaw),u=Math.cos(pitch),v=Math.sin(pitch);
+  function xy([a,b,z]){
+    a-=center[0];b-=center[1];z-=center[2];
+    return [w/2+k*(c*a-s*b),h/2-k*(v*(s*a+c*b)+u*z)];
+  }
+  function line(ps,color,width){
+    ctx.beginPath();ps.forEach((p,i)=>i?ctx.lineTo(...p):ctx.moveTo(...p));
+    ctx.strokeStyle=color;ctx.lineWidth=width;ctx.stroke();
+  }
+  function dot(p,r,color){ctx.fillStyle=color;ctx.beginPath();ctx.arc(...p,r,0,2*Math.PI);ctx.fill()}
+  if($('grid').checked){
+    const g=(i,j)=>xy([center[0]+extent*i/10,center[1]+extent*j/10,0]);
+    for(let i=-10;i<=10;i++){line([g(-10,i),g(10,i)],'#293e4c',1);line([g(i,-10),g(i,10)],'#293e4c',1)}
+  }
+  const index=+$('step').value, pose=scene.trajectory[index], t=BigInt(pose.time);
+  projected=[];
+  for(const p of scene.points){
+    if(BigInt(p.first)>t||($('confirmed').checked&&p.hits<2))continue;
+    let pos=xy(p.xyz);projected.push([pos,p]);dot(pos,p===selected?6:2.4,p===selected?'#ffc16d':'#60b5ffa8');
+    if(p.label){ctx.fillStyle='#ffe1ab';ctx.fillText(p.label,pos[0]+9,pos[1]-6)}
+  }
+  if($('path').checked){line(scene.trajectory.slice(0,index+1).map(p=>xy(p.xyz)),'#75efd0',2.5);dot(xy(pose.xyz),6,'#75efd0')}
+  $('count').value=(index+1)+' / '+scene.trajectory.length;
+  $('rms').textContent=pose.inliers?(pose.rms*1000).toFixed(2)+' mm RMS':'Local origin';
+  $('points').textContent=projected.length;$('good').textContent=pose.inliers;$('bad').textContent=pose.rejected;$('added').textContent=pose.added;
+  $('xyz').textContent='Sensor XYZ · '+pose.xyz.map(a=>a.toFixed(2)).join(', ')+' m';
+}
+function pause(){clearInterval(timer);timer=null;$('play').textContent='Play'}
+$('play').onclick=()=>{
+  if(timer)return pause();
+  if($('step').value===$('step').max)$('step').value=0;
+  draw();$('play').textContent='Pause';
+  timer=setInterval(()=>{if($('step').value===$('step').max)return pause();$('step').stepUp();draw();reviewFromMap()},100);
+};
+$('reset').onclick=fit;for(const id of ['grid','path','confirmed'])$(id).oninput=draw;
+$('step').oninput=()=>{draw();reviewFromMap()};
+canvas.onpointerdown=e=>{drag=[e.clientX,e.clientY,yaw,pitch];canvas.setPointerCapture(e.pointerId)};
+canvas.onpointermove=e=>{if(!drag)return;yaw=drag[2]+(e.clientX-drag[0])*.008;pitch=Math.max(-1.56,Math.min(1.56,drag[3]+(e.clientY-drag[1])*.008));draw()};
+canvas.onpointercancel=()=>drag=null;
+canvas.onpointerup=e=>{
+  if(drag&&Math.hypot(e.clientX-drag[0],e.clientY-drag[1])<5){
+    let best=13,point=null;
+    for(const [[x,y],p] of projected){const d=Math.hypot(e.offsetX-x,e.offsetY-y);if(d<best){point=p;best=d}}
+    choose(point);draw();
+  }drag=null;
+};
+canvas.onwheel=e=>{e.preventDefault();zoom=Math.max(.1,Math.min(20,zoom*Math.exp(-.001*e.deltaY)));draw()};
+$('edit').onsubmit=e=>{e.preventDefault();if(selected){selected.label=$('label').value.trim();draw()}};
+$('open').onclick=()=>$('file').click();
+$('file').onchange=async e=>{
+  const f=e.target.files[0];e.target.value='';if(!f)return;
+  const request=++mapLoad;
+  try{
+    if(f.size>64000000)throw Error('File exceeds 64 MB.');
+    const bytes=await f.arrayBuffer();
+    const digest=globalThis.crypto?.subtle?Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),
+      x=>x.toString(16).padStart(2,'0')).join(''):null;
+    if(request===mapLoad)load(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes)),f.name+' · local only',digest);
+  }catch(err){if(request===mapLoad)$('error').textContent=err.message}
+};
+$('save').onclick=()=>{
+  const output=hostScene?{...hostScene,points:hostScene.points.map((p,i)=>
+    scene.points[i].label===undefined?p:{...p,label:scene.points[i].label})}:scene;
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(output)],{type:'application/json'}));
+  a.download='scene.annotated.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+};
+const reviewTime=v=>stamp(v)&&BigInt(v)<(1n<<63n);
+const reviewCount=v=>Number.isSafeInteger(v)&&v>=0&&v<=200000;
+const between=(v,a,b)=>Number.isFinite(v)&&a<=v&&v<=b;
+function reviewReport(d){
+  if(d?.schema!=='aerospatial.trajectory-review/1'||d.metric!==true||
+     typeof d.frame_id!=='string'||!d.frame_id.trim()||d.frame_id.length>128||
+     ![d.matched,d.unmatched_reference,d.estimate_samples,d.reference_samples].every(reviewCount)||
+     !d.estimate_samples||!d.reference_samples||d.matched+d.unmatched_reference!==d.reference_samples||
+     !Array.isArray(d.pairs)||d.pairs.length!==d.matched||!Array.isArray(d.unmatched_times)||
+     d.matched+d.unmatched_times.length!==d.estimate_samples||
+     !Number.isSafeInteger(d.max_skew_ns)||!between(d.max_skew_ns,0,100000000)||
+     !between(d.divergence_m,Number.MIN_VALUE,100000)||
+     (d.map_export_sha256!==undefined&&(typeof d.map_export_sha256!=='string'||
+       !/^[0-9a-f]{64}$/.test(d.map_export_sha256))))throw Error('Unsupported or invalid review report.');
+  let previous=0n, reference=0n, miss=0n, i=0, j=0, first=-1, peak=d.divergence_m;
+  for (const p of d.pairs){
+    if(!reviewTime(p?.time)||!reviewTime(p.reference_time)||
+       BigInt(p.time)<=previous||BigInt(p.reference_time)<=reference||
+       !Number.isSafeInteger(p.skew_ns)||Math.abs(p.skew_ns)>d.max_skew_ns||
+       BigInt(p.reference_time)-BigInt(p.time)!==BigInt(p.skew_ns)||
+       !between(p.error_m,0,35000000)||(p.latency_ms!==null&&!between(p.latency_ms,0,60000)))
+      throw Error('Invalid matched row.');
+    previous=BigInt(p.time);reference=BigInt(p.reference_time);
+    peak=Math.max(peak,p.error_m);
+  }
+  for(const t of d.unmatched_times){
+    if(!reviewTime(t)||BigInt(t)<=miss)throw Error('Invalid unmatched timeline.');
+    miss=BigInt(t);
+  }
+  const rows=[];
+  while(i<d.pairs.length||j<d.unmatched_times.length){
+    const p=d.pairs[i], t=d.unmatched_times[j];
+    if(p?.time===t)throw Error('A sample cannot be both matched and unmatched.');
+    if(!p||(t!==undefined&&BigInt(t)<BigInt(p.time))){rows.push({time:t});j++}
+    else{
+      if(first<0&&p.error_m>d.divergence_m)first=rows.length;
+      rows.push(p);i++;
+    }
+  }
+  return {rows,first,peak,threshold:d.divergence_m,matched:d.matched,frame:d.frame_id,mapDigest:d.map_export_sha256};
+}
+function syncLink(){
+  linked=Boolean(mapDigest&&reviewData?.mapDigest===mapDigest&&scene.synthetic!==true&&
+      (!hostScene||reviewData.frame===hostScene.coordinates.target_frame)&&
+      reviewData.rows.length===scene.trajectory.length&&
+      reviewData.rows.every((row,index)=>row.time===scene.trajectory[index].time));
+  $('review-link').textContent=linked?'Linked · exact map export': 'Not linked · Import a review bound to the exact map export.';
+  if(linked)reviewFromMap();
+}
+function reviewFromMap(){
+  if(!linked)return;
+  $('review-step').value=$('step').value;
+  reviewRow();
+}
+function mapFromReview(){
+  reviewRow();
+  if(linked){pause();$('step').value=$('review-step').value;draw()}
+}
+function reviewRow(){
+  const row=reviewData.rows[Number($('review-step').value)];
+  $('review-row').textContent=row.error_m===undefined?row.time+' ns · No reference match':
+    row.time+' ns · '+row.error_m.toFixed(4)+' m error · '+(row.latency_ms===null?'Latency unreported':row.latency_ms.toFixed(2)+' ms latency');
+}
+function reviewChart(){
+  if(!reviewData)return;
+  const plot=$('review-chart'), g=plot.getContext('2d'), {rows,peak,threshold}=reviewData;
+  const w=plot.clientWidth,h=plot.clientHeight;
+  if(!w||!h)return;
+  const d=Math.min(devicePixelRatio,2);plot.width=w*d;plot.height=h*d;g.scale(d,d);
+  const columns=Array.from({length:w},()=>({max:0,matched:false,missing:false}));
+  rows.forEach((p,n)=>{
+    const b=columns[Math.min(w-1,Math.floor(n*w/rows.length))];
+    if(p.error_m===undefined)b.missing=true;
+    else {b.matched=true;b.max=Math.max(b.max,p.error_m)}
+  });
+  columns.forEach((b,x)=>{
+    if(b.matched){
+      const y=Math.max(2,b.max/peak*(h-8));
+      g.fillStyle=b.max>threshold?'#ffc16d':'#75efd0';g.fillRect(x,h-5-y,1,y);
+    }
+    if(b.missing){g.fillStyle='#99aeba';g.fillRect(x,h-3,1,3)}
+  });
+}
+$('review-step').oninput=mapFromReview;
+$('review-first').onclick=()=>{$('review-step').value=reviewData.first;mapFromReview()};
+$('review-open').onclick=()=>$('review-file').click();
+$('review-file').onchange=async e=>{
+  const file=e.target.files[0];e.target.value='';if(!file)return;
+  const request=++reviewLoad;
+  try {
+    if(file.size>64000000)throw Error('Review exceeds 64 MB.');
+    const data=reviewReport(JSON.parse(await file.text()));
+    if(request!==reviewLoad)return;
+    reviewData=data;$('review-panel').hidden=false;
+    $('review-name').textContent=file.name+' · '+data.frame;
+    $('review-summary').textContent=data.matched+' / '+data.rows.length+' matched · threshold '+data.threshold+' m';
+    $('review-step').max=data.rows.length-1;$('review-step').value=0;
+    $('review-first').disabled=data.first<0;$('review-error').textContent='';
+    syncLink();reviewRow();reviewChart();
+  }catch(err){if(request===reviewLoad)$('review-error').textContent=err.message}
+};
+let live=false,liveEpoch=0,liveTimer,liveFetch;
+let hostTimer=null, hostBusy=false, hostEpoch=0;
+const openHostHistories=new Set();
+async function refreshHosts(epoch){
+  if(hostBusy)return;
+  hostBusy=true;
+  try{
+    const res=await fetch('/api/external-sources',{signal:AbortSignal.timeout(2000),cache:'no-store'});
+    if(!res.ok)throw Error('Host diagnostics unavailable.');
+    const data=await res.json();
+    if(data.schema!=='aerospatial.studio-host-sources/1'||!Array.isArray(data.sources))
+      throw Error('Invalid host diagnostics.');
+    if(epoch!==hostEpoch)return;
+    const rows=data.sources.map(item=>{
+      const row=document.createElement('li');
+      row.dataset.host=item.source;
+      row.textContent=item.source+': '+item.state+
+        (item.decoded_frames===undefined?'': ' · '+item.decoded_frames+' frames · '+item.callback_failures+' callback errors');
+      if(item.map_available){
+        const button=document.createElement('button');
+        button.type='button'; button.textContent='Open host map';
+        button.onclick=async()=>{
+          const request=++mapLoad;
+          try{
+            const res=await fetch('/api/external-map/'+encodeURIComponent(item.source),{signal:AbortSignal.timeout(2000),cache:'no-store'});
+            if(!res.ok)throw Error('Host map unavailable.');
+            const bytes=await res.arrayBuffer();
+            const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),
+              b=>b.toString(16).padStart(2,'0')).join('');
+            const map=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
+            if(request===mapLoad&&epoch===hostEpoch)load(map,item.source+' · host map',digest);
+          }catch(error){if(request===mapLoad&&epoch===hostEpoch)$('host-error').textContent=error.message}
+        };
+        row.append(' ',button);
+      }
+      if(Array.isArray(item.history)&&item.history.length<=256){
+        const details=document.createElement('details');
+        details.open=openHostHistories.has(item.source);
+        details.ontoggle=()=>{if(details.open)openHostHistories.add(item.source);else openHostHistories.delete(item.source)};
+        const summary=document.createElement('summary');summary.textContent='Diagnostic history';
+        const history=document.createElement('ol');history.setAttribute('aria-label',item.source+' diagnostic history');
+        history.style.maxHeight='12rem';history.style.overflow='auto';
+        const states={current:'Current',disconnected:'Disconnected',invalid:'Invalid',stale:'Stale',
+          unavailable:'Unavailable',replayed:'Replayed','rate-limited':'Rate limited'};
+        for(const observation of item.history){
+          if(!observation||!Object.hasOwn(states,observation.state)||!Number.isSafeInteger(observation.age_ms)||observation.age_ms<0)continue;
+          const entry=document.createElement('li'), values=[states[observation.state]];
+          if(Number.isSafeInteger(observation.callback_failures)&&observation.callback_failures>=0)
+            values.push(observation.callback_failures+' callback failures');
+          if(Number.isInteger(observation.thermal_level)&&Object.hasOwn(thermalLevels,observation.thermal_level))
+            values.push('thermal '+thermalLevels[observation.thermal_level]);
+          entry.textContent=values.join(' · ')+' ('+(observation.age_ms/1000).toFixed(1)+' s ago)';
+          history.append(entry);
+        }
+        details.append(summary,history);row.append(details);
+      }
+      return row;
+    });
+    $('host-status').replaceChildren(...rows); $('host-error').textContent='';
+  }catch(error){if(epoch===hostEpoch){$('host-error').textContent=error.message;$('host-status').replaceChildren()}}
+  finally{hostBusy=false}
+}
+$('host-start').onclick=()=>{
+  const epoch=++hostEpoch;
+  if(hostTimer!==null){
+    clearInterval(hostTimer); hostTimer=null;
+    $('host-start').textContent='Watch sources'; $('host-status').replaceChildren(); $('host-error').textContent='';
+  }else{
+    $('host-start').textContent='Stop watching';
+    refreshHosts(epoch); hostTimer=setInterval(()=>refreshHosts(epoch),500);
+  }
+};
+const livePanel=$('live-panel'), liveStatus=$('live-status'), liveButton=$('live-start'), graphProfile=$('live-graph-profile');
+livePanel.hidden=!(location.protocol==='http:'&&location.hostname==='127.0.0.1');
+const liveLabels={ready:'Ready',accepted:'Accepted',rejected:'Rejected',reset:'Reset',
+  'relocalization-candidate':'Relocalization candidate (not applied)',
+  'relocalization-candidate-verified':'Candidate verified (not applied)',
+  'map-anchor-proposal':'Map anchor proposed (not applied)',
+  'map-anchor-verified':'Map anchor verified (not applied)'};
+const liveStates={stale:'Stale · no recent camera reply',partial:'Partial · waiting for complete reply',
+  invalid:'Invalid · metadata unavailable',waiting:'Waiting for first reply',unavailable:'Diagnostics unavailable'};
+async function renderGraphProfile(epoch,signal){
+  try{
+    const reply=await fetch('/api/graph-profile',{cache:'no-store',redirect:'error',signal});
+    if(!reply.ok)throw Error('profile unavailable');
+    const report=await reply.json();
+    if(epoch!==liveEpoch)return;
+    if(report.schema!=='aerospatial.studio-graph-profile/1'||report.counts_are_published_outputs!==false)
+      throw Error('unknown graph profile');
+    if(report.state==='stale'){graphProfile.textContent='Stale · no recent graph profile';return}
+    if(report.state!=='current'){graphProfile.textContent='Graph profile unavailable ('+report.state+')';return}
+    graphProfile.textContent=report.nodes.map(row=>{
+      const us=(BigInt(row.p95_upper_ns)+999n)/1000n;
+      const ms=(us/1000n).toString()+'.'+(us%1000n).toString().padStart(3,'0');
+      return row.name+' · '+row.samples+' attempts · p95 ≤ '+ms+' ms';
+    }).join(' | ');
+  }catch(err){if(epoch===liveEpoch)graphProfile.textContent='Graph profile disconnected'}
+}
+let deviceTimeline=[];
+const thermalLevels=['Nominal','Fair','Serious','Critical'];
+const deviceStatusNames={current:'Device adapter connected',disconnected:'Device adapter disconnected',
+  simulation:'Simulation source',waiting:'Waiting for a native device sample',stale:'Stale device sample',
+  invalid:'Invalid device log',replayed:'Replayed or altered device sample',partial:'Incomplete device sample',
+  'rotation-required':'Session history full · Start the viewer with trusted device enrollment',
+  unavailable:'Device feed unavailable or trusted enrollment invalid'};
+function historyMapIndex(time){
+  if(!stamp(time)||!scene?.trajectory?.length)return -1;
+  const poses=scene.trajectory,wanted=BigInt(time);
+  if(wanted<BigInt(poses[0].time)||wanted>BigInt(poses.at(-1).time))return -1;
+  let low=0, high=poses.length-1;
+  while(low<high){const mid=(low+high)>>1;if(BigInt(poses[mid].time)<wanted)low=mid+1;else high=mid}
+  if(low>0&&wanted-BigInt(poses[low-1].time)<BigInt(poses[low].time)-wanted)return low-1;
+  return low;
+}
+function renderDeviceHistory(){
+  const list=$('live-history');
+  const fragment=document.createDocumentFragment();
+  for(const row of deviceTimeline){
+    if(!row||!Object.hasOwn(deviceStatusNames,row.state)||!Number.isSafeInteger(row.age_ms)||row.age_ms<0)continue;
+    const entry=document.createElement('li');
+    const words=[deviceStatusNames[row.state]];
+    if(Number.isSafeInteger(row.callback_failures)&&row.callback_failures>=0)words.push(row.callback_failures+' callback failures');
+    if(Number.isInteger(row.thermal_level)&&Object.hasOwn(thermalLevels,row.thermal_level))words.push('thermal '+thermalLevels[row.thermal_level]);
+    entry.textContent=words.join(' · ')+' ('+(row.age_ms/1000).toFixed(1)+' s ago)';
+    const index=mapDigest&&row.map?.sha256===mapDigest?historyMapIndex(row.map.time):-1;
+    if(index>=0){
+      const button=document.createElement('button');button.type='button';
+      button.textContent=(scene.trajectory[index].time===row.map.time?'Select map pose at ':'Select nearest map pose to ')+row.map.time+' ns';
+      button.onclick=()=>{pause();$('step').value=index;draw()};
+      entry.append(' ',button);
+    }
+    fragment.append(entry);
+  }
+  list.replaceChildren(fragment);
+}
+async function renderDeviceStatus(epoch,signal){
+  const label=$('live-device-status');
+  try{
+    const response=await fetch('/api/device-diagnostics',{cache:'no-store',redirect:'error',signal});
+    if(!response.ok)throw Error('device status unavailable');
+    const data=await response.json();
+    if(epoch!==liveEpoch)return;
+    if(data.schema!=='aerospatial.studio-device-status/1'||data.hardware_attested!==false||
+       data.includes_exposure_time!==false||!Object.hasOwn(deviceStatusNames,data.state))throw Error('invalid device status');
+    label.textContent=deviceStatusNames[data.state]+
+      (Number.isSafeInteger(data.decoded_frames)?' · '+data.decoded_frames+' decoded frames':'');
+    deviceTimeline=Array.isArray(data.history)&&data.history.length<=256?data.history:[];
+    renderDeviceHistory();
+  }catch(err){if(epoch===liveEpoch)label.textContent='Device feed disconnected'}
+}
+async function pollLive(epoch){
+  if(!live||epoch!==liveEpoch)return;
+  const request=new AbortController();
+  liveFetch=request;
+  const timeout=setTimeout(()=>request.abort(),1400);
+  const profile=Promise.all([renderGraphProfile(epoch,request.signal),renderDeviceStatus(epoch,request.signal)]);
+  try{
+    const response=await fetch('/api/diagnostics',{cache:'no-store',redirect:'error',signal:request.signal});
+    if(!response.ok)throw Error('diagnostics unavailable');
+    const data=await response.json();
+    if(epoch!==liveEpoch)return;
+    if(data.schema!=='aerospatial.studio-diagnostics/1')throw Error('unknown diagnostic schema');
+    if(data.state==='current'&&Object.hasOwn(liveLabels,data.latest_status)&&Number.isSafeInteger(data.age_ms)&&data.age_ms>=0){
+      liveStatus.textContent=liveLabels[data.latest_status]+
+        (Number.isSafeInteger(data.segment)?' · segment '+data.segment:'')+
+        (Number.isSafeInteger(data.frames)?' · '+data.frames+' frames':'')+' · '+data.age_ms+' ms since log update';
+    }else if(Object.hasOwn(liveStates,data.state)){liveStatus.textContent=liveStates[data.state]}
+    else throw Error('invalid diagnostic result');
+  }catch(err){if(epoch===liveEpoch)liveStatus.textContent='Disconnected · no current diagnostic data'}
+  finally{
+    await profile;
+    clearTimeout(timeout);
+    if(epoch===liveEpoch&&live)liveTimer=setTimeout(()=>pollLive(epoch),250);
+  }
+}
+liveButton.onclick=()=>{
+  live=!live;++liveEpoch;clearTimeout(liveTimer);liveFetch?.abort();
+  liveButton.textContent=live?'Stop diagnostics':'Start diagnostics';
+  liveStatus.textContent=live?'Connecting':'Stopped';
+  graphProfile.textContent=live?'Connecting to graph profile':'Graph profile stopped';
+  $('live-device-status').textContent=live?'Connecting to device feed':'Device feed stopped';
+  if(live)pollLive(liveEpoch);
+};
+$('commit-check').onclick=async()=>{
+  const button=$('commit-check'), status=$('commit-status');
+  const request=new AbortController(), timeout=setTimeout(()=>request.abort(),3000);
+  button.disabled=true; status.textContent='Checking the private checkpoint';
+  const labels={matched:'Exact committed batch · Storage verified at check time, not live tracking accuracy',
+    mismatch:'No exact match · The log reply differs from the latest checkpoint',
+    changed:'Reply changed during the check · Try again',
+    partial:'Partial reply · Try again after a complete batch',
+    waiting:'No committed batch available',
+    'not-accepted':'Latest reply is not an accepted camera batch',
+    invalid:'Invalid camera reply',
+    unavailable:'No readable camera checkpoint or log'};
+  try {
+    const response=await fetch('/api/committed-camera',{cache:'no-store',redirect:'error',signal:request.signal,
+      headers:{'X-AeroSpatial-Studio':'checkpoint-review'}});
+    if(!response.ok)throw Error('checkpoint check unavailable');
+    const report=await response.json();
+    if(report.schema!=='aerospatial.studio-camera-commit/1'||!Object.hasOwn(labels,report.state))
+      throw Error('unknown checkpoint report');
+    status.textContent=labels[report.state];
+  }catch(err){status.textContent='Checkpoint check unavailable'}
+  finally {clearTimeout(timeout);button.disabled=false}
+};
+window.addEventListener('resize',()=>{draw();reviewChart()});
+const points=Array.from({length:420},(_,i)=>{
+  let x=i%21-10,y=Math.floor(i/21)-10;
+  return {id:'demo-'+i,xyz:[x,y,Math.sin(x*.5)*Math.cos(y*.35)*1.7],hits:1+i%8,first:String(i%42+1),last:'80'};
+});
+const trajectory=Array.from({length:80},(_,i)=>({time:String(i+1),xyz:[i*.22-9,4*Math.sin(i*.09),3+Math.cos(i*.15)],
+  inliers:i?48:0,rejected:i%3,added: i<42?10:0,rms:i ? .005+.002*Math.sin(i) : 0}));
+load({schema:1,frame:'first-sensor-meters',points,trajectory,synthetic:true},'Synthetic scene · local only');
+</script></html>
