@@ -295,8 +295,12 @@ def _map_anchor(estimator, catalog_path, calibration, segment, maximum_age, work
     return result
 
 
-def serve(initial, inbox, source, output, *, resource_budget=None, resource_workspace_bytes=None, **options):
+def serve(initial, inbox, source, output, *, resource_budget=None, resource_workspace_bytes=None,
+          policy=None, region=None, **options):
     """Consume local requests while accounting for the retained estimator and its workspace."""
+    from aerospatial_tools.Governance.regional import enforce_deployment
+    enforce_deployment(policy, region, "collect", "camera")
+    enforce_deployment(policy, region, "retain", "camera")
     with budget_allocation(resource_budget,'camera stream',resource_workspace_bytes):
         return _serve(initial,inbox,source,output,resource_budget=resource_budget,**options)
 
