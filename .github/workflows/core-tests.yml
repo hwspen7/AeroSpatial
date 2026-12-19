@@ -117,8 +117,15 @@ jobs:
           python -m aerospatial_tools.Validation.audit_gate temporal-reordering
           python -m aerospatial_tools.Validation.audit_gate exposure-clock-contract
           python -m aerospatial_tools.Validation.audit_gate imu-clock-contract
-      - name: Verify durable calibrated tracking recovery
-        run: python -m aerospatial_tools.Validation.audit_gate tracking-recovery
+      - name: Verify spatial sensor and map contracts
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m aerospatial_tools.Validation.audit_gate tracking-recovery
+          python -m aerospatial_tools.Validation.audit_gate sensor-mode-matrix
+          python -m aerospatial_tools.Validation.audit_gate map-revision-rollback
+          python -m aerospatial_tools.Validation.audit_gate cross-rig-map
+          python -m aerospatial_tools.Validation.audit_gate sequence-truth-method
       - name: Verify required acceptance gates refuse incomplete tests
         run: python -m aerospatial_tools.Validation.audit_gate focused-test-enforcement
       - name: Python stream benchmark smoke test
