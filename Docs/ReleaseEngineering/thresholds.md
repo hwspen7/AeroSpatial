@@ -645,3 +645,32 @@ number of committed keyframes. At most ten immutable runs exist, and
 merging allocates at most one additional index-sized buffer. Queries scan
 only contiguous ranges of exact matching words in these runs; candidate
 votes and independent two-band admission are unchanged.
+
+## Long-route drift and independent revisit relevance
+
+The controlled route makes four identical 200 m square passes, giving 3.2 km
+of independently specified motion. Sample every 20 m (ten edges per side,
+161 shared-endpoint knots); use the same odometry with and without accepted
+closure. Add a world-horizontal bias of one percent of walked distance
+(0.2 m per edge). The no-closure terminal error must exceed or equal 30 m,
+below the deterministic expected 32 m to prove the injection is active.
+With independent loop constraints, the terminal error and full-route
+position RMSE must each be at most 4 m: half the accumulated 8 m error of
+one uncontrolled lap. Preserve the first pose gauge and never fit a scale
+or a post-hoc trajectory alignment. Truth labels are separate from appearance
+and odometry inputs. Check map point world coordinates from the same pose
+generation when the test admits an anchored point.
+
+For the public EuRoC Vicon Room 1 01 easy relevance audit, sample the original
+left exposure frontier at one-second spacing, using the existing nearest
+exposure tolerance of 25 ms. Exclude temporal separation below 20 seconds
+as adjacent passage: four five-second survey viewpoints define one distinct
+lap for this diagnostic. Use the existing indoor absolute route budget
+(0.25 m) and twice the 5 degree attitude allocation to label reference
+pairs at most 0.25 m and 10 degrees as positive; pairs beyond 0.50 m or
+20 degrees are negative. Intermediate distances, attitudes and missing
+reference coverage are unresolved and reported, never relabelled. Report
+recall over reference-eligible queries, false-positive fraction among
+reference-labelled accepted queries, and rate over negative-only queries.
+Do not use these held-out observed rates to tune retrieval or to replace the
+existing independent full-coverage acceptance rule.
