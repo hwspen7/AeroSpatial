@@ -112,6 +112,50 @@ def _map_document(scene):
     return scene
 
 
+_HOST_ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}\Z')
+_HOST_UNITS = {'m': 1., 'cm': .01, 'mm': .001}
+
+
+def _host_map_scene(scene, frame_id):
+    """Check the declared metric rigid map; preserve the caller's exact bytes."""
+    c = scene.get('coordinates')
+    if (not isinstance(c, dict)
+            or set(c) != {'source_frame', 'target_frame', 'unit', 'rotation', 'translation_m'}
+            or any(type(c[x]) is not str or not _HOST_ID.fullmatch(c[x])
+                   for x in ('source_frame', 'target_frame'))
+            or c['source_frame'] == c['target_frame']
+            or c['target_frame'] != frame_id
+            or type(c['unit']) is not str or c['unit'] not in _HOST_UNITS):
+        raise ValueError('unknown unit or invalid host frame declaration')
+    r, t, scale = c['rotation'], c['translation_m'], _HOST_UNITS[c['unit']]
+    eps = 1e-6
+    def vec(value, bound=1e7):
+        return isinstance(value, list) and len(value) == 3 and all(_number(x, bound) for x in value)
+    def dot(a, b):
+        return sum(x*y for x, y in zip(a, b))
+    if (not vec(t) or not isinstance(r, list) or len(r) != 3
+            or any(not vec(row, 1+eps) for row in r)):
+        raise ValueError('invalid host rigid transform')
+    if any(abs(dot(a, b)-(i==j)) > eps for i, a in enumerate(r) for j, b in enumerate(r)):
+        raise ValueError('host rotation must be orthonormal')
+    a, b = r[:2]
+    cross = [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]]
+    if abs(dot(cross,r[2])-1) > eps:
+        raise ValueError('host transform must preserve handedness')
+    def convert(row):
+        if not isinstance(row,dict) or not vec(row.get('xyz')):
+            raise ValueError('invalid host coordinate')
+        xyz = [offset+dot(basis,row['xyz'])*scale for offset,basis in zip(t,r)]
+        if not vec(xyz):
+            raise ValueError('converted host coordinates exceed capacity')
+        return dict(row, xyz=xyz)
+    normalized = _map_document(dict(scene, frame='first-sensor-meters'))
+    if len(normalized['points']) > 100_000:
+        raise ValueError('host landmark capacity exceeded')
+    return dict(normalized, points=[convert(row) for row in normalized['points']],
+                trajectory=[convert(row) for row in normalized['trajectory']])
+
+
 def review_map(scene_path, reference, *, frame_id, max_skew_ns=0, divergence_m=.1):
     """Bind a review of an exported trajectory to the exact map bytes.
 
@@ -120,7 +164,9 @@ def review_map(scene_path, reference, *, frame_id, max_skew_ns=0, divergence_m=.
     the external registration or any reference geometry.
     """
     content=_read_bytes(Path(scene_path))
-    scene=_map_document(json.loads(content))
+    parsed=json.loads(content)
+    scene=(_host_map_scene(parsed,frame_id) if isinstance(parsed,dict) and parsed.get('frame')=='host-coordinates'
+           else _map_document(parsed))
     result=review(dict(metric=True,shared_frame_id=frame_id,trajectory=scene['trajectory']),reference,
                   max_skew_ns=max_skew_ns,divergence_m=divergence_m)
     result['map_export_sha256']=sha256(content).hexdigest()

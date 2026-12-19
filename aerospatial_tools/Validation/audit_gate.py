@@ -106,6 +106,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("benchmark-regression", help="Compare native throughput and tails on a fixed runner card")
+    commands.add_parser("studio-host-coordinate-import", help="Verify strict coordinate imports in Chromium")
     large_map = commands.add_parser("large-map", help="Qualify map scale on synthetic and published recorded geometry")
     large_map.add_argument("--recorded-archive", type=Path, required=True)
     sequence = commands.add_parser("sequence-truth", help="Qualify the exact full public stereo-inertial sequence")
@@ -187,6 +188,13 @@ def main(argv=None):
 
     if args.command == "app-retention":
         return _app_retention()
+    if args.command == "studio-host-coordinate-import":
+        try:
+            receipt = runpy.run_path(str(checkout / "Studio" / "coordinate_check.py"))["check"]()
+        except Exception as error:
+            parser.exit(1, f"Studio coordinate import qualification failed: {error}\n")
+        print(json.dumps(receipt, sort_keys=True))
+        return 0 if receipt["passed"] is True else 1
     if args.command == "benchmark-regression":
         from aerospatial_tools.Performance.benchmark_regression import qualify
 
