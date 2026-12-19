@@ -167,3 +167,13 @@ APIs remain available without a configured deployment; calling them is not an
 authorized regional deployment. Verify two different host policy profiles,
 unknown and missing entries, audit sink failure, and filesystem non-effects.
 No numerical thresholds are introduced.
+
+
+An application host may inject its session authorization and auditing policy
+into AppModel. Preview requires local read permission; confirmation separately
+checks read, backup, source retirement and destination write grants before any
+copy or removal; restore checks authorization before reading the backup folder
+and creating a recovered session. The built-in interactive app policy grants
+backup only through confirmed retention. Generic recorder policy denies backup
+by default. A folder read grant authorizes reading the verified backups within
+that folder; host apps must use folder-level isolation where subjects differ.
