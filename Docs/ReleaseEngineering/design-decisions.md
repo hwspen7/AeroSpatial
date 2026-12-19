@@ -229,3 +229,57 @@ read-only reopen still reconciles the row count. Verify ordered real SQLite
 commit, bounded backlog, atomic rollback, end-to-end deadlines, and that actual
 late commits still fail the existing gate. Storage stalls themselves remain
 observable and are not exempted.
+
+## Fused consumer telemetry and passive camera observations
+
+**Problem.** The consumer capture path has a monocular compressed stream and
+flight-controller estimates with arrival clocks. The existing stereo/IMU
+solver accepts instrumented exposures and inertial data. Reusing callback
+time as exposure or manufacturing inertial measurements would break that
+contract; replacing the raw-sensor API would break existing hosts.
+
+**Alternatives.** Keep telemetry only as displayed metadata; add correlated
+coordinates as independent raw sensor factors to the stereo/IMU backend; or
+expose a separate device-neutral, bounded estimator that consumes calibrated
+visual constraints and typed fused observations on a common host clock.
+Select the last approach. Display-only metadata cannot improve estimates.
+Raw-factor reuse would overcount one source and confound missing-exposure
+inputs. The selected adapter needs explicit covariance, an epoch and ordered
+sequence, delay modelling, local coordinate conventions, and a declared
+camera mount; it does not change existing raw-sensor inputs or their gates.
+
+**Fusion and timing.** Use a causal kinematic state with local position,
+velocity and heading and explicit predictive and observation variances.
+Update only supplied observables; keep altitude/yaw handling explicit and
+wrap angular innovations. Evaluate observations at a delay-corrected time,
+with the delay error projected through motion before forming innovation.
+Admit in source order, reject malformed or inconsistent observations before
+mutation, and report per-channel quality and covariance. Keeping a smoother
+would allow revising old output, but complicates durability and host order.
+For online video/telemetry alignment, use bounded lag search on calibrated
+visual and body/mount-compensated telemetry angular rates, with excitation,
+ambiguity, and uncertainty checks over a trailing window. Offline global
+alignment uses future data; clock-only interpolation cannot distinguish
+variable transport delay from exposure. On a change point withdraw the
+trusted result and reacquire from new observations. Output an inferred
+offset, never an asserted hardware exposure timestamp.
+
+**Moving mount.** Compose declared rigid body-from-mount and mount-from-camera
+transforms with the interpolated observed rotation at the requested sample
+time. Delays and uncertainty are independent of the body stream and use
+only same-epoch, fresh brackets. Static calibration would contaminate body
+pose during camera motion; using the last angle without a bracket converts
+unknown motion into a false observation. For a missing moving mount publish
+an explicit quality state and omit the affected body constraint. Hosts
+with a physically fixed calibrated mount can supply the rigid transform
+without a mount stream. This is an observation-only interface.
+
+**Verification.** Run the frozen capability card and full existing
+regression. Compare state and observability against injected shifts, drift,
+jitter, step changes, stale and duplicate data, capacity overflow, malformed
+records, motion ambiguity, and disconnects. Compare mount solutions with
+analytic rigid transforms and body orientation with independent reference.
+Run complete pinned public raw-sensor qualification with the unchanged
+path. Keep any flight-controller-like transformations of the recorded data
+labelled as fixture conditions, and require real recordings before device
+claims. Protect prior compatibility with existing route and fixture assertions.
