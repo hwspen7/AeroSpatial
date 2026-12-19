@@ -15,5 +15,5 @@ def rigid_body_mount(value: Any) -> str:
     if mount == "aircraft-body":
         return RIGID_BODY_MOUNT
     if mount != RIGID_BODY_MOUNT:
-        raise ValueError("requires a rigid-body IMU mount")
+        raise ValueError("requires a rigid-body IMU mount (legacy aircraft-body alias supported)")
     return mount
