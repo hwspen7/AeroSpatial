@@ -18,7 +18,10 @@ jobs:
       - name: Install project and dependency tooling
         run: |
           bash Scripts/Dependencies/install-xcodegen.sh
-          brew install cocoapods
+          expected="$(python3 -c 'import json; print(json.load(open("Scripts/Dependencies/toolchains.json"))["cocoapods_runner"]["version"])')"
+          actual="$(pod --version)"
+          printf 'Runner CocoaPods: %s (expected %s)\n' "$actual" "$expected"
+          test "$actual" = "$expected"
       - name: Validate iOS app configuration
         run: |
           plutil -lint App/Info.plist

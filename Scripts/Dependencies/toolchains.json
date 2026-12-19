@@ -1,7 +1,16 @@
 {
+  "clock_python": {
+    "archive": "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.11.18%2B20261215-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz",
+    "sha256": "5f30d27b1b62ad31d6a229d8da25a8d331fecde5ee64f8aef0ed53be0dadd0a3",
+    "version": "3.11.18"
+  },
+  "cocoapods_runner": {
+    "source": "https://github.com/actions/runner-images/blob/main/images/macos/macos-15-Readme.md",
+    "version": "1.17.0"
+  },
   "images": {
-    "swift:6.2": "sha256:0c3cb5ee1d26d362bed002529027e9eda5389bd67319a2bb0734ede78be6e122",
-    "ros:jazzy-ros-base": "sha256:72ddfbf080e5aa3f12270626523dbfd8f38a2becb494ef19d40850196bf33adb"
+    "ros:jazzy-ros-base": "sha256:72ddfbf080e5aa3f12270626523dbfd8f38a2becb494ef19d40850196bf33adb",
+    "swift:6.2": "sha256:0c3cb5ee1d26d362bed002529027e9eda5389bd67319a2bb0734ede78be6e122"
   },
   "xcodegen": {
     "archive": "https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip",
