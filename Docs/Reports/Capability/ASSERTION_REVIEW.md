@@ -2,7 +2,7 @@
 
 This register states what makes each frozen gate discriminate between correct
 behavior and an incorrect result. Exact executed statuses, controlled mutation
-output, and the source SHA are recorded in the [acceptance log](../../status.md).
+output, and the source SHA are recorded in the [acceptance log](../../../status.md).
 A passing method fixture does not certify its independent physical or public
 trajectory counterpart. No test command or expected result was weakened.
 

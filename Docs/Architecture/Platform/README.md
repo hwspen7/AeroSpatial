@@ -29,5 +29,12 @@ Run `audit-gate platform-boundary` at the repository root. It checks this
 matrix, README positioning, the Swift callback and video-clock bindings, core
 decoupling, and existing executable replay, degradation, sensor and
 provenance probes. It never awards physical qualification.
-See [device acceptance](../Safety/HARDWARE_TEST_PLAN.md) and
-[passive capture](../DeviceAcceptance/consumer-capture.md).
+See [device acceptance](../../Safety/HARDWARE_TEST_PLAN.md) and
+[passive capture](../../DeviceAcceptance/consumer-capture.md).
+
+The [DJI flight-controller state documentation](https://developer.dji.com/api-reference/ios-api/Components/FlightController/DJIFlightController_DJIFlightControllerCurrentState.html)
+lists the location, relative altitude, attitude, and velocity fields used here.
+The [DJI video listener signature](https://developer.dji.com/api-reference/ios-api/BaseClasses/DJIVideoFeeder_DJIVideoFeed.html)
+delivers encoded data, not an exposure timestamp. These vendor interfaces
+describe the inputs; the checked adapter and evidence above define this
+project's support.

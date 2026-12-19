@@ -4,7 +4,7 @@ import ast
 from pathlib import Path
 import re
 
-_DOC = "Docs/Architecture/PLATFORM_BOUNDARY.md"
+_DOC = "Docs/Architecture/Platform/README.md"
 _README = "README.md"
 _ADAPTER = "App/Devices/DJIAdapter.swift"
 _RECEIVER = "App/Devices/DJIEncodedVideoReceiver.swift"
@@ -131,7 +131,7 @@ def verify(root):
         "orientation, trajectories, and maps", "through the SDK; Studio is for viewing",
         "observes and does not issue aircraft flight-control commands",
         "does not expose raw IMU, raw GNSS, barometer, magnetometer, or verified camera exposure timestamps",
-        "(Docs/Architecture/PLATFORM_BOUNDARY.md)",
+        "(Docs/Architecture/Platform/README.md)",
     )) or _FALSE_PROSE.search(readme):
         failures.append("readme-positioning")
 
