@@ -208,7 +208,7 @@ jobs:
           cmake -S Examples/Consumer -B build-consumer "-DCMAKE_PREFIX_PATH=$env:RUNNER_TEMP/sdk"
           cmake --build build-consumer --config Release
           ctest --test-dir build-consumer -C Release --output-on-failure
-          ctest --test-dir build-consumer -C Release --output-on-failure --no-tests=error -R "^installed_graph_c$" --repeat until-fail:100
+          python -m aerospatial_tools.Validation.audit_gate strict-native --build-dir build-consumer --config Release --expected-count 1 --filter "^installed_graph_c$" --repeat until-fail:100
 
   native-sanitizer:
     name: Native memory safety
@@ -267,7 +267,7 @@ jobs:
       - name: Run race checks with fail-on-race semantics
         env:
           TSAN_OPTIONS: halt_on_error=1 history_size=7
-        run: ctest --test-dir build-tsan --output-on-failure --no-tests=error -R "native_(bus_concurrency|bus_budget_race|work_queue|resource_governor|executor|memory|engine|temporal_join|temporal_reordering|graph_config)"
+        run: python3 -m aerospatial_tools.Validation.audit_gate strict-native --build-dir build-tsan --expected-count 12 --filter "native_(bus_concurrency|bus_budget_race|work_queue|resource_governor|executor|memory|engine|temporal_join|temporal_reordering|graph_config)"
 
   native-soak:
     name: Native resource lifecycle and long-run memory regression
