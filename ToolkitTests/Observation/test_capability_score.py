@@ -31,7 +31,9 @@ class CapabilityScoreTests(unittest.TestCase):
 
         original = CARD.read_text(encoding="utf-8")
         rows = ("passive-pose-interchange", "visual-place-retrieval",
-                "durable-loop-and-revocation", "bounded-durable-route-workload")
+                "durable-loop-and-revocation", "bounded-durable-route-workload",
+                "isolated-installed-visual-sdk", "supported-platform-boundary",
+                "ordered-visual-worker-fault")
         with tempfile.TemporaryDirectory() as directory:
             card = Path(directory) / CARD.name
             for name in rows:
