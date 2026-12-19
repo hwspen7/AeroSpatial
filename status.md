@@ -2217,3 +2217,206 @@ and `** TEST SUCCEEDED **`.
 
 The four software gates use the exact analytic and recorded observations
 reported above. They do not change the physical device acceptance registers.
+
+
+## Installed visual SDK and final capability evaluation
+
+Exact tested source: [`b3e3795554958f6de6715bb103edcc2ddbb888b0`](https://github.com/hwspen7/AeroSpatial/commit/b3e3795554958f6de6715bb103edcc2ddbb888b0).
+The report uses an unmodified checkout, a new native build and fresh
+hash-locked Python environment, and the pinned independently scored public
+recording. The [publisher's EuRoC archive](https://doi.org/10.3929/ethz-b-000690084)
+is marked In Copyright - Non-Commercial Use Permitted; the pinned inner
+Medium ZIP is `0cf5d44baf7aac5d6d705dfb6c5abdd097139bc95aa252dc0c00c66d479ebfc2`.
+No reference imagery accompanies the SDK. The worker runs with its own pinned runtime in a separate
+empty root without access to a source checkout, system Python, developer
+executables, Python package directories, or network.
+
+| Engineering gate | State | Evidence |
+| --- | ---: | --- |
+| Online visual SDK from a C host with no system Python | 1 | Extracted archive and shipped C header/archive only; 72 admitted metric frames, actual poses and maps, relocalization, joint bundle adjustment, seven refusal/recovery cases. |
+| Checked consumer platform observability and evidence boundary | 1 | Executed 19/19 tests with zero skips; the mutated claim checker produced one targeted assertion failure. |
+| Final software capability evaluation | 1 | 69/69 passed, 18/18 isolated faults caused an actual assertion failure, and all required exact regression runs succeeded. |
+
+The depth pipeline reported 2,216 landmarks. The
+synchronized inertial routes each admitted 2
+map keyframes while outputting every pose. The passive decoded consumer
+route reported no verified exposure and supplied no unsupported metric
+map. The independently instrumented workflows do not imply that a DJI
+consumer SDK exports raw input.
+
+| Exact local C package workload | Frames | End-to-end pose p95 | Max pose elapsed |
+| --- | ---: | ---: | ---: |
+| Aligned depth | 24 | 67.005098 ms | 138.715365 ms |
+| Depth and IMU | 24 | 100.864708 ms | 118.586818 ms |
+| Stereo and IMU | 24 | 107.525062 ms | 124.969012 ms |
+
+Unchanged pose limit: 150 ms p95, one second per request; startup and
+map operations have independent allowance. The archive SHA-256 is
+`b3a16dd0c9fb254ea62400629d2aebd55cc70eb5880c87b355be2fa1a3397314`; its manifest retains all four exact
+wheel digests and 23 verified upstream
+notices. The [distribution run](https://github.com/hwspen7/AeroSpatial/actions/runs/50528480892/job/155909402466) qualifies its own
+exact-source Linux artifact; its three p95 values were
+39.959856, 33.046765, and
+79.282327 ms. Its archive digest is
+`a445c8d823d71600224d474cc6fd5ead96c0c313a5e237ae685c5c0d6f7f668e` ([uploaded exact artifact](https://github.com/hwspen7/AeroSpatial/actions/runs/50528480892/artifacts/17326281147)). The base SDK ABI compatibility matrix
+and public signing/availability registers remain separate.
+
+### Exact reproduced output
+
+```text
+$ python Scripts/Distribution/build-visual-sdk.py "$ARCHIVE" --python-archive "$PINNED_CPYTHON_ARCHIVE" --wheelhouse "$PINNED_WHEELS"
+$ AEROSPATIAL_VISUAL_SDK_BUNDLE="$ARCHIVE" audit-gate installed-visual-sdk
+# The gate runs: python Scripts/Distribution/qualify-visual-sdk.py "$ARCHIVE" --expected-revision "$(git rev-parse HEAD)"
+{"discovered":1,"errors":0,"expected":1,"expected_failures":0,"failure":null,"failures":0,"package":{"archive_sha256":"b3a16dd0c9fb254ea62400629d2aebd55cc70eb5880c87b355be2fa1a3397314","depth_imu":{"frames":24,"map_keyframes":2,"max_error_m":0.000232468,"pose_max_ms":118.586818,"pose_p95_ms":100.864708},"frames":24,"inertial_bundle_adjustment":true,"isolation":"networkless-empty-chroot","negative_controls":["timeout","disconnect","capacity","stale","nonfinite","truncated","oversized"],"no_system_python":true,"passed":true,"passive_no_exposure":true,"platform_libraries":["/lib/x86_64-linux-gnu/libc.so.6","/lib/x86_64-linux-gnu/libcrypt.so.1","/lib/x86_64-linux-gnu/libdl.so.2","/lib/x86_64-linux-gnu/libgcc_s.so.1","/lib/x86_64-linux-gnu/libm.so.6","/lib/x86_64-linux-gnu/libpthread.so.0","/lib/x86_64-linux-gnu/librt.so.1","/lib/x86_64-linux-gnu/libstdc++.so.6","/lib/x86_64-linux-gnu/libutil.so.1","/lib/x86_64-linux-gnu/libz.so.1","/lib64/ld-linux-x86-64.so.2"],"point_count":2216,"pose_max_ms":138.715365,"pose_p95_ms":67.005098,"relocalized":true,"source":"b3e3795554958f6de6715bb103edcc2ddbb888b0","stereo_imu":{"frames":24,"map_keyframes":2,"max_error_m":9.6085e-05,"pose_max_ms":124.969012,"pose_p95_ms":107.525062},"verified_upstream_notices":23,"wheel_hashes":{"numpy-2.4.6-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl":"89cd468399cfd2504718f0ba50e410dca55a170b61a02ad92bb18c8a65186e93","opencv_python_headless-5.1.0.95-cp37-abi3-manylinux_2_28_x86_64.whl":"7d387d4a64abe0c737440d38b5a90822f9bbcc10c8ce06a35904d6ecf7a2fb30","psutil-7.2.2-cp36-abi3-manylinux2010_x86_64.manylinux_2_12_x86_64.manylinux_2_28_x86_64.whl":"076a2d2f923fd4821644f5ba89f059523da90dc9014e85f8e45a5774ca5bc6f9","scipy-1.17.1-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl":"43af8d1f3bea642559019edfe64e9b11192a8978efbd1539d7bc2aaa23d92de4"}},"passed":true,"run":1,"skipped":0}
+$ audit-gate platform-boundary
+{"discovered":19,"errors":0,"expected":19,"expected_failures":0,"failures":0,"passed":true,"run":19,"skipped":0}
+$ audit-gate governance-inventory
+{"discovered":121,"documented":true,"drift":[],"missing":[],"passed":true,"platform_contract":true,"registered":121,"stale":[]}
+$ python Scripts/Validation/run-regression-suite.py all
+{"discovered":787,"errors":0,"expected":787,"expected_failures":0,"failures":0,"passed":true,"run":787,"skipped":0}
+$ ctest --test-dir BUILD --output-on-failure
+100% tests passed, 0 tests failed out of 44
+$ python Scripts/Validation/check-descriptive-naming.py
+Stage naming matches: 0
+$ OPENBLAS_NUM_THREADS=1 audit-gate sequence-truth /path/to/V1_02_medium.zip
+{"attitude_rmse_deg":3.3574911255847346,"checks":{"attitude":true,"coverage":true,"position":true,"relative_attitude":true,"relative_position":true},"coverage":1.0,"covered_frames":1710,"estimate_sha256_before_reference_access":"ed908c98f97dd2b76db6d9587d5fa47317742acb7d5a65e55a4670231fd69d93","estimated_frames":1710,"expected_frames":1710,"failure":null,"first_losses":[],"gauge":"post-estimation first-frame translation and yaw only, fixed metric scale","hardware_attested":false,"input_archive_sha256":"0cf5d44baf7aac5d6d705dfb6c5abdd097139bc95aa252dc0c00c66d479ebfc2","limits":{"attitude_rmse_deg":5.0,"coverage":1.0,"position_rmse_m":0.25,"relative_attitude_p95_deg":4.0,"relative_position_p95_m":0.15},"loss_recovery":{"passed":true,"reason":"lost tracks","retry_exact":true,"state_unchanged":true},"lost_frames":0,"passed":true,"position_rmse_m":0.2062820217128173,"reference_frames":1710,"reference_source":"raw-vicon","rejected_right_only_timestamps_ns":["1403715609412143104"],"relative_attitude_p95_deg":1.9775273795872412,"relative_pair_count":1690,"relative_position_p95_m":0.09367689695223044,"sequence":"Vicon Room 1 02 medium","startup":{"accepted":true,"metric_anchor_replay_used":true,"mode":"metric stereo/inertial motion","stationary_failure":"inertial startup must be stationary; refusing to guess velocity or gravity"}}
+$ AEROSPATIAL_VISUAL_SDK_BUNDLE="$ARCHIVE" audit-gate capability-score
+{"categories":[{"category":"Runtime architecture","passed":11,"score":15.0,"total":11,"weight":15},{"category":"Fusion and telemetry observations","passed":7,"score":20.0,"total":7,"weight":20},{"category":"Visual frontend and degradation","passed":14,"score":20.0,"total":14,"weight":20},{"category":"Backend optimization and loop closure","passed":10,"score":15.0,"total":10,"weight":15},{"category":"Mapping and geospatial alignment","passed":12,"score":15.0,"total":12,"weight":15},{"category":"Calibration and time offset","passed":8,"score":10.0,"total":8,"weight":10},{"category":"Robustness and graceful degradation","passed":7,"score":5.0,"total":7,"weight":5}],"gates":69,"gates_passed":69,"maximum":100,"mutations":18,"mutations_red":18,"passed":true,"total_score":100.0}
+```
+
+The [Foundation CI run](https://github.com/hwspen7/AeroSpatial/actions/runs/50528480937) completed 17/17
+jobs at the exact pinned source. On its generic parity runner the
+frozen score also reached 100/100; its installed
+RGB-D, depth/IMU, and stereo/IMU p95 values were
+36.325460, 34.596435,
+and 72.866447 ms. The
+[iPhone simulator run](https://github.com/hwspen7/AeroSpatial/actions/runs/50528480880/job/155909402159)
+completed 23/23, zero failures, with
+`** TEST SUCCEEDED **`. The same-source
+[Windows](https://github.com/hwspen7/AeroSpatial/actions/runs/50528480937/job/155909402821) and
+[macOS](https://github.com/hwspen7/AeroSpatial/actions/runs/50528480937/job/155909402727) clean regressions
+each ran 787 tests without failures or skips. The Linux SDK visual artifact is separate
+from physical device and flight verification.
+
+### Retained findings and independent failure controls
+
+The initial isolated package reached calibrated input and failed with
+`invalid calibrated frame clock or image`. The worker was sending the
+extrinsic where the production frame expected the calibrated image.
+The corrected path supplies independent calibrated inputs and uses the
+production joint solver, including for stereo.
+
+After wiring both inertial paths, recording a full map keyframe at every
+frame measured 550.264 ms depth/IMU p95 and 468.177 ms stereo/IMU p95.
+The existing one-second keyframe cadence kept each pose but enrolled map
+features only at actual keyframes. The subsequent C measure still exposed
+179.934 ms p95 on the depth/IMU path because a live pose acknowledgement
+materialized complete map state and did lazy solver loading. Moving solver
+setup to configuration and publishing only committed revision identity
+on the pose path leaves the explicit map read unchanged. These attempts
+used the same 150 ms rule. The source guard proving a stale receipt has
+its own negative mutation.
+
+The first inventory implementation rejected the installed SciPy wheel
+because its older metadata did not carry the modern license-file field.
+The verifier now checks the actual original license payload in the pinned
+distribution. The initial full regression also rejected unregistered new
+workflow input declarations; adding those actual SDK build and qualifier
+commands to the reviewed origin inventory restored the existing checks
+without broadening the detector. Candidate `d0785a9` passed local and
+release-host package qualification but the
+[Foundation parity job](https://github.com/hwspen7/AeroSpatial/actions/runs/50527352549/job/155905867041)
+reported `warm C host pose latency exceeded the frozen budget`, leaving
+the installed package gate at 0 on that run. The corrective storage
+diagnosis applied 40 ms ahead of each real SQLite storage sync in a
+controlled 24-frame software run. FULL rollback journaling produced 104
+sync calls and a 210.502358 ms p95. FULL write-ahead journaling produced
+37 calls and a 113.944814 ms p95. Both runs retained all 24 poses and
+2,180 landmarks; neither is a measurement of the hosted disk.
+The deployed depth worker requires FULL mode and checks that SQLite
+enabled WAL. Acknowledgements follow the real committed write and
+the C probe verifies the live journal and exact reopen after process
+loss. The [SQLite WAL documentation](https://www.sqlite.org/wal.html)
+describes the reduced sync chain and per-commit sync in FULL mode. The
+generic Foundation runner, fixture, deadline and predicates remain unchanged.
+
+Visual pipeline numeric budgets were committed at `9aaab2c` before
+implementation `1287cc5`. The inherited map-keyframe cadence was recorded
+at `a387078` before implementation `5c1cc59`. The [assertion and threshold
+review](Docs/Capability/ASSERTION_REVIEW.md) records historical ancestry,
+actual negative conditions, and unchanged external and physical rows.
+The original EuRoC Easy frontier still lacks independent measurements for
+its last 17 original exposures; the separate published Medium archive
+is independently scored here without substituting or fabricating truth.
+
+| Scored gate | State | Executed evidence |
+| --- | ---: | --- |
+| installed-interface-identity | 1 | Exit 0; 1/1 executed, zero failures/errors/skips. |
+| camera-service-contract | 1 | Exit 0; 44/44 executed, zero failures/errors/skips. |
+| host-sensor-contract | 1 | Exit 0; 8/8 executed, zero failures/errors/skips. |
+| durable-host-example | 1 | Exit 0; 1/1 executed, zero failures/errors/skips. |
+| required-suite-enforcement | 1 | Exit 0; 9/9 executed, zero failures/errors/skips. |
+| independent-clock-ownership | 1 | Exit 0; 1/1 executed, zero failures/errors/skips. |
+| passive-pose-interchange | 1 | Exit 0; 6/6 executed, zero failures/errors/skips. |
+| sealed-site-host-recording | 1 | Exit 0; 6/6 executed, zero failures/errors/skips. |
+| supported-platform-boundary | 1 | Exit 0; 19/19 executed, zero failures/errors/skips. |
+| fused-data-provenance-fault | 1 | Baseline 1/1 green; targeted mutant exit 1 with 1 assertion failure(s), zero errors/skips. |
+| isolated-installed-visual-sdk | 1 | Exit 0; 1/1 executed, zero failures/errors/skips. |
+| telemetry-joint-observation | 1 | Exit 0; 1/1 executed, zero failures/errors/skips. |
+| telemetry-delay-and-faults | 1 | Exit 0; 1/1 executed, zero failures/errors/skips. |
+| telemetry-receipt-and-recovery | 1 | Exit 0; 1/1 executed, zero failures/errors/skips. |
+| telemetry-innovation-mutation | 1 | Baseline 1/1 green; targeted mutant exit 1 with 1 assertion failure(s), zero errors/skips. |
+| telemetry-clock-mutation | 1 | Baseline 1/1 green; targeted mutant exit 1 with 1 assertion failure(s), zero errors/skips. |
+| telemetry-order-mutation | 1 | Baseline 1/1 green; targeted mutant exit 1 with 1 assertion failure(s), zero errors/skips. |
+| independent-raw-observations | 1 | Exit 0; 8/8 executed, zero failures/errors/skips. |
+| tracked-visual-suppression | 1 | Exit 0; 8/8 executed, zero failures/errors/skips. |
+| visual-weak-texture | 1 | Exit 0; 4/4 executed, zero failures/errors/skips. |
+| visual-parser-bounds | 1 | Exit 0; 3/3 executed, zero failures/errors/skips. |
+| independent-public-method | 1 | Exit 0; 20/20 executed, zero failures/errors/skips. |
+| consumer-video-without-exposure | 1 | Exit 0; 1/1 executed, zero failures/errors/skips. |
+| camera-imu-input-quality | 1 | Exit 0; 20/20 executed, zero failures/errors/skips. |
+| aerial-coded-motion-matrix | 1 | Exit 0; 13/13 executed, zero failures/errors/skips. |
+| aerial-geometric-observability | 1 | Exit 0; 4/4 executed, zero failures/errors/skips. |
+| coded-fixture-provenance | 1 | Exit 0; 6/6 executed, zero failures/errors/skips. |
+| visual-place-retrieval | 1 | Exit 0; 6/6 executed, zero failures/errors/skips. |
+| public-revisit-truth-isolation | 1 | Exit 0; 3/3 executed, zero failures/errors/skips. |
+| loop-repetitive-appearance | 1 | Baseline 1/1 green; targeted mutant exit 1 with 3 assertion failure(s), zero errors/skips. |
+| loop-permuted-geometry | 1 | Baseline 1/1 green; targeted mutant exit 1 with 1 assertion failure(s), zero errors/skips. |
+| ordered-visual-worker-fault | 1 | Baseline 1/1 green; targeted mutant exit 1 with 1 assertion failure(s), zero errors/skips. |
+| loop-reduces-residual | 1 | Exit 0; 1/1 executed, zero failures/errors/skips. |
+| invalid-loop-rollback | 1 | Exit 0; 1/1 executed, zero failures/errors/skips. |
+| optimizer-error-isolation | 1 | Exit 0; 1/1 executed, zero failures/errors/skips. |
+| loop-baseline-preservation | 1 | Exit 0; 1/1 executed, zero failures/errors/skips. |
+| optimizer-stale-results | 1 | Exit 0; 1/1 executed, zero failures/errors/skips. |
+| map-transaction-rollback | 1 | Exit 0; 13/13 executed, zero failures/errors/skips. |
+| durable-loop-and-revocation | 1 | Exit 0; 4/4 executed, zero failures/errors/skips. |
+| fixed-origin-long-route-drift | 1 | Exit 0; 1/1 executed, zero failures/errors/skips. |
+| loop-counterfeit-proof | 1 | Baseline 1/1 green; targeted mutant exit 1 with 1 assertion failure(s), zero errors/skips. |
+| loop-retained-revocation | 1 | Baseline 1/1 green; targeted mutant exit 1 with 1 assertion failure(s), zero errors/skips. |
+| surveyed-cross-rig-alignment | 1 | Exit 0; 5/5 executed, zero failures/errors/skips. |
+| metric-map-closure | 1 | Exit 0; 1/1 executed, zero failures/errors/skips. |
+| map-catalog-ambiguity | 1 | Exit 0; 1/1 executed, zero failures/errors/skips. |
+| map-false-place-rejection | 1 | Exit 0; 1/1 executed, zero failures/errors/skips. |
+| map-capacity-and-archive-rejection | 1 | Exit 0; 2/2 executed, zero failures/errors/skips. |
+| map-registration-holdout | 1 | Exit 0; 1/1 executed, zero failures/errors/skips. |
+| certified-low-parallax-ground-scale | 1 | Exit 0; 8/8 executed, zero failures/errors/skips. |
+| uncertified-plane-fault | 1 | Baseline 1/1 green; targeted mutant exit 1 with 1 assertion failure(s), zero errors/skips. |
+| passive-and-embedded-closure-session | 1 | Exit 0; 4/4 executed, zero failures/errors/skips. |
+| surveyed-geodetic-site-controls | 1 | Exit 0; 7/7 executed, zero failures/errors/skips. |
+| durable-metric-map-interchange | 1 | Exit 0; 6/6 executed, zero failures/errors/skips. |
+| bounded-durable-route-workload | 1 | Exit 0; 3/3 executed, zero failures/errors/skips. |
+| clock-offset-and-jitter | 1 | Exit 0; 1/1 executed, zero failures/errors/skips. |
+| clock-step-and-ambiguity | 1 | Exit 0; 1/1 executed, zero failures/errors/skips. |
+| clock-excitation-mutation | 1 | Baseline 1/1 green; targeted mutant exit 1 with 1 assertion failure(s), zero errors/skips. |
+| clock-confidence-mutation | 1 | Baseline 1/1 green; targeted mutant exit 1 with 1 assertion failure(s), zero errors/skips. |
+| clock-discontinuity-mutation | 1 | Baseline 1/1 green; targeted mutant exit 1 with 1 assertion failure(s), zero errors/skips. |
+| inertial-clock-compatibility | 1 | Exit 0; 2/2 executed, zero failures/errors/skips. |
+| calibrated-row-scan | 1 | Exit 0; 4/4 executed, zero failures/errors/skips. |
+| rolling-scan-direction-fault | 1 | Baseline 1/1 green; targeted mutant exit 1 with 1 assertion failure(s), zero errors/skips. |
+| moving-extrinsic-solves-body-orientation | 1 | Exit 0; 1/1 executed, zero failures/errors/skips. |
+| moving-extrinsic-gap-and-reconnect | 1 | Exit 0; 1/1 executed, zero failures/errors/skips. |
+| mount-staleness-mutation | 1 | Baseline 1/1 green; targeted mutant exit 1 with 1 assertion failure(s), zero errors/skips. |
+| mount-calibration-mutation | 1 | Baseline 1/1 green; targeted mutant exit 1 with 1 assertion failure(s), zero errors/skips. |
+| mount-uncertainty-mutation | 1 | Baseline 1/1 green; targeted mutant exit 1 with 1 assertion failure(s), zero errors/skips. |
+| bounded-work-on-deadline | 1 | Exit 0; 25/25 executed, zero failures/errors/skips. |
+| rolling-residual-budget-fault | 1 | Baseline 1/1 green; targeted mutant exit 1 with 1 assertion failure(s), zero errors/skips. |

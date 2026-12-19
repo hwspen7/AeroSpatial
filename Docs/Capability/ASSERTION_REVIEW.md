@@ -120,6 +120,8 @@ are evidence identifiers, not instructions to change history.
 
 | Numeric contract used by the gates | Threshold checkpoint | Implementation checkpoint |
 | --- | --- | --- |
+| Surveyed cross-rig evidence and holdout admission | `f83013a` | `caf8225` |
+| Calibrated tracking loss and independent recovery | `fd53006` | `596789e` |
 | Fused telemetry covariance, age, innovation, and callback delay | `6678d55` | `05f212e` |
 | Callback offset, excitation, ambiguity, and continuity | `6678d55` | `3d51ef9` |
 | Callback alignment report epoch during slow drift | `c344594` | `3821551` |
@@ -138,6 +140,8 @@ are evidence identifiers, not instructions to change history.
 | Site replay admission | `3b68448` | `82c653d` |
 | Durable route phase ceilings, overlap, and indexed cell envelope | `2a5362f` | `c061c82` |
 | Existing independent trajectory limits, before the new Medium adapter/recovery | `6ddf5c0` | `6193488` |
+| Installed C visual package's latency, wall, and input budget | `9aaab2c` | `1287cc5` |
+| Existing one-second map cadence applied to the installed inertial route | `a387078` | `5c1cc59` |
 
 The old independent-public-method gate retained the original limits. The
 historical initial public sequence qualification `0c45afa` contains both
@@ -166,8 +170,14 @@ card. They remain explicit; a clean software score does not upgrade them.
 | Original Easy recorded splice diagnostic | 0 | The injected revisit contains valid matches but the full sequence retains false projective overlaps and unresolved truth. | No; the synthetic perturbation and archive already reproduce the failure. |
 | Original public-method chronology | 0 | First legacy harness and threshold text share a commit; history was preserved. | No; the historical ordering cannot be retroactively established. |
 | DJI physical capture and trajectory accuracy | 0 | No signed device capture with synchronized independent optical or RTK reference. | Yes for flight accuracy; stationary reconnect is a separate bench test. |
-| Physical timing, orientation, and device continuity | 0 | Software clocks and simulation provide no independent device evidence. | No; video reconnect, stationary camera, iPhone endurance, and AirPods have bench procedures. |
-| Physical acceleration, allocator, power loss, and minimum-device thermal limits | 0 | Actual devices and independent resource or power instruments are required. | No; these are controlled bench qualifications. |
+| DJI stationary video reconnect | 0 | Three witnessed transport interruptions on supported hardware are absent. | No; stationary bench. |
+| Fixed camera attitude | 0 | No independent synchronized physical angle reference. | No; stationary bench. |
+| AirPods orientation and reconnect | 0 | No independent angle reference, true reconnect record, or blinded listening outcomes. | No; bench. |
+| iPhone endurance | 0 | No exact-device independent clock, long-run resource, and durable restart records. | No; bench. |
+| Physical acceleration and pressure | 0 | No signed NVIDIA/Apple target-placement, thermal, power, or authorized memory-pressure records. | No; bench. |
+| Strict NPU allocator | 0 | No real device driver reporting and enforcing an independently readable hard allocator cap. | No; bench. |
+| Physical power loss | 0 | Process-kill rehearsals are available; independent evidence of actual power interruption and reattachment is absent. | No; controlled disposable test disk. |
+| Minimum-device thermal limits | 0 | Hosted workload replay supplies no measurements from the physical target's power and thermal instruments. | No; controlled target-device bench. |
 | Public release, distributed language interoperability, and signing | 0 | Existing hosted bundles do not supply public, approved signed download URLs or publisher receipts. | No; public artifacts and signing are release evidence. |
 | Visual companion on Windows, macOS, and iPhone | 0 | This companion archive and C transport qualification target Linux x86-64. The base SDK support register is unchanged. | No; platform-specific packaging and execution are needed. |
 
