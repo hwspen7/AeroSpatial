@@ -185,3 +185,45 @@ a genuine degraded native workload, expected to violate both the throughput
 and tail thresholds on the fixed card without changing output correctness.
 The gate also deliberately rejects missing resource receipts, invalid
 measurements, unexpected resource use, command timeouts and failed builds.
+
+## Minimum-device workload
+
+The minimum qualified CPU-only desktop profile is Linux x86_64 on the
+[Intel Core i3-12100](https://www.intel.com/content/www/us/en/products/sku/134584/intel-core-i312100-processor-12m-cache-up-to-4-30-ghz/specifications.html),
+with 4 GiB installed RAM or greater, and no GPU offload. Four physical
+cores are required for the native reference; the benchmark worker uses no
+more than two logical CPUs and one OpenCV and BLAS thread so the profile
+reserves resources for the OS and host. This row is not an iPhone, Windows,
+or macOS hardware qualification.
+
+The workload is grayscale 752×480 rectified stereo at 20 pairs/s and
+inertial samples at 200 Hz, following the [ETH EuRoC capture
+specification](https://projects.asl.ethz.ch/datasets/euroc-mav/). It runs
+PNG decode, metric stereo/IMU estimation and per-frame durable SQLite pose
+commit. Frame deadlines measure scheduled host ingress through durable
+commit, including backlog and input decoding. Require p95 at most two
+camera periods (100 ms), p99 at most three periods (150 ms), at least 19.8
+on-time outputs/s against the fixed scheduled exposure interval, and no
+more than 1% missing or >150 ms late outputs. Together the thresholds
+allocate at most 1% of the producer's required 20 Hz output slots to
+loss, with no decay allowance for overrun. Nearest rank statistics use
+all completed samples including late outputs, not just on-time results.
+Run 1,200 pairs (60 s) for the native screen, giving a 12-observation
+p99 tail. The pressure fixture runs 120 pairs (6 s) so the p99 tail has
+more than one sample, using the same pipeline and latency/throughput
+bounds; it is not a sustained hardware result.
+
+Reserve half of the minimum 4 GiB for system/host overhead: 2 GiB
+kernel-enforced worker virtual address-space cap, with a separate peak
+RSS acceptance cap of 1 GiB (the remaining half of the worker cap leaves
+room for code mappings and non-resident allocations). The fixture uses the
+same OS CPU affinity and address-space cap and machine-readable simulated
+telemetry to exercise the acceptance paths. That receipt is deliberately ineligible
+for any hardware claim. On the matching real desktop profile, sample
+package energy and hardware thermal-event counters at the camera cadence.
+Require average package power at most the Intel 60 W processor base-power
+rating (not wall-outlet power) and zero increment in thermal throttle
+counts. Kernel telemetry must identify the real source; missing or
+unreadable channels fail rather than substitute synthetic numbers. The
+60-second native screen is separate from the existing physical endurance
+acceptance and does not establish longer runtimes.
