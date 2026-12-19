@@ -2085,3 +2085,15 @@ and [exact iPhone simulator](https://github.com/hwspen7/AeroSpatial/actions/runs
 were still running at this receipt. Foundation CI remains 0 here until
 the hosted outcome is verified. This change does not supply an NPU
 allocator authority or the original Easy capture's missing optical truth.
+
+Hosted outcome for the same source: **Foundation CI 17/17** and
+**iPhone simulator 23/23**, both 1. The
+[macOS job](https://github.com/hwspen7/AeroSpatial/actions/runs/50518638717/job/155878760645)
+checked out `c4eacfc`. Its full Python regression ran 734 tests, and
+`test_live_scheduler_terminates_unresponsive_child_without_publishing`
+passed there and again in the separate 21-test contained inference suite.
+The [iPhone job](https://github.com/hwspen7/AeroSpatial/actions/runs/50518638713/job/155878759738)
+checked out the same source and printed `Executed 23 tests, with 0 failures
+(0 unexpected)` and `** TEST SUCCEEDED **` for iPhone 16 Pro on iOS 18.5.
+The initial and repeated macOS failures on the previous source remain
+recorded above.
