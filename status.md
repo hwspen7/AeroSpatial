@@ -919,8 +919,19 @@ The public prereleases require manual release by the owner. Do not publish the u
 | Distributed language contract matrix | 0 | Three private package lanes passed, including compatible old-header clients. Both public tags returned HTTP 404; the public matrix did not dispatch. |
 | Release signing and trust root | 0 | Independent GitHub/Sigstore trust root retrieved; missing bundle rejected with exit 1. Exact project signatures require the opt-in signing run. |
 | Installation upgrade and rollback | 1 | All three exact archive lanes passed corruption rejection, native upgrade and rollback, external data preservation, and uninstall. |
-| Clean Windows machine dependencies | 0 | Both DLLs use the approved native import set and pass hosted loading. [Clean Server Core](https://github.com/hwspen7/AeroSpatial/actions/runs/50417228079/job/155559425094) is running; hosted results do not count as clean runtime evidence. |
+| Clean Windows machine dependencies | 1 | [Clean Windows Server Core](https://github.com/hwspen7/AeroSpatial/actions/runs/50417228079/job/155559425094), native build 26100, loaded and executed both exact DLLs without development tools or a VC redistributable. This does not claim a physical desktop test. |
 | Shared library export boundary | 1 | All three platforms matched the exact 136 legacy and 142 current public C exports and executed the old-header client against both binaries. |
 | Release tooling Python floor | 1 | Exact package workflow passed archive/digest and startup tests on Linux CPython 3.10.12 and the three supported packaging environments. Older interpreters are refused before unsafe extraction. |
 | Architecture support contract | 1 | Exactly three declared target pairs and six archives independently matched real native headers and load receipts, with all other pairs reported as unsupported. |
 | Dependency and asset origins | 1 | Six exact binary inventories matched package payload and SHA-256; 39 software components, 12 repository assets, and five separately identified external assets. |
+
+The independently downloaded Windows clean-run ZIP matched SHA-256
+`52bb8eda6072601d625fd93aa1abf4a1afebe16a82cf245637d04974214280dc`.
+Its report matched both manifest, archive, and DLL digests recorded above,
+and the packaged native loader SHA-256
+`5bbc1ba086e2e86c15cbd3b0cd321a604b20520a20e8b8403ec974186e16ba51`.
+The actual Windows container image was Server Core `10.0.26100.34034`,
+registry digest `sha256:ff9b3cd907a8ad1f2634cb194f9687eee3f78698a08c39abb66e9752876f3a95`.
+The named `audit-gate clean-windows-loader` returned exit 0; both ABI
+generations reported `status=passed`, `mode=no-devtools-or-vc-redist`,
+and `windows_build=26100`.
