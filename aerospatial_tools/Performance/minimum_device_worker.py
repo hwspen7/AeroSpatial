@@ -144,6 +144,19 @@ def run_workload(inputs, expected, cpu, native):
     anchor = frame(0)
     worker = IncrementalVIO(intrinsics, anchor, body, velocity, bias, tracks, stereo_baseline_m=baseline)
     completion = []
+    diagnostics = os.environ.get("AEROSPATIAL_MINIMUM_DEVICE_TIMINGS") == "1"
+    timing_rows = [None] * expected if diagnostics else None
+    decode_rows = [None] * expected if diagnostics else None
+
+    def observed_frame(index):
+        decoding = perf_counter_ns()
+        value = frame(index)
+        decode_rows[index-1] = (decoding, perf_counter_ns())
+        return value
+
+    if diagnostics:
+        from aerospatial_tools.Performance.minimum_device_timing import runtime_counters, timing_summary
+
     with TemporaryDirectory(prefix="minimum-device-") as directory:
         target = Path(directory) / "poses.sqlite"
         db = sqlite3.connect(target)
@@ -153,23 +166,30 @@ def run_workload(inputs, expected, cpu, native):
             db.execute("CREATE TABLE pose (serial INTEGER PRIMARY KEY, exposure INTEGER NOT NULL UNIQUE, matrix BLOB NOT NULL)")
             db.commit()
             sensor = PackageTelemetry(Path("/sys"), cpu) if native else None
+            before = runtime_counters() if diagnostics else None
             start = perf_counter_ns()
-            with prefetched_frames(frame, expected, start) as frames:
+            with prefetched_frames(observed_frame if diagnostics else frame, expected, start) as frames:
                 for index, incoming in enumerate(frames):
                     lo = max(0, np.searchsorted(imu_ns, anchor.exposure_ns, side="right")-1)
                     hi = np.searchsorted(imu_ns, incoming.exposure_ns, side="left")+1
+                    estimating = perf_counter_ns() if diagnostics else None
                     try:
                         poses, _ = worker.advance([incoming], imu_ns[lo:hi], imu[lo:hi])
                     except VisualTrackingLost:
                         completion.append(None)
                     else:
+                        estimated = perf_counter_ns() if diagnostics else None
                         matrix = np.asarray(poses[0], dtype="<f8")
                         if matrix.shape != (4,4) or not np.isfinite(matrix).all():
                             raise ValueError("invalid metric pose")
                         with db:
                             db.execute("INSERT INTO pose VALUES (?, ?, ?)",
                                        (index, incoming.exposure_ns, matrix.tobytes()))
-                        completion.append(perf_counter_ns()-start)
+                        durable = perf_counter_ns()
+                        completion.append(durable-start)
+                        if diagnostics:
+                            timing_rows[index] = (start+index*PERIOD_NS, *decode_rows[index],
+                                                  estimating, estimated, durable)
                         anchor = incoming
                     if sensor is not None:
                         sensor.update()
@@ -179,6 +199,7 @@ def run_workload(inputs, expected, cpu, native):
             if sensor is not None:
                 sensor.update()
             interval = perf_counter_ns()-start
+            after = runtime_counters() if diagnostics else None
         finally:
             db.close()
         db = sqlite3.connect(target.as_uri()+"?mode=ro", uri=True)
@@ -192,10 +213,13 @@ def run_workload(inputs, expected, cpu, native):
     if sensor is not None and sensor.total_energy <= 0:
         raise ValueError("package RAPL reported no energy use during the workload")
     energy = sensor.total_energy if sensor is not None else FIXTURE_WATTS * interval // 1000
-    return dict(completion_ns=completion, durable_rows=durable_rows,
+    result = dict(completion_ns=completion, durable_rows=durable_rows,
                 peak_rss_bytes=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss*1024,
                 energy_uj=energy, throttle_events=sensor.total_events if sensor is not None else 0,
                 telemetry_interval_ns=interval)
+    if diagnostics:
+        result["timing_diagnostics"] = timing_summary(timing_rows, before, after)
+    return result
 
 
 def main():

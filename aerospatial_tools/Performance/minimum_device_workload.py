@@ -232,6 +232,9 @@ def qualify(args):
             raise ValueError("minimum-device worker isolation was not enforced")
         result.update(evaluate(trace, expected=expected))
         result.update(trace["evidence"])
+        if env.get("AEROSPATIAL_MINIMUM_DEVICE_TIMINGS") == "1" and "timing_diagnostics" in trace:
+            print("minimum-workload diagnostics " + json.dumps(trace["timing_diagnostics"], sort_keys=True),
+                  file=sys.stderr)
         # Automatic physical measurement is not a third-party signed attestation.
         result["native_hardware_qualified"] = bool(args.native and result["passed"])
     except (OSError, RuntimeError, ValueError, KeyError) as error:

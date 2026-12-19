@@ -146,3 +146,27 @@ class MinimumDeviceWorkloadTests(unittest.TestCase):
         result = json.loads(p.stdout)
         self.assertFalse(result["passed"])
         self.assertFalse(result["hardware_attested"])
+
+    def test_optional_diagnostics_identify_the_dominant_late_boundary(self):
+        from aerospatial_tools.Performance.minimum_device_timing import timing_summary
+        # Each record: scheduled, decode started and ready, estimate started
+        # and ended, and the original durable completion timestamp.
+        rows = [
+            (0, 0, 2, 2, 25, 300),
+            (50, 60, 170, 180, 190, 205),
+        ]
+        result = timing_summary(rows, {"cpu_some_us": 10, "io_full_us": 12},
+                                {"cpu_some_us": 45, "io_full_us": 92})
+        self.assertEqual(result["worst_end_to_end"]["frame"], 0)
+        self.assertEqual(result["worst_end_to_end"]["commit_ns"], 275)
+        self.assertEqual(result["stage_maxima"]["decode_ns"], {"frame": 1, "ns": 110})
+        self.assertEqual(result["counter_delta"], {"cpu_some_us": 35, "io_full_us": 80})
+
+    def test_optional_diagnostics_report_unknown_invalid_counters_and_incomplete_frames(self):
+        from aerospatial_tools.Performance.minimum_device_timing import timing_summary
+        result = timing_summary([(0, 0, 2, 2, 5, 4), None],
+                                {"cpu_full_us": 18, "io_full_us": None},
+                                {"cpu_full_us": 10, "io_full_us": 6})
+        self.assertEqual(result["observed_frames"], 0)
+        self.assertIsNone(result["worst_end_to_end"])
+        self.assertEqual(result["counter_delta"], {"cpu_full_us": None, "io_full_us": None})
