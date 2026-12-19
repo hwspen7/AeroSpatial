@@ -1,5 +1,6 @@
 import XCTest
 @testable import AeroSpatialCore
+@testable import AeroSpatialPortableCore
 
 final class FrameBundleTests: XCTestCase {
     private func point(_ stream: SpatialStream, _ time: UInt64,

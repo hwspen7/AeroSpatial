@@ -136,6 +136,7 @@ def main(argv=None):
     commands.add_parser("multi-process-quotas", help="Qualify the actual shared kernel process-tree limit")
     for contract in sorted(_CONTRACTS):
         commands.add_parser(contract)
+    commands.add_parser("core-only-package", help="Run isolated portable Swift SDK host")
     args = parser.parse_args(argv)
     checkout = Path.cwd()
     if not (checkout / "ToolkitTests").is_dir() or not (checkout / "Kernel" / "CMakeLists.txt").is_file():
@@ -159,6 +160,9 @@ def main(argv=None):
         if args.native != (args.recorded_archive is not None):
             minimum_workload.error("--native requires --recorded-archive; fixture does not accept archive inputs")
         return qualify_minimum_workload(args)
+    if args.command == "core-only-package":
+        from aerospatial_tools.HostQualification.portable_host_gate import main as check_portable_host
+        return check_portable_host()
     if args.command == "large-map":
         from aerospatial_tools.MapQualification.large_map_scale import main as qualify_large_map
         return qualify_large_map(["--recorded-archive", str(args.recorded_archive)])

@@ -1,5 +1,6 @@
 import XCTest
 @testable import AeroSpatialCore
+@testable import AeroSpatialPortableCore
 
 final class CameraRayTests: XCTestCase {
     private let camera = CameraCalibration(fx: 1000, fy: 1000, cx: 960, cy: 540,

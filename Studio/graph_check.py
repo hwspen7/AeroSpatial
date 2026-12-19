@@ -14,6 +14,17 @@ def check():
         page.goto(Path('Studio/graph.html').resolve().as_uri())
         source=page.locator('#manifest').input_value()
         assert 'node b relay 1 0 1 a' in source
+        host_clock = source.replace('source 1 2 ', 'source 1 90001 ')
+        assert host_clock != source
+        page.fill('#draft',host_clock)
+        page.click('#import')
+        assert 'source 1 90001 ' in page.locator('#manifest').input_value()
+        page.fill('#draft',host_clock.replace('source 1 90001 ', 'source 1 0 '))
+        page.click('#import')
+        assert 'invalid' in page.locator('#status').inner_text().lower()
+        assert 'source 1 90001 ' in page.locator('#manifest').input_value()
+        page.fill('#draft',source)
+        page.click('#import')
         page.fill('#node-name','c')
         page.fill('#impl-name','relay')
         page.click('#add-node')

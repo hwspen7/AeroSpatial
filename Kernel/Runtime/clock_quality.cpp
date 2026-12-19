@@ -15,9 +15,9 @@ struct ClockDomain {
 struct ASClockQuality {
     ASClockQuality(uint64_t age, uint64_t uncertainty, uint64_t jump)
         : maximum_age(age), maximum_uncertainty(uncertainty), maximum_jump(jump) {
-        domains[0].id=AS_CLOCK_AIRPODS;
-        domains[1].id=AS_CLOCK_IPHONE;
-        domains[2].id=AS_CLOCK_AIRCRAFT;
+        domains[0].id=AS_CLOCK_COMPAT_OBSERVATION;
+        domains[1].id=AS_CLOCK_COMPAT_REFERENCE;
+        domains[2].id=AS_CLOCK_COMPAT_TELEMETRY;
     }
     const uint64_t maximum_age, maximum_uncertainty, maximum_jump;
     std::mutex mutex;

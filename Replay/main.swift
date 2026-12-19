@@ -1,5 +1,5 @@
 import Foundation
-import AeroSpatialCore
+import AeroSpatialPortableCore
 
 let args = CommandLine.arguments
 if args.count != 2 || args[1] == "--help" {

@@ -1,5 +1,6 @@
 import XCTest
 @testable import AeroSpatialCore
+@testable import AeroSpatialPortableCore
 
 final class TimedFrameGraphTests: XCTestCase {
     func testExplicitClockAndExpiryGates() throws {

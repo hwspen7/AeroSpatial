@@ -1,4 +1,4 @@
-import AeroSpatialCore
+import AeroSpatialObservation
 import Foundation
 
 let count = CommandLine.arguments.dropFirst().first.flatMap(Int.init) ?? 100_000

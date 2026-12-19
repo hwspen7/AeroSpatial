@@ -122,7 +122,12 @@ public final class NativeTypedGraph {
     public struct Failure: Error { public let status: Int32 }
     private let handle: OpaquePointer
 
-    public init(manifest: String, bindings: [Binding], deadlineNS: UInt64 = 0) throws {
+    public convenience init(manifest: String, bindings: [Binding], deadlineNS: UInt64 = 0) throws {
+        try self.init(manifest: manifest, bindings: bindings, registeredClocks: [], deadlineNS: deadlineNS)
+    }
+
+    public init(manifest: String, bindings: [Binding], registeredClocks: [UInt32],
+                deadlineNS: UInt64 = 0) throws {
         guard 1...262144 ~= manifest.utf8.count, 1...256 ~= bindings.count,
               bindings.allSatisfy({ 1...96 ~= $0.key.utf8.count }) else { throw Failure(status: 1) }
         // Each key remains alive until the synchronous open call returns.
@@ -140,8 +145,12 @@ public final class NativeTypedGraph {
         }
         var result: OpaquePointer?
         let status = manifest.withCString { chars in
-            native.withUnsafeBufferPointer {
-                as_graph_open_v1(chars, manifest.utf8.count, $0.baseAddress, $0.count, deadlineNS, &result)
+            native.withUnsafeBufferPointer { registry in
+                registeredClocks.withUnsafeBufferPointer { clocks in
+                    as_graph_open_with_clock_domains_v1(
+                        chars, manifest.utf8.count, registry.baseAddress, registry.count, deadlineNS,
+                        clocks.baseAddress, clocks.count, &result)
+                }
             }
         }
         guard status == 0, let result else { throw Failure(status: status) }
@@ -150,7 +159,12 @@ public final class NativeTypedGraph {
 
     /// The native module retains each closure until retired workers finish.
     /// Closures must be pure, synchronous and must not reenter or retain their graph.
-    public init(manifest: String, hostModules: [HostModule], deadlineNS: UInt64 = 0) throws {
+    public convenience init(manifest: String, hostModules: [HostModule], deadlineNS: UInt64 = 0) throws {
+        try self.init(manifest: manifest, hostModules: hostModules, registeredClocks: [], deadlineNS: deadlineNS)
+    }
+
+    public init(manifest: String, hostModules: [HostModule], registeredClocks: [UInt32],
+                deadlineNS: UInt64 = 0) throws {
         guard (1...262144).contains(manifest.utf8.count), (1...256).contains(hostModules.count),
               hostModules.allSatisfy({
                   (1...96).contains($0.key.utf8.count) && (1...63).contains($0.inputs.count)
@@ -187,8 +201,12 @@ public final class NativeTypedGraph {
         }
         var result: OpaquePointer?
         let status = manifest.withCString { chars in
-            entries.withUnsafeBufferPointer {
-                as_graph_open_host_v1(chars, manifest.utf8.count, $0.baseAddress, $0.count, deadlineNS, &result)
+            entries.withUnsafeBufferPointer { registry in
+                registeredClocks.withUnsafeBufferPointer { clocks in
+                    as_graph_open_host_with_clock_domains_v1(
+                        chars, manifest.utf8.count, registry.baseAddress, registry.count, deadlineNS,
+                        clocks.baseAddress, clocks.count, &result)
+                }
             }
         }
         guard status == 0, let result else { throw Failure(status: status) }

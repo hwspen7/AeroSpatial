@@ -106,7 +106,10 @@ endif()
 
 target_include_directories(aerospatial_native PUBLIC
     "$<BUILD_INTERFACE:${NATIVE_ROOT}/Engine>")
-aerospatial_add_tool(aerospatial-engine engine_demo.cpp)
+option(AEROSPATIAL_BUILD_ENGINE_DEMO "Build the standalone host demonstration" ON)
+if(AEROSPATIAL_BUILD_ENGINE_DEMO OR BUILD_TESTING)
+    aerospatial_add_tool(aerospatial-engine engine_demo.cpp)
+endif()
 set_target_properties(aerospatial_native PROPERTIES EXPORT_NAME Engine)
 install(TARGETS aerospatial_native EXPORT AeroSpatialTargets ARCHIVE DESTINATION lib)
 install(DIRECTORY include/ DESTINATION include)

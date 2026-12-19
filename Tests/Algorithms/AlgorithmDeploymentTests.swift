@@ -1,5 +1,6 @@
 import XCTest
 @testable import AeroSpatialCore
+@testable import AeroSpatialObservation
 
 final class AlgorithmDeploymentTests: XCTestCase {
     private func algorithm(inputs: [SpatialStream], hardware: Bool = false) -> AlgorithmManifest {

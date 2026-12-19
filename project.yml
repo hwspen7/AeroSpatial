@@ -31,6 +31,7 @@ targets:
         CODE_SIGN_STYLE: Automatic
     dependencies:
       - package: AeroSpatialCore
+        product: AeroSpatialCore
   AeroSpatialTests:
     type: bundle.unit-test
     platform: iOS
@@ -42,6 +43,7 @@ targets:
     dependencies:
       - target: AeroSpatial
       - package: AeroSpatialCore
+        product: AeroSpatialCore
 schemes:
   AeroSpatial:
     build:

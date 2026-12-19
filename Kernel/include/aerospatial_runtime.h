@@ -77,7 +77,11 @@ enum {
     AS_CLOCK_ACCEPTED = 0, AS_CLOCK_INVALID = 1, AS_CLOCK_REGRESSION = 2,
     AS_CLOCK_STALE = 3, AS_CLOCK_UNCERTAIN = 4, AS_CLOCK_JUMP = 5
 };
-enum { AS_CLOCK_AIRPODS = 1, AS_CLOCK_IPHONE = 2, AS_CLOCK_AIRCRAFT = 3 };
+/* Reserved compatibility IDs; the registered IDs of new sources are host-owned. */
+enum { AS_CLOCK_COMPAT_OBSERVATION = 1, AS_CLOCK_COMPAT_REFERENCE = 2,
+       AS_CLOCK_COMPAT_TELEMETRY = 3 };
+enum { AS_CLOCK_AIRPODS = AS_CLOCK_COMPAT_OBSERVATION, AS_CLOCK_IPHONE = AS_CLOCK_COMPAT_REFERENCE,
+       AS_CLOCK_AIRCRAFT = AS_CLOCK_COMPAT_TELEMETRY };
 /* A bounded host registry: three built-in aliases plus additional nonzero
    IDs, for up to 64 distinct clocks (one per supported graph source). */
 #define AS_CLOCK_DOMAIN_CAPACITY 64u

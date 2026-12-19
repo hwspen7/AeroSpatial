@@ -385,7 +385,7 @@ bool Engine::start() {
             auto& d = pair.second;
             d.clock.reset(as_clock_quality_create(s.limits.max_age_ns,s.limits.uncertainty_ns,s.limits.jump_ns));
             if (!d.clock) throw std::bad_alloc();
-            if (d.device.domain > AS_CLOCK_AIRCRAFT &&
+            if (d.device.domain > AS_CLOCK_COMPAT_TELEMETRY &&
                 !as_clock_quality_register(d.clock.get(),d.device.domain))
                 throw std::runtime_error("device clock registration");
             s.opened.push_back(pair.first);

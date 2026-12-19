@@ -69,6 +69,21 @@ final class SessionPrivacyExportTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: output.path))
     }
 
+    func testHostSelectsNamedSchemaInsteadOfObservationFields() throws {
+        let (root, source, output) = try setup()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try write([SessionRecord(uptime: 2, kind: "range", source: "local",
+                                 fields: ["confidence": 0.8, "yaw": 6, "location": 21],
+                                 note: "private", schemaVersion: 1, sessionId: "original", sequence: 0)],
+                  to: source)
+        XCTAssertThrowsError(try SessionRedaction.Schema(name: "bad name", permittedFields: ["confidence"]))
+        let schema = try SessionRedaction.Schema(name: "indoor-samples", permittedFields: ["confidence"])
+        XCTAssertEqual(try SessionRedaction.prepare(source: source, destination: output, schema: schema), 1)
+        let sanitized = try SessionReplay.decodeJSONL(Data(contentsOf: output))
+        XCTAssertEqual(sanitized.first?.fields, ["confidence": 0.8])
+        XCTAssertNil(sanitized.first?.note)
+    }
+
     func testEmptyAndOversizedSessionsRejected() throws {
         let (root, source, output) = try setup()
         defer { try? FileManager.default.removeItem(at: root) }

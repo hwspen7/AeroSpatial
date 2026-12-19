@@ -1,5 +1,6 @@
 import Foundation
-import AeroSpatialCore
+import AeroSpatialPortableCore
+import AeroSpatialDemo
 
 let args = Array(CommandLine.arguments.dropFirst())
 let dropout = args.count == 4 ? Int(args[3]) : nil

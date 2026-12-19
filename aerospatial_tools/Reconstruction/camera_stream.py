@@ -24,6 +24,7 @@ from aerospatial_tools.Transport.inertial_clock import (check_restored_inertial_
                                                         verify_inertial_batch)
 from aerospatial_tools.process_memory import (RSS_SCOPES, ResidentMemoryGuard, budget_allocation,
                                               check_host_budgets, resident_memory_guard)
+from aerospatial_tools.Observation.capture_mount import RIGID_BODY_MOUNT, rigid_body_mount
 from aerospatial_tools.incremental_vio import CalibratedFrame, IncrementalVIO, StereoObservation
 from aerospatial_tools.Validation.sensor_modes import (SensorModeError, infer_input_mode,
                                                         match_mode, require_mode)
@@ -120,7 +121,7 @@ def _open_segment(path, *, checkpoint=False, require_exposure_proof=False, proof
     with _archive(path,(INITIAL_FIELDS | extra,STEREO_INITIAL | extra),sensor_mode=sensor_mode,
                   anchor_with_expected_imu=True) as data:
         if (str(data['clock_domain']) != 'host-monotonic'
-                or str(data['imu_mount']) not in ('aircraft-body', 'rig-body')):
+                or rigid_body_mount(data['imu_mount']) != RIGID_BODY_MOUNT):
             raise ValueError('requires mapped exposure times and rigidly mounted IMU')
         version = np.asarray(data['calibration'])
         if version.shape or version.dtype.kind != 'U' or not str(version).strip():
@@ -148,7 +149,7 @@ def _checkpoint(estimator, calibration):
     f = estimator._anchor
     fields = dict(receipt_ns=[f.receipt_ns], exposure_ns=[f.exposure_ns], uncertainty_ns=[f.uncertainty_ns],
                   luma=f.image[None], body_from_camera=f.body_from_camera[None], calibration=calibration,
-                  clock_domain='host-monotonic', imu_mount='rig-body', intrinsics=estimator._k,
+                  clock_domain='host-monotonic', imu_mount=RIGID_BODY_MOUNT, intrinsics=estimator._k,
                   enu_from_body0=estimator._body, velocity0=estimator._velocity, bias0=estimator._bias,
                   first_from_enu=estimator._first_from_enu, max_features=estimator._max_features)
     if f.stereo is None:
