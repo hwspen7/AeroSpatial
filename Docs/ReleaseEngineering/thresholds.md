@@ -779,3 +779,35 @@ controls too. Reuse the surveyed cross-rig residual ceiling of 20 mm,
 256-point geometric work budget. Admission requires the maximum
 residual of each group inside the caller's declared budget, never wider
 than the existing 20 mm survey ceiling. No validation point is refit.
+
+## Optional physical observation calibration
+
+The optional measurement path has no implicit sensor noise or latency defaults.
+GNSS antenna position and velocity in surveyed local ENU use a calibrated
+joint covariance in metre and metre-per-second units. A complete fix retains
+position–velocity cross terms. For a position measured a duration \(d\) before
+the estimate, the kinematic Jacobian is \([I,-dI]\). Timing uncertainty is
+projected onto the velocity vector and its posterior covariance; a declared
+RMS acceleration or turn rate spreads a delayed velocity or heading update.
+Use the existing three predictive standard deviations per reported axis and
+the existing 500 ms age, not a wider raw-measurement gate. Retain the existing
+160-measurement transaction bound and deadline units. Sensor clocks must be
+mapped to the same host clock by the caller, or observations use receipt minus
+the calibrated transport delay. No estimator assigns a device timestamp.
+
+Convert locally calibrated pressure using the hydrostatic ideal-gas equation
+\(z=z_0+(R_d T/g)\log(p_0/p)\). Use dry-air specific gas constant
+\(R_d=287.05\) J/(kg K) from the NOAA standard-atmosphere gas constant and
+molar mass and existing standard gravity \(g=9.80665\) m/s². The host declares
+mean layer temperature, reference pressure, reference ENU height, and their
+uncertainties. First-order propagation includes pressure, reference pressure,
+temperature and datum uncertainty. This local model makes no assumption
+about weather, sea level, or geopotential outside a calibrated layer.
+
+Magnetic observations report tilt-compensated clockwise bearing from magnetic
+north. Add east-positive declination to obtain true bearing, and convert to
+counterclockwise ENU yaw as \(\pi/2 - \text{bearing}\). The declared sensor and
+declination variances add when independent; delayed headings also retain
+process and declared turn-rate timing variance. Synthetic inputs invert
+these physical relationships at exactly known sample times rather than
+fitting thresholds to estimator output.
