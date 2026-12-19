@@ -12,6 +12,11 @@ on:
       - 'aerospatial_tools/**'
   workflow_dispatch:
     inputs:
+      sign_bundles:
+        description: 'Attest exact candidate packages without creating any release or tag'
+        required: false
+        type: boolean
+        default: false
       old_tag:
         description: Published legacy SDK tag (leave empty for packaging)
         required: false
@@ -82,8 +87,10 @@ jobs:
         with:
           python-version: '3.10'
       - name: Exercise release tools using the minimum Python minor
-        run: python -m unittest ToolkitTests.Storage.test_release_python_floor -v
+        run: python -m unittest ToolkitTests.Packaging.test_release_python_floor -v
       - name: Build SDK assets and test the exact release bundles
+        env:
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
@@ -197,4 +204,69 @@ jobs:
         with:
           name: sdk-target-support-${{ env.CANDIDATE_REVISION }}
           path: target-support-receipt.json
+          if-no-files-found: error
+
+  sign-evidence:
+    name: Sign verified SDK packages
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.sign_bundles && github.repository == 'hwspen7/AeroSpatial' && github.ref == 'refs/heads/refactor/organized-source-layout' }}
+    needs: support-contract
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    env:
+      BASELINE_REVISION: a0929f934da5e2a516437254f87556d68eeb62e2
+      CANDIDATE_REVISION: ${{ github.sha }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.CANDIDATE_REVISION }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: sdk-release-evidence-*
+          path: evidence
+      - name: Check subjects and platform evidence before signing
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_REVISION"
+          python -m aerospatial_tools.Validation.audit_gate supported-targets evidence \
+            --legacy-revision "$BASELINE_REVISION" --current-revision "$CANDIDATE_REVISION"
+      - name: Issue GitHub provenance attestation
+        id: attestation
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-path: |
+            evidence/*/old/sdk-*.tar.gz
+            evidence/*/old/sdk-*.json
+            evidence/*/new/sdk-*.tar.gz
+            evidence/*/new/sdk-*.json
+      - name: Verify signature trust and rejection cases
+        env:
+          BUNDLE: ${{ steps.attestation.outputs.bundle-path }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p signed/{old,new}
+          for role in old new; do
+            for archive in evidence/*/"$role"/sdk-*.tar.gz; do
+              basename="$(basename "$archive" .tar.gz)"
+              cp "$BUNDLE" "signed/$role/$basename.sigstore.json"
+            done
+          done
+          gh attestation trusted-root > "$RUNNER_TEMP/trusted-root.jsonl"
+          python -m aerospatial_tools.Validation.audit_gate signed-release evidence signed \
+            --legacy-revision "$BASELINE_REVISION" --current-revision "$CANDIDATE_REVISION" \
+            --trusted-root "$RUNNER_TEMP/trusted-root.jsonl" | tee signed/signature-verification.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdk-signed-release-evidence-${{ env.CANDIDATE_REVISION }}
+          path: signed
           if-no-files-found: error

@@ -55,6 +55,12 @@ def main(argv=None):
     targets.add_argument("evidence", type=Path)
     targets.add_argument("--legacy-revision", required=True)
     targets.add_argument("--current-revision", required=True)
+    signed = commands.add_parser("signed-release", help="Verify every pinned SDK archive and manifest signature")
+    signed.add_argument("evidence", type=Path)
+    signed.add_argument("bundles", type=Path)
+    signed.add_argument("--legacy-revision", required=True)
+    signed.add_argument("--current-revision", required=True)
+    signed.add_argument("--trusted-root", type=Path, required=True)
     minimum = commands.add_parser("minimum-macos-loader", help="Load both SDK generations on the declared oldest OS")
     minimum.add_argument("old_assets", type=Path)
     minimum.add_argument("new_assets", type=Path)
@@ -92,6 +98,15 @@ def main(argv=None):
             print("Required native clock tests were not all executed", file=sys.stderr)
             return 1
         print(json.dumps(dict(passed=True, executed=4, contract="host-clock-domains"), sort_keys=True))
+        return 0
+    if args.command == "signed-release":
+        from aerospatial_tools.Validation.sdk_release_signatures import verify_release_signatures
+        try:
+            receipt = verify_release_signatures(
+                args.evidence, args.bundles, args.legacy_revision, args.current_revision, trusted_root=args.trusted_root)
+        except (ValueError, KeyError, OSError, TypeError, subprocess.SubprocessError, tarfile.TarError) as error:
+            parser.exit(1, f"SDK signed release failed: {error}\n")
+        print(json.dumps(receipt, sort_keys=True))
         return 0
     if args.command == "supported-targets":
         from aerospatial_tools.Validation.sdk_supported_targets import verify_matrix
