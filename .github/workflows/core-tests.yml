@@ -125,6 +125,16 @@ jobs:
         run: |
           python -m pip install --require-hashes --only-binary=:all: -r Scripts/Dependencies/runtime.lock
           python -m pip install --no-deps --no-build-isolation -e .
+      - name: Require a real H264 test codec on Linux
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v ffmpeg || ! command -v ffprobe; then
+            sudo apt-get update -qq
+            sudo apt-get install -y ffmpeg
+          fi
+          ffmpeg -hide_banner -encoders | grep -E '[[:space:]]libx264[[:space:]]'
+          ffprobe -version
       - name: Unit and cross-language tests
         env:
           PYTHONPATH: .
@@ -218,6 +228,23 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.11'
+      - name: Require a real H264 test codec on Windows
+        shell: pwsh
+        run: |
+          if (!(Get-Command ffmpeg -ErrorAction SilentlyContinue) -or
+              !(Get-Command ffprobe -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg --version=7.1.1 --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $codecPath = Join-Path $env:ChocolateyInstall "bin"
+            $env:PATH = "$codecPath;$env:PATH"
+            Add-Content -Path $env:GITHUB_PATH -Value $codecPath
+          }
+          $encoders = (& ffmpeg -hide_banner -encoders | Out-String)
+          if ($LASTEXITCODE -ne 0 -or $encoders -notmatch '\blibx264\b') {
+            throw "A real libx264 encoder is required for aerial qualification"
+          }
+          ffprobe -version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Exercise the published Windows regression entry from a clean virtual environment
         run: |
           python -m venv "$env:RUNNER_TEMP/documented-regression"
@@ -681,6 +708,19 @@ jobs:
         run: python -m aerospatial_tools.Validation.audit_gate documented-offline-demo
       - name: Verify documented editable installation and console help
         run: python -m aerospatial_tools.Validation.audit_gate documented-editable-install
+      - name: Require a real H264 test codec on macOS
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v ffmpeg || ! command -v ffprobe; then
+            brew install ffmpeg@8
+            codec_bin="$(brew --prefix ffmpeg@8)/bin"
+            echo "$codec_bin" >> "$GITHUB_PATH"
+            export PATH="$codec_bin:$PATH"
+          fi
+          ffmpeg -hide_banner -encoders | grep -E '[[:space:]]libx264[[:space:]]'
+          ffprobe -version
       - name: Execute the published POSIX regression entry from a clean virtual environment
         if: runner.os == 'macOS'
         shell: bash
