@@ -110,7 +110,7 @@ class ConsumerFusion:
             raise ValueError("invalid estimate clock or orientation")
         self.model = ObservationModel() if model is None else model
         if raw_model is not None:
-            from .raw_measurements import RawObservationModel
+            from aerospatial_tools.HostIO.raw_measurements import RawObservationModel
             if not isinstance(raw_model, RawObservationModel):
                 raise ValueError("expected calibrated physical observation model")
         self._raw_model = raw_model
@@ -241,7 +241,7 @@ class ConsumerFusion:
 
     def observe_raw(self, sample, at_ns, *, deadline_ns=None):
         """Fuse calibrated physical sensors without inventing a device timestamp."""
-        from .raw_measurements import StaleMeasurement, measurement_kind, raw_measurement_system
+        from aerospatial_tools.HostIO.raw_measurements import StaleMeasurement, measurement_kind, raw_measurement_system
 
         pose = self.snapshot(at_ns)
         if self._raw_deadline(deadline_ns):

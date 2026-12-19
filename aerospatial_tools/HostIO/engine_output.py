@@ -9,8 +9,8 @@ import math
 import numpy as np
 
 from aerospatial_tools.bus_events import MAX_LINE
-from .consumer_camera import PassiveCameraEngine
-from .consumer_fusion import CAPACITY, MAX_AGE_NS, _clock
+from aerospatial_tools.Observation.consumer_camera import PassiveCameraEngine
+from aerospatial_tools.Observation.consumer_fusion import CAPACITY, MAX_AGE_NS, _clock
 
 _COMPONENTS = ("east_m", "north_m", "up_m", "east_mps", "north_mps", "up_mps", "heading_rad")
 _SIZE = len(_COMPONENTS)
@@ -241,7 +241,7 @@ class PassiveOutputSession:
 
     def raw_observation(self, value, now_ns, *, deadline_ns=None):
         """Pass optional generic inputs through the same estimator and output clock."""
-        from .raw_measurements import measurement_kind
+        from aerospatial_tools.HostIO.raw_measurements import measurement_kind
         accepted = self._engine.fusion.observe_raw(value, now_ns, deadline_ns=deadline_ns)
         if accepted.used:
             kind = measurement_kind(value)

@@ -1,7 +1,7 @@
 # Passive pose stream and metric map interchange
 
 The Python host entry point is
-`aerospatial_tools.Observation.engine_output.PassiveOutputSession`. It wraps
+`aerospatial_tools.HostIO.engine_output.PassiveOutputSession`. It wraps
 the same passive observation and camera engine used by existing clients.
 Enroll the camera intrinsics, a local metric frame, the mount, and the
 source epoch before use. Feed fused position/velocity/heading with
@@ -39,7 +39,7 @@ estimator. It reports:
   covariance in the declared seven-state order. It does not assert full
   attitude or an exposure timestamp.
 
-Use `aerospatial_tools.Mapping.map_exchange.export_metric_map` to write
+Use `aerospatial_tools.HostIO.map_exchange.export_metric_map` to write
 one committed `GlobalLoopMap` revision to a new path and
 `load_metric_map` to check it before use. The JSON envelope contains
 `payload` and the SHA-256 of the canonical payload. SHA-256 detects

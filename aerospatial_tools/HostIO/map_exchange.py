@@ -104,7 +104,7 @@ def _survey(value, coordinates):
             raise ValueError("invalid map survey origin")
     if abs(origin["latitude_deg"]) > 90 or abs(origin["longitude_deg"]) > 180:
         raise ValueError("invalid map survey origin")
-    from aerospatial_tools.Geometry.site_geodesy import GeodeticPoint, _SURVEY_ERROR_LIMIT_M
+    from aerospatial_tools.HostIO.site_geodesy import GeodeticPoint, _SURVEY_ERROR_LIMIT_M
     point = GeodeticPoint(origin["latitude_deg"], origin["longitude_deg"], origin["reported_height_m"],
                           vertical_datum=origin["vertical_datum"], vertical_reference=origin["vertical_reference"],
                           geoid_undulation_m=origin["geoid_undulation_m"])
@@ -179,7 +179,7 @@ def map_snapshot_record(map_store, *, frame_id=None, source_frame_id=None, origi
         raise ValueError("choose one metric map alignment")
     survey = None
     if alignment is not None:
-        from aerospatial_tools.Geometry.site_geodesy import SiteAlignment
+        from aerospatial_tools.HostIO.site_geodesy import SiteAlignment
         if not isinstance(alignment, SiteAlignment):
             raise ValueError("expected a validated site alignment")
         survey = alignment.metadata()

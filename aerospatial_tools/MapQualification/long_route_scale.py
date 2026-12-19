@@ -25,7 +25,7 @@ from .large_map_scale import MAX_MAP_ERROR_M, MAX_MERGE_NS, MAX_RSS, digest, pea
 
 MAX_REOPEN_NS = 1_000_000_000
 MAX_COMMIT_NS = MAX_REOPEN_NS
-MAX_COMMIT_P99_NS = 150_000_000
+MAX_COMMIT_TAIL_NS = 150_000_000
 WORKER_TIMEOUT_SECONDS = 90
 POINTS_PER_STATION = 32
 ARCHIVE_SHA256 = "0cf5d44baf7aac5d6d705dfb6c5abdd097139bc95aa252dc0c00c66d479ebfc2"
@@ -187,7 +187,7 @@ def _incremental(root):
     p99 = delays[(99 * len(delays) + 99) // 100 - 1]
     return dict(elapsed_ns=elapsed, commit_max_ns=delays[-1], commit_p99_ns=p99,
                 committed_observations=len(delays), refusals=refusals,
-                passed=p99 <= MAX_COMMIT_P99_NS and delays[-1] <= MAX_COMMIT_NS)
+                passed=p99 <= MAX_COMMIT_TAIL_NS and delays[-1] <= MAX_COMMIT_NS)
 
 
 def _merge(root):
@@ -362,7 +362,7 @@ def run_route(archive=None):
     if phases["merge"]["snapshot"] != phases["reopen"]["snapshot"]:
         raise ValueError("reopened catalog did not retain the acknowledged merge")
     return dict(passed=True, source=source, phases=phases,
-                limits=dict(peak_rss_bytes=MAX_RSS, commit_p99_ns=MAX_COMMIT_P99_NS,
+                limits=dict(peak_rss_bytes=MAX_RSS, commit_p99_ns=MAX_COMMIT_TAIL_NS,
                             commit_max_ns=MAX_COMMIT_NS, reopen_ns=MAX_REOPEN_NS,
                             merge_ns=MAX_MERGE_NS, map_error_m=MAX_MAP_ERROR_M))
 

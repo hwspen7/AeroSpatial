@@ -77,3 +77,57 @@ verified metric closure. The trajectory, landmarks and accepted evidence
 share a durable generation. A later independently verified contradiction
 can revoke the specific closure without dropping subsequent observations.
 Keep input video and location records private.
+
+## Optional surveyed site and independent sensor replay
+
+The passive recording commands accept an opt-in `site` configuration with
+a `frame_id` and `origin`. The origin is WGS 84 latitude and longitude,
+with height in metres and an explicit `vertical_datum`. For orthometric
+heights include `vertical_reference` and the measured
+`geoid_undulation_m`; the conversion uses ellipsoidal height equal to
+orthometric height plus that undulation. Never mix different vertical
+datums without the applicable conversion.
+
+A `geodetic` callback record has `epoch`, `sequence`, `receipt_ns` and
+`position`. That position supplies `latitude_deg` and `longitude_deg`.
+It may also supply `height_m` with explicit `vertical_datum` and the same
+orthometric metadata rules. An absent height updates horizontal ENU only.
+Optional `heading_rad` and `velocity_mps` remain in the local ENU convention.
+Setting `pose_output_frame` to the declared site frame adds validated
+`pose_output` records alongside the original frame output. The recorded
+callback clock is retained. Replay processing latency includes decode
+and engine output work in the explicitly projected replay clock, never
+sensor-to-host latency or a hardware exposure timestamp.
+
+The raw observation contract is opt-in for hosts with independent sensors.
+Only configure `raw_observation_model` when the host can provide the
+calibrated noise and delay terms. A raw record declares `epoch`,
+`sequence`, and `receipt_ns` plus the fields below:
+
+| Record | Measurement | Optional host-mapped acquisition time |
+| --- | --- | --- |
+| `raw-gnss` | `position_m` in local ENU, or `geodetic_position` with declared height and datum; optional `velocity_mps` in ENU | `position_ns`, `velocity_ns` |
+| `raw-pressure` | `pressure_pa` with a surveyed pressure/height reference and atmospheric calibration | `measurement_ns` |
+| `raw-magnetic` | `bearing_rad` clockwise from magnetic north, with calibrated declination | `measurement_ns` |
+
+A velocity-only GNSS record is permitted. The clock must already have been
+mapped onto the declared host clock; absent acquisition stamps remain
+explicitly model-inferred. Consumer DJI SDK capture does not supply these
+raw inputs. Keep that path on the fused telemetry model and do not relabel
+a fused fix as a raw observation. If the host combines observation models,
+independence must be explicitly justified and declared.
+
+Seal and replay a complete passive recording:
+
+```sh
+python -m aerospatial_tools.Observation.consumer_recording capture \
+  --events events.ndjson --video recording.264 --manifest manifest.json < capture.ndjson
+python -m aerospatial_tools.Observation.consumer_recording qualify \
+  --config session.json --events events.ndjson --video recording.264 \
+  --manifest manifest.json --output poses.ndjson
+```
+
+Use the [metric map export contract](../Transport/PASSIVE_OUTPUT.md)
+to publish a committed map revision with its surveyed alignment and
+held-out residual. A recorded replay, synthetic sensor injection, or
+device SDK compilation does not attest a physical flight.

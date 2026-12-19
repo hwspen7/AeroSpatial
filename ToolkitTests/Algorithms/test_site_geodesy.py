@@ -3,7 +3,7 @@
 import math
 from unittest import TestCase
 
-from aerospatial_tools.Geometry.site_geodesy import (
+from aerospatial_tools.HostIO.site_geodesy import (
     GeodeticPoint, LocalSite, SurveyControl, align_map_to_site,
 )
 

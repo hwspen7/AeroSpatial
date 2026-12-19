@@ -9,16 +9,23 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+from time import monotonic_ns
 
 from aerospatial_tools.video_source import VideoFileSource
 from aerospatial_tools.bus_events import MAX_LINE
-from aerospatial_tools.Geometry.site_geodesy import GeodeticPoint, LocalSite
+from aerospatial_tools.HostIO.site_geodesy import GeodeticPoint, LocalSite
 from .consumer_camera import PassiveCameraEngine
 from .consumer_fusion import ConsumerFusion, ObservationModel, SECOND, Telemetry, _clock, _real
 from .moving_mount import MovingMount
 
 _FIELDS = {
     "telemetry": ({"epoch", "sequence", "receipt_ns"}, {"horizontal_m", "altitude_m", "heading_rad", "velocity_mps"}),
+    "geodetic": ({"epoch", "sequence", "receipt_ns", "position"}, {"heading_rad", "velocity_mps"}),
+    "raw-gnss": ({"epoch", "sequence", "receipt_ns"},
+                 {"position_m", "velocity_mps", "position_ns", "velocity_ns", "geodetic_position"}),
+    "raw-pressure": ({"epoch", "sequence", "receipt_ns", "pressure_pa"}, {"measurement_ns"}),
+    "raw-magnetic": ({"epoch", "sequence", "receipt_ns", "bearing_rad"}, {"measurement_ns"}),
+
     "mount": ({"epoch", "receipt_ns", "angles_rad"}, set()),
     "frame": ({"index", "receipt_ns"}, set()),
     "disconnect": ({"epoch", "receipt_ns"}, set()),
@@ -185,6 +192,99 @@ def capture_manifest(source, events_path, video):
     return manifest
 
 
+class _ReplayPublicationClock:
+    """Project measured replay work into the capture's immutable host domain."""
+
+    def __init__(self):
+        self._anchor = None
+        self._last = 0
+
+    def start(self, capture_arrival_ns):
+        self._anchor = capture_arrival_ns, monotonic_ns()
+
+    def __call__(self):
+        if self._anchor is None:
+            raise ValueError("replay publication clock has not been anchored")
+        capture, started = self._anchor
+        stamp = max(self._last, capture+(monotonic_ns()-started))
+        if not _clock(stamp):
+            raise ValueError("replay processing time overflows the capture clock")
+        self._last = stamp
+        return stamp
+
+
+def _site_from_config(value):
+    from aerospatial_tools.HostIO import site_geodesy
+    if not isinstance(value, dict) or set(value) != {"origin", "frame_id"}:
+        raise ValueError("expected a named geodetic site origin")
+    origin = value["origin"]
+    if not isinstance(origin, dict) or "vertical_datum" not in origin:
+        raise ValueError("site origin requires an explicit vertical datum")
+    return site_geodesy.LocalSite(site_geodesy.GeodeticPoint(**origin), value["frame_id"])
+
+
+def _site_vector(site, position):
+    from aerospatial_tools.HostIO.site_geodesy import GeodeticPoint
+    if site is None:
+        raise ValueError("geodetic record requires a declared site")
+    if not isinstance(position, dict):
+        raise ValueError("expected geodetic position object")
+    if "height_m" in position:
+        if "vertical_datum" not in position:
+            raise ValueError("geodetic height requires an explicit vertical datum")
+        return site.to_enu(GeodeticPoint(**position))
+    required = {"latitude_deg", "longitude_deg"}
+    if not required <= position.keys() <= required | {"horizontal_datum"} or (
+            position.get("horizontal_datum", "WGS84") != "WGS84"):
+        raise ValueError("horizontal-only record requires WGS84 latitude and longitude")
+    return (*site.horizontal_enu(position["latitude_deg"], position["longitude_deg"]), None)
+
+
+def _raw_model(settings):
+    from aerospatial_tools.HostIO.raw_measurements import (
+        BarometerModel, DelayModel, GnssModel, MagnetometerModel, RawObservationModel,
+    )
+
+    def delays(params, *names):
+        if not isinstance(params, dict):
+            raise ValueError("raw observation model channel must be an object")
+        return {name: DelayModel(**value) if name in names else value for name, value in params.items()}
+
+    if not isinstance(settings, dict) or not set(settings) <= {
+            "gnss", "barometer", "magnetometer", "fused_inputs_independent"}:
+        raise ValueError("invalid raw observation model")
+    args = {}
+    for name, constructor, keys in (
+        ("gnss", GnssModel, ("position_delay", "velocity_delay")),
+        ("barometer", BarometerModel, ("delay",)),
+        ("magnetometer", MagnetometerModel, ("delay",)),
+    ):
+        if name in settings:
+            args[name] = constructor(**delays(settings[name], *keys))
+    if "fused_inputs_independent" in settings:
+        args["fused_inputs_independent"] = settings["fused_inputs_independent"]
+    return RawObservationModel(**args)
+
+
+def _raw_sample(kind, row, site):
+    from aerospatial_tools.HostIO.raw_measurements import GnssFix, MagneticHeading, PressureObservation
+    if kind == "raw-gnss":
+        row = row.copy()
+        if "geodetic_position" in row:
+            if "position_m" in row:
+                raise ValueError("raw GNSS position cannot be supplied in two frames")
+            position = _site_vector(site, row.pop("geodetic_position"))
+            if position[2] is None:
+                raise ValueError("raw three-axis GNSS position requires a declared height")
+            row["position_m"] = tuple(position)
+        if "position_m" not in row and "velocity_mps" not in row:
+            raise ValueError("raw GNSS update has no observation")
+        return GnssFix(**row)
+    if kind == "raw-pressure":
+        return PressureObservation(**row)
+    return MagneticHeading(**row)
+
+
 def qualify(config, events, video, output, manifest):
     if (_digest(Path(events)) != manifest.get("events_sha256")
             or _digest(Path(video)) != manifest.get("video_sha256")):
@@ -193,7 +293,11 @@ def qualify(config, events, video, output, manifest):
         cfg = _parse(file.read(MAX_LINE+1))
     epoch = cfg["epoch"]
     model = ObservationModel(**cfg.get("observation_model", {}))
-    fusion = ConsumerFusion(cfg["first_receipt_ns"], epoch=epoch, model=model)
+    optional = {}
+    site = _site_from_config(cfg["site"]) if "site" in cfg else None
+    if "raw_observation_model" in cfg:
+        optional["raw_model"] = _raw_model(cfg["raw_observation_model"])
+    fusion = ConsumerFusion(cfg["first_receipt_ns"], epoch=epoch, model=model, **optional)
     mount = MovingMount(epoch=epoch, body_from_mount=cfg["body_from_mount"],
                         mount_from_camera=cfg["mount_from_camera"], fixed=cfg["fixed_mount"],
                         **cfg.get("mount_model", {}))
@@ -203,26 +307,69 @@ def qualify(config, events, video, output, manifest):
                                  **place_config)
     report = dict(frames=0, records=0, exposure_verified_frames=0, hardware_attested=False,
                   evidence_kind="passive-host-replay", dispositions={})
+    output_session = None
+    if "pose_output_frame" in cfg:
+        from aerospatial_tools.HostIO.engine_output import PassiveOutputSession
+        frame_id = cfg["pose_output_frame"]
+        if site is not None and frame_id != site.frame_id:
+            raise ValueError("pose frame identity differs from the declared site")
+        replay_clock = _ReplayPublicationClock()
+        output_session = PassiveOutputSession(engine, frame_id=frame_id, clock=replay_clock,
+                                               clock_domain="replay-projected-host")
+        report["pose_output_records"] = 0
+        report["pose_clock"] = "replay-projected-host"
+    if site is not None:
+        report["site_reference"] = site.metadata()
+
     frames = VideoFileSource(video).frames()
     try:
         with Path(events).open(encoding="utf-8") as source, _new_file(output) as out:
             for kind,row in _events(source):
                 if kind == "mount":
                     disposition = "mount-accepted" if mount.push(**row) else "mount-refused"
-                elif kind == "telemetry":
-                    disposition = engine.telemetry(Telemetry(**row), row["receipt_ns"]).reason
+                elif kind in ("telemetry", "geodetic"):
+                    if kind == "geodetic":
+                        row = row.copy()
+                        east, north, up = _site_vector(site, row.pop("position"))
+                        row["horizontal_m"] = (east, north)
+                        if up is not None:
+                            row["altitude_m"] = up
+                    telemetry = output_session.telemetry if output_session else engine.telemetry
+                    disposition = telemetry(Telemetry(**row), row["receipt_ns"]).reason
+                elif kind.startswith("raw-"):
+                    if "raw_model" not in optional:
+                        raise ValueError("raw record requires a declared observation model")
+                    sample = _raw_sample(kind, row, site)
+                    observe = output_session.raw_observation if output_session else fusion.observe_raw
+                    disposition = observe(sample, row["receipt_ns"]).reason
                 elif kind == "disconnect":
-                    engine.disconnect(row["epoch"], row["receipt_ns"])
+                    if output_session is None:
+                        engine.disconnect(row["epoch"], row["receipt_ns"])
+                    else:
+                        replay_clock.start(row["receipt_ns"])
+                        output_session.disconnect(row["epoch"], row["receipt_ns"])
+                        # The next frame carries the new epoch. Status records
+                        # are consumed on the same replay lane, never queued.
+                        output_session.drain()
                     disposition = "disconnected"
                 elif kind == "anchor":
                     engine.enroll_visual_anchor(row["world_from_camera"])
                     disposition = "anchor-enrolled"
                 else:
+                    if output_session is not None:
+                        replay_clock.start(row["receipt_ns"])
                     f = next(frames, None)
                     if not f or f.index != row["index"]:
                         raise ValueError("decoded video and callback frame receipts differ")
-                    observed = engine.frame(f.image, row["receipt_ns"])
-                    record = asdict(observed)
+                    if output_session is None:
+                        observed = engine.frame(f.image, row["receipt_ns"])
+                        record = asdict(observed)
+                    else:
+                        observed, emitted = output_session.frame_with_result(f.image, row["receipt_ns"])
+                        output_session.drain()
+                        record = asdict(observed)
+                        record["pose_output"] = _parse(emitted.to_bytes())
+                        report["pose_output_records"] += 1
                     if observed.place is None:
                         record.pop("place")
                     else:

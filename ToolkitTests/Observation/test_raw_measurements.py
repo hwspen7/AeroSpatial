@@ -9,7 +9,7 @@ from unittest.mock import patch
 import numpy as np
 
 from aerospatial_tools.Observation.consumer_fusion import CAPACITY, ConsumerFusion, Telemetry
-from aerospatial_tools.Observation.raw_measurements import (
+from aerospatial_tools.HostIO.raw_measurements import (
     BarometerModel, DelayModel, GnssFix, GnssModel, MagneticHeading, MagnetometerModel,
     PressureObservation, RawObservationModel,
 )

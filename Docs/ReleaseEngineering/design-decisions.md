@@ -798,3 +798,35 @@ checks fail closed. The cost is keeping the old API and two explicit,
 validated interchange shapes. Exercise real accepted observations, stale
 and disconnect paths, deadline and resource limits, corruption, and a
 durable map projected through a known rigid control.
+
+### Site and optional observation integration in recorded engine sessions
+
+The passive recorder already seals the decoded-video source and its callback
+frontier. A separate simulator-only reader would leave the actual host
+entry point unable to reproduce a geodetic or raw-sensor session. Changing
+every legacy row to a new output shape would break existing integrations.
+Use additive, opt-in site and raw sensor records with the same manifest
+and replay engine. A named site transforms geodetic telemetry before fusion;
+an optional pose stream records the resulting timing, uncertainty and quality
+without removing any legacy frame facts. Pass through independently measured
+raw-sensor records only when a host declares the corresponding estimator
+model. Verify ordinary H.264 module entry points with multiple inputs, exact
+replay and reproducible rejection; invalid input never makes a partial file
+visible. The consumer adapter still uses fused controller telemetry by
+default and does not require or invent raw sensors or exposure measurements.
+
+A stored host receipt belongs to the recording clock, not this replay
+machine's boot. An alternative would copy receipt as publication time and
+report every frame as zero latency. Instead, anchor the replay output clock
+to each original receipt and add the measured elapsed work on the replay
+machine's monotonic clock, constrained by prior publication. The explicit
+`replay-projected-host` domain identifies replay service latency; the
+original sensor-to-host arrival assessment and measured exposure evidence
+remain separate. A recording with a distinct boot epoch exercises the path.
+
+The host interchange interfaces share one bounded HostIO package. Scattering
+the added boundary types across already full implementation packages would
+violate the existing layout contract; relocating legacy modules to make room
+would risk import-identity regressions. The new modules moved before release.
+Existing canonical and flat compatibility imports for established modules
+remain unchanged.

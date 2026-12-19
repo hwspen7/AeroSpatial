@@ -7,7 +7,7 @@ import unittest
 
 import numpy as np
 
-from aerospatial_tools.Mapping.map_exchange import (
+from aerospatial_tools.HostIO.map_exchange import (
     export_metric_map, load_metric_map, map_snapshot_record,
 )
 from aerospatial_tools.Tracking.global_loop import GlobalLoopMap, LoopFrame
@@ -60,7 +60,7 @@ class MapExchangeTests(unittest.TestCase):
             self.assertFalse(target.exists())
 
     def test_over_budget_file_is_refused_before_parsing(self):
-        from aerospatial_tools.Mapping.map_exchange import MAX_MAP_BYTES
+        from aerospatial_tools.HostIO.map_exchange import MAX_MAP_BYTES
         with TemporaryDirectory() as d:
             target = Path(d, "oversize.json")
             with target.open("wb") as stream:
@@ -69,7 +69,7 @@ class MapExchangeTests(unittest.TestCase):
                 load_metric_map(target)
 
     def test_survey_backed_map_retains_explicit_datum_and_held_out_residual(self):
-        from aerospatial_tools.Geometry.site_geodesy import (
+        from aerospatial_tools.HostIO.site_geodesy import (
             GeodeticPoint, LocalSite, SurveyControl, align_map_to_site,
         )
 
@@ -94,3 +94,38 @@ class MapExchangeTests(unittest.TestCase):
             self.assertLess(coords["survey"]["holdout_max_m"], alignment.tolerance_m)
             with self.assertRaisesRegex(ValueError, "relabeled|relabelled"):
                 map_snapshot_record(store, frame_id="different-site", alignment=alignment)
+
+    def test_survey_map_preserves_enrolled_datum_and_rejects_rehashed_datum_error(self):
+        from hashlib import sha256
+
+        from aerospatial_tools.HostIO.site_geodesy import (
+            GeodeticPoint, LocalSite, SurveyControl, align_map_to_site,
+        )
+
+        site = LocalSite(GeodeticPoint(40., -83., 200., vertical_datum="orthometric",
+                                      vertical_reference="survey-benchmark", geoid_undulation_m=-30.),
+                         "surveyed-site")
+        shift = np.array([4., 5., 6.])
+        controls = [SurveyControl(str(i), point, site.from_enu(np.array(point)+shift))
+                    for i, point in enumerate(((0., 0., 0.), (2., 0., 0.), (0., 3., 0.),
+                                               (4., 5., 2.), (5., 7., 1.), (8., 5., 0.)))]
+        alignment = align_map_to_site(site, "local-map", controls[:3], controls[3:])
+        with TemporaryDirectory() as d, GlobalLoopMap(Path(d, "map.db"), "rig") as store:
+            store.append(LoopFrame("camera", 1, {"sample": (1, 2, 3)}), epoch=0, expected_revision=0)
+            target = Path(d, "map.json")
+            export_metric_map(store, target, alignment=alignment)
+            record = load_metric_map(target)
+            survey = record["coordinates"]["survey"]
+            self.assertEqual(survey["site"]["origin"]["vertical_datum"], "orthometric")
+            self.assertEqual(survey["site"]["origin"]["ellipsoidal_height_m"], 170.)
+            self.assertLess(survey["holdout_max_m"], .02)
+            np.testing.assert_allclose(record["landmarks"]["sample"], [5., 7., 9.], atol=.02, rtol=0)
+            envelope = json.loads(target.read_bytes())
+            origin = envelope["payload"]["coordinates"]["survey"]["site"]["origin"]
+            origin["ellipsoidal_height_m"] = 200.
+            canonical = json.dumps(envelope["payload"], ensure_ascii=True, sort_keys=True,
+                                   separators=(",", ":"), allow_nan=False).encode("ascii")
+            envelope["sha256"] = sha256(canonical).hexdigest()
+            target.write_text(json.dumps(envelope), encoding="ascii")
+            with self.assertRaisesRegex(ValueError, "survey height datum"):
+                load_metric_map(target)

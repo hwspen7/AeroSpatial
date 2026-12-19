@@ -7,7 +7,7 @@ import numpy as np
 
 from aerospatial_tools.Observation.consumer_camera import PassiveCameraEngine
 from aerospatial_tools.Observation.consumer_fusion import ConsumerFusion, Telemetry
-from aerospatial_tools.Observation.engine_output import PassiveOutputSession, PoseOutput
+from aerospatial_tools.HostIO.engine_output import PassiveOutputSession, PoseOutput
 from aerospatial_tools.Observation.moving_mount import MovingMount
 
 T = 10_000_000_000
@@ -106,7 +106,7 @@ class PoseOutputTests(unittest.TestCase):
         self.assertIsNotNone(report["tracking"]["quality"])
 
     def test_raw_position_clock_does_not_overwrite_camera_tracking_state(self):
-        from aerospatial_tools.Observation.raw_measurements import (
+        from aerospatial_tools.HostIO.raw_measurements import (
             DelayModel, GnssFix, GnssModel, RawObservationModel,
         )
 

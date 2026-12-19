@@ -5,7 +5,7 @@ import math
 
 import numpy as np
 
-from .consumer_fusion import MAX_AGE_NS, SECOND, _clock, _real, _vector, _wrap
+from aerospatial_tools.Observation.consumer_fusion import MAX_AGE_NS, SECOND, _clock, _real, _vector, _wrap
 
 _DRY_AIR_J_PER_KG_K = 287.05
 _STANDARD_GRAVITY_MPS_S = 9.80665
