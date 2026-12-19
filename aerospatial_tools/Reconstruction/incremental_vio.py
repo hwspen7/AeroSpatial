@@ -132,27 +132,38 @@ class IncrementalVIO:
         imu_ns, imu = inertial_samples([f.exposure_ns for f in batch], imu_ns, imu)
         # The tracking extension is not allowed to rewrite an accepted anchor,
         # even if it mutates its inputs before returning an invalid result.
-        uv = np.asarray(self._track([f.image.copy() for f in batch]), dtype=float)
-        if uv.ndim != 3 or uv.shape[0] != len(batch) or uv.shape[-1] != 2 or not np.isfinite(uv).all():
-            raise ValueError('invalid pixel tracks')
-        if uv.shape[1] > 256:
-            raise ValueError('too many pixel tracks')
-        h, w = batch[0].image.shape
-        x, y = np.rint(uv[0]).T
-        inside = (x >= 0) & (x < w) & (y >= 0) & (y < h)
-        uv = uv[:, inside]
-        x, y = x[inside].astype(int), y[inside].astype(int)
-        anchor = batch[0]
-        if anchor.stereo is None:
-            z = anchor.depth_m[y, x]
-        else:
-            z = feature_depth(anchor.image, anchor.stereo.right_image, uv[0],
-                              fx=self._k[0], baseline_m=self._baseline)
-        usable = _spread_tracks(uv[0], (z >= .05) & (z <= 100.), w, h, self._max_features)
-        if len(usable) < 12:
+        def metric_tracks(detector):
+            anchors=[f.image.copy() for f in batch]
+            uv=np.asarray(detector(anchors),dtype=float)
+            if uv.ndim!=3 or uv.shape[0]!=len(batch) or uv.shape[-1]!=2 or not np.isfinite(uv).all():
+                raise ValueError('invalid pixel tracks')
+            if uv.shape[1]>256:
+                raise ValueError('too many pixel tracks')
+            h,w=batch[0].image.shape
+            x,y=np.rint(uv[0]).T
+            inside=(x>=0)&(x<w)&(y>=0)&(y<h)
+            uv=uv[:,inside]
+            x,y=x[inside].astype(int),y[inside].astype(int)
+            anchor=batch[0]
+            if anchor.stereo is None:
+                z=anchor.depth_m[y,x]
+            else:
+                z=feature_depth(anchor.image,anchor.stereo.right_image,uv[0],
+                                fx=self._k[0],baseline_m=self._baseline)
+            usable=_spread_tracks(uv[0],(z>=.05)&(z<=100.),w,h,self._max_features)
+            return uv[:,usable],z[usable]
+
+        uv,z=metric_tracks(self._track)
+        if len(z)<12 and self._baseline is not None:
+            # The optional recovery only extends the built-in detector's
+            # candidate set; an application-provided tracker is not replaced.
+            from aerospatial_tools.camera_replay import spatial_reserve_tracks, tracks
+            if self._track is tracks:
+                uv,z=metric_tracks(spatial_reserve_tracks)
+        if len(z)<12:
             raise VisualTrackingLost('insufficient metric feature support')
         ext = np.array([f.body_from_camera for f in batch])
-        result = solve([f.exposure_ns for f in batch], uv[:, usable], z[usable], self._k, ext,
+        result = solve([f.exposure_ns for f in batch], uv, z, self._k, ext,
                        imu_ns, imu, self._body, self._velocity, self._bias,
                        uncertainty_ns=[f.uncertainty_ns for f in batch])
         poses = (self._first_from_enu @ result.bodies @ ext)[1:]

@@ -44,10 +44,56 @@ def read_clip(path, *, digest=None):
     return frames
 
 
+def _normalize_exposure(image, reference):
+    """Monotone 8-bit histogram transport; it cannot create local texture."""
+    current=np.bincount(image.ravel(),minlength=256).cumsum()/image.size
+    target=np.bincount(reference.ravel(),minlength=256).cumsum()/reference.size
+    lut=np.interp(current,target,np.arange(256)).round().astype(np.uint8)
+    return lut[image]
+
+
 def tracks(images):
+    """Try raw bidirectional LK first, then compensate photometric loss only."""
+    from aerospatial_tools.tracking_status import VisualTrackingLost
+    try:
+        return _track_brightness_constant(images)
+    except VisualTrackingLost:
+        anchor=images[0]
+        # Keep anchor pixel coordinates *and intensities* unchanged. The
+        # caller still uses the original images for calibrated stereo depth.
+        compensated=[anchor,*(_normalize_exposure(image,anchor) for image in images[1:])]
+        return _track_brightness_constant(compensated)
+
+
+def spatial_reserve_tracks(images):
+    """Allocate spare corners evenly over the established feature-spread grid."""
+    import cv2
+    anchor=images[0]
+    seeds=[]
+    for rows,x in _grid_slices(anchor.shape):
+        region=anchor[rows,x]
+        if not region.size:
+            continue
+        found=cv2.goodFeaturesToTrack(region,256//24,.02,6)
+        if found is not None:
+            found+=np.array([x.start,rows.start],dtype=np.float32)
+            seeds.append(found)
+    points=np.concatenate(seeds) if seeds else np.empty((0,1,2),dtype=np.float32)
+    return _track_brightness_constant(images,first=points)
+
+
+def _grid_slices(shape):
+    height,width=shape
+    for row in range(4):
+        for col in range(6):
+            yield slice(row*height//4,(row+1)*height//4),slice(col*width//6,(col+1)*width//6)
+
+
+def _track_brightness_constant(images, *, first=None):
     import cv2
     from aerospatial_tools.tracking_status import VisualTrackingLost
-    first = cv2.goodFeaturesToTrack(images[0],192,.02,6)
+    if first is None:
+        first = cv2.goodFeaturesToTrack(images[0],192,.02,6)
     if first is None or len(first) < 12:
         raise VisualTrackingLost('insufficient texture')
     points = [first]
