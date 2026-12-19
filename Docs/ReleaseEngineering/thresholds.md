@@ -138,3 +138,50 @@ be rejected after reconnect. A 1,200-byte payload leaves room for network
 headers within the IPv6 1,280-byte minimum link MTU; oversized datagrams
 are rejected, never partially decoded. These are transport-policy limits
 and fixture inputs, not benchmark measurements or WAN latency guarantees.
+
+## Native performance regression card
+
+The smoke gate qualifies the existing native queue and bus workloads, not
+device endurance or general hardware performance. Compare an independent
+build of commit `7e1c86670652ae451160eccad84fa3cef25c3c5a` (the accepted
+development head preceding this gate) and the candidate from fresh source
+using the same Release compiler, harness, inputs and fixed runner resource
+card. The baseline is independent of candidate code; changing the baseline
+is a separate reviewed performance policy decision.
+
+The runner card permits one logical CPU and 512 MiB of virtual address space
+per benchmark process. One CPU avoids rewarding concurrency for these
+serial hot paths. The address-space cap is the existing 512 MiB
+scene-qualification envelope; measured benchmark RSS must not exceed
+64 MiB, the [app's existing native bus envelope](../Architecture/MULTIMODAL_BUS.md).
+The harness requires kernel confirmation of both constraints. The four
+workloads are queue push/pop with 1 KiB, fast and indexed bus publication
+with 8 B, and fast bus publication with four copy readers at 1 KiB. These
+payload and reader settings preserve the existing Foundation smoke inputs.
+Each round warms up for one 1,024-operation bus ring, then measures 50,000
+operations at each workload (the approximate geometric midpoint of the
+prior CI sizes of 20,000 and 100,000, rounded up). Use five matched rounds
+(the existing published Python benchmark comparison convention); alternate
+candidate/baseline order to counter warmup bias. Report per-round throughput
+and nearest-rank p95/p99 wall latency plus peak resident and payload bytes.
+
+The documented 200 Hz inertial input yields a 5 ms sample interval. This
+smoke budget allocates only 5% of that interval (250 µs) to the slower tail
+of a queue/bus operation and requires throughput for 100 such source
+equivalents (20,000 operations/s). These are conservative internal regression
+floors, not measured capacity or promised device concurrency. A candidate
+must retain 80% of paired baseline throughput and its p95 and p99 must each
+be at most 150% of baseline or baseline plus 2.5 µs (1% of the absolute
+tail budget), whichever is greater. These headroom allowances tolerate
+scheduler and timer noise in microbenchmarks while flagging a sustained
+cost increase; the absolute limits always apply, even if a baseline
+regresses. Use the median of exactly five per-round observations for
+absolute and exactly five per-pair ratios for relative limits; reject
+errors, omitted samples and exceeded resource accounting in any round.
+
+Negative controls insert one 1 ms blocking interval every 16 operations
+(4× the absolute latency limit and over 1% of observations). This supplies
+a genuine degraded native workload, expected to violate both the throughput
+and tail thresholds on the fixed card without changing output correctness.
+The gate also deliberately rejects missing resource receipts, invalid
+measurements, unexpected resource use, command timeouts and failed builds.
