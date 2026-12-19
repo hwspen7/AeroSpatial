@@ -13,9 +13,9 @@ jobs:
   swift-core:
     name: Swift + C++ bridge
     runs-on: ubuntu-latest
-    container: swift:6.2
+    container: swift:6.2@sha256:0c3cb5ee1d26d362bed002529027e9eda5389bd67319a2bb0734ede78be6e122
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - name: Install Python for clock envelope interoperability
         run: |
           apt-get update -qq
@@ -60,10 +60,10 @@ jobs:
     name: C++ / Python / parity
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           fetch-depth: 0  # The native performance baseline is a pinned, independently built tree.
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.11'
       - name: Validate repository layout and build references
@@ -176,7 +176,7 @@ jobs:
     name: Native C++ Windows
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.11'
@@ -214,7 +214,7 @@ jobs:
     name: Native memory safety
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - name: Compile with AddressSanitizer and UndefinedBehaviorSanitizer
         run: |
           cmake -S Kernel -B build-sanitize -DCMAKE_BUILD_TYPE=Debug \
@@ -231,7 +231,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - name: Build C++ with Clang, AddressSanitizer and libFuzzer
         run: |
           cmake -S Kernel -B build-fuzz -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=OFF \
@@ -253,7 +253,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - name: Build instrumented concurrency tests
         run: |
           cmake -S Kernel -B build-tsan -DCMAKE_BUILD_TYPE=Debug \
@@ -274,7 +274,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - name: Build repeatable long-running resource tests
         run: |
           cmake -S Kernel -B build-soak -DCMAKE_BUILD_TYPE=Release \
@@ -292,8 +292,8 @@ jobs:
     name: Offline vision and encrypted export
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.11'
       - name: Install optional vision and privacy libraries
@@ -312,8 +312,8 @@ jobs:
     name: Spatial geometry, optimization and reproducibility
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.11'
       - name: Install optional mathematical estimation dependencies
@@ -442,8 +442,8 @@ jobs:
     name: Developer contracts and replay safety
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.11'
       - name: Install mapping and privacy dependencies for the required suite
@@ -467,8 +467,8 @@ jobs:
     name: Real inference, video evidence and privacy contracts
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.11'
       - name: Install tested offline vision dependencies
@@ -489,8 +489,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.11'
       - name: Install browser and map dependencies
@@ -518,10 +518,10 @@ jobs:
   ros2-local:
     name: ROS 2 reliable local pose delivery
     runs-on: ubuntu-latest
-    container: ros:jazzy-ros-base
+    container: ros:jazzy-ros-base@sha256:72ddfbf080e5aa3f12270626523dbfd8f38a2becb494ef19d40850196bf33adb
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - name: Exercise the installed ROS 2 middleware with an independent subscriber
         shell: bash
         env:
@@ -544,16 +544,16 @@ jobs:
       BASELINE_REVISION: a0929f934da5e2a516437254f87556d68eeb62e2
       CANDIDATE_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ env.CANDIDATE_REVISION }}
           persist-credentials: false
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ env.BASELINE_REVISION }}
           path: legacy-source
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.11'
       - name: Run the documented dependency-free replay with the host shell
@@ -614,7 +614,7 @@ jobs:
       - name: Reproduce dependency build and attach its exact component receipt
         run: python -m aerospatial_tools.Validation.audit_gate dependency-reproducibility --output "${{ runner.temp }}/sdk-validation-artifact/dependency-components.json"
       - name: Upload the re-tested SDK CI candidate, not a release
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: sdk-ci-${{ matrix.runner }}-${{ env.CANDIDATE_REVISION }}
           path: ${{ runner.temp }}/sdk-validation-artifact
