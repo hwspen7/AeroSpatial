@@ -110,7 +110,7 @@ class AuditGateTests(unittest.TestCase):
     def test_hosted_regression_checkouts_bind_the_exact_candidate(self):
         import re
 
-        for name, expected_checkouts in (("core-tests.yml", 15), ("ios-manual.yml", 1),
+        for name, expected_checkouts in (("core-tests.yml", 16), ("ios-manual.yml", 1),
                                          ("dji-sdk-compile.yml", 1)):
             with self.subTest(workflow=name):
                 workflow = (ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8")
