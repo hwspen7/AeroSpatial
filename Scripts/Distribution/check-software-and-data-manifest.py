@@ -200,7 +200,7 @@ def dependencies(library, target):
         values = re.findall(r'\(NEEDED\)[^\n]*\[(.*?)\]', output)
     elif target == 'windows-x86_64':
         pe = runpy.run_path(str(ROOT/'Scripts/Distribution/sdk-pe-contract.py'))
-        values = pe['Image'](library).imports()
+        values = [name.lower() for name in pe['Image'](library).imports()]
     elif target == 'darwin-arm64':
         output = run(['otool', '-L', str(library)])
         # For a dylib, otool's first indented line is its own install name.
@@ -214,7 +214,9 @@ def dependencies(library, target):
 def classify(inventory, target, imports):
     rules = inventory['platforms'][target]['import_rules']
     result = {}
-    for name in imports:
+    for spelling in imports:
+        name = spelling.lower() if target == 'windows-x86_64' else spelling
+        require(name not in result, 'duplicate dynamic dependency: ' + spelling)
         matches = [identity for identity, patterns in rules.items()
                    if any(re.fullmatch(pattern, name) for pattern in patterns)]
         require(len(matches) == 1, 'unregistered dynamic dependency: ' + name)

@@ -59,7 +59,7 @@ class OriginInventoryTests(unittest.TestCase):
         gate, inventory = self.load()
         self.assertEqual(gate.classify(inventory, 'linux-x86_64', ['libc.so.6', 'libgcc_s.so.1']),
                          {'libc.so.6': 'glibc', 'libgcc_s.so.1': 'gcc-loader-runtime'})
-        self.assertEqual(gate.classify(inventory, 'windows-x86_64', ['kernel32.dll', 'vcruntime140_1.dll']),
+        self.assertEqual(gate.classify(inventory, 'windows-x86_64', ['KERNEL32.dll', 'VCRUNTIME140_1.dll']),
                          {'kernel32.dll': 'win-system', 'vcruntime140_1.dll': 'vc-redist'})
         self.assertEqual(gate.classify(inventory, 'darwin-arm64', ['/usr/lib/libSystem.B.dylib']),
                          {'/usr/lib/libSystem.B.dylib': 'darwin-runtime'})
