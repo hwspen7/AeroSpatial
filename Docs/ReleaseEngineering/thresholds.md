@@ -856,3 +856,23 @@ one twentieth of the full acquisition frontier on each side of the split
 the full frontier in addition to the landmark windows' halo. This guarantees
 the existing minimum 10 percent overlap check for the smaller map without
 changing the matching or independent registration gates.
+
+### Passive output and metric map interchange
+
+Use the existing 160-entry observation capacity as the output stream
+default and ceiling, the existing 500 ms observation-age bound for freshness
+labels, and the existing 32,768-byte bus record bound for one encoded pose.
+Backpressure must never advance sequence or tracking state. Timing values
+are signed-clock-domain positive integer nanoseconds, encoded as decimal
+strings to preserve every bit in JavaScript consumers. Latencies are exact
+differences on the same caller-owned host clock, never exposure guesses.
+A covariance is seven by seven, ordered by the passive estimator state;
+the numerical symmetry allowance is twice that dimension times binary64
+epsilon relative to matrix scale. Its normalized symmetric form must be
+positive definite. Reuse the metric loop store limits of 1,000 frames and
+20,000 landmarks. Allow 1,024 encoded bytes per map entry and 4,096 for the
+header: a 64-code-point identifier uses at most 768 bytes under JSON ASCII
+escaping; six binary64 values need fewer than 150 bytes, leaving room
+for delimiters. The header includes two 128-code-point identities. The
+reader and writer apply the same resulting upper bound. A canonical
+digest detects accidental file corruption, not an authorization claim.
