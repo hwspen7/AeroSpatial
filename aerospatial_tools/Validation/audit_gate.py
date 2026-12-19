@@ -55,7 +55,9 @@ _CONTRACTS = {
     "focused-test-enforcement": ("ToolkitTests.Transport.test_audit_gate",),
 }
 _CONTRACT_EXPECTED = {
-    'host-data-policy': 3,
+    'installed-import-identity': 1,
+    'camera-service-boundaries': 44,
+    'host-data-policy': 7,
     'regional-policy': 4,
     'studio-external-source': 5,
     'cross-rig-map': 5,
