@@ -54,6 +54,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # The native performance baseline is a pinned, independently built tree.
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -92,6 +94,8 @@ jobs:
           ./build-bus/aerospatial-bus-bench 100000 8 0 indexed
           ./build-bus/aerospatial-bus-bench 20000 1024 4 fast
           PYTHONPATH=. python -m aerospatial_tools.soak ./build-bus/aerospatial-bus-bench --count 20000 --payload 1024 --readers 4 --repeats 3
+      - name: Gate native throughput and tail latency against the pinned baseline
+        run: python -m aerospatial_tools.Validation.audit_gate benchmark-regression
       - name: Verify Python wheel and stable import paths
         run: |
           python -m pip wheel . --no-deps -w "$RUNNER_TEMP/wheels"

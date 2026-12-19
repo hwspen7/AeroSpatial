@@ -71,6 +71,7 @@ def _test_contract(names, *, expected_count=None):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("benchmark-regression", help="Compare native throughput and tails on a fixed runner card")
     large_map = commands.add_parser("large-map", help="Qualify map scale on synthetic and published recorded geometry")
     large_map.add_argument("--recorded-archive", type=Path, required=True)
     sequence = commands.add_parser("sequence-truth", help="Qualify the exact full public stereo-inertial sequence")
@@ -136,6 +137,16 @@ def main(argv=None):
     if not (checkout / "ToolkitTests").is_dir() or not (checkout / "Kernel" / "CMakeLists.txt").is_file():
         parser.error("run the gate from the root of a source checkout")
     sys.path.insert(0, str(checkout))
+    if args.command == "benchmark-regression":
+        from aerospatial_tools.Performance.benchmark_regression import qualify
+
+        try:
+            receipt = qualify(checkout)
+        except (OSError, ValueError, subprocess.SubprocessError, tarfile.TarError) as error:
+            print(json.dumps(dict(passed=False, failure=str(error)), sort_keys=True))
+            return 1
+        print(json.dumps(receipt, sort_keys=True, allow_nan=False))
+        return 0 if receipt["passed"] else 1
     if args.command == "large-map":
         from aerospatial_tools.MapQualification.large_map_scale import main as qualify_large_map
         return qualify_large_map(["--recorded-archive", str(args.recorded_archive)])
