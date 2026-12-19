@@ -435,6 +435,24 @@ jobs:
           python -m aerospatial_tools spatial-demo --seed 77
           OPENBLAS_NUM_THREADS=1 python Scripts/qualification-map.py
 
+      - name: Qualify recorded pose traffic across separate private network stacks
+        if: >-
+          github.repository == 'hwspen7/AeroSpatial' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          github.event.pull_request.head.ref == 'refactor/organized-source-layout'
+        timeout-minutes: 4
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m aerospatial_tools.Validation.audit_gate strict-tests --expected-count 8 ToolkitTests.Transport.test_pose_network
+          archive="$(mktemp /tmp/aero-optical.XXXXXX)"
+          trap 'rm -f -- "$archive"' EXIT
+          curl --proto '=https' --proto-redir '=https' --fail --silent --show-error --location \
+            --connect-timeout 15 --max-time 180 --max-filesize 500000000 \
+            'https://tumevent-vi.vision.in.tum.de/mocap-desk2/mocap-desk2-vi_gt_data.tar.gz' -o "$archive"
+          chmod 0644 "$archive"
+          bash Scripts/Validation/qualify-private-network.sh "$(command -v python)" "$archive"
+
       - name: Test durable pose recovery across worker process failures
         env:
           PYTHONPATH: .

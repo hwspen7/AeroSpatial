@@ -191,8 +191,10 @@ def main(argv=None):
     sequence.add_argument("--capture", help="fixed TUM-VIE optical capture name")
     sequence.add_argument("--camera-calibration", type=Path)
     sequence.add_argument("--marker-calibration", type=Path)
-    network = commands.add_parser("external-network", help="Qualify passive poses across independent processes")
+    network = commands.add_parser("external-network", help="Qualify passive poses across processes or private network stacks")
     network.add_argument("--recorded-archive", type=Path, required=True)
+    network.add_argument("--source-network-namespace", type=Path,
+                         help="Require a distinct Linux source network stack instead of loopback")
     minimum_workload = commands.add_parser("minimum-device-workload", help="Qualify the fixed minimum desktop workload")
     from aerospatial_tools.minimum_device_workload import configure as configure_minimum_workload
     configure_minimum_workload(minimum_workload)
@@ -370,7 +372,7 @@ def main(argv=None):
         from aerospatial_tools.Transport.pose_network_gate import qualify
 
         try:
-            receipt = qualify(args.recorded_archive)
+            receipt = qualify(args.recorded_archive, source_namespace=args.source_network_namespace)
         except (OSError, ValueError, RuntimeError, tarfile.TarError) as error:
             parser.exit(1, f"Network qualification failed: {error}\n")
         print(json.dumps(receipt, sort_keys=True))
