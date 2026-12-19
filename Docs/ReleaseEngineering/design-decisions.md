@@ -568,3 +568,16 @@ requires copying the entire active database for every frame. Binary
 sorted runs bound resident storage, amortize insertions and permit
 exact binary lookup without visiting unrelated frames. Stage new runs
 before commit; a timeout or resource failure keeps existing runs intact.
+
+### Distinguish repeated peaks from a broad central match
+
+The initial image-period check labeled shifts within one smooth
+autocorrelation lobe as a second texture match. Rejecting every
+above-threshold translation loses low-frequency but distinctive
+structures; raising the correlation threshold would tune a frozen limit.
+Instead classify a second repeated image patch only when the existing
+correlation superlevel set has a disconnected off-origin component
+beyond the existing displacement margin. Keep the independent reciprocal,
+holdout, spatial-coverage and geometry checks. A single broad synthetic
+blob is not periodic; existing genuinely tiled field, water, and roof
+fixtures must still reject, and full public frontiers must be replayed.
