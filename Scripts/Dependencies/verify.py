@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import platform
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -38,7 +39,8 @@ def locked_rows(text):
 def verify_actions(workflows, reviewed):
     seen={}
     for path,content in workflows.items():
-        if not re.search(r'(?m)^\s*[a-z-]+:\s*write\s*(?:#.*)?$',content):
+        unquoted=content.replace(chr(34),'').replace(chr(39),'')
+        if not re.search(r'(?m)^\s*(?:[a-z-]+:\s*write|permissions:\s*write-all)\s*(?:#.*)?$',unquoted):
             continue
         for line in content.splitlines():
             value=re.search(r'(?:^|\s)uses:\s*([^\s#]+)',line)
@@ -64,6 +66,8 @@ def run(command,cwd=ROOT):
 
 
 def receipt(profile):
+    if profile=='cuda' and (platform.system(),platform.machine().lower())!=('Linux','x86_64'):
+        raise ValueError('CUDA simulator lock requires Linux x86_64')
     lock=FILES/(profile+'.lock')
     pins=locked_rows(lock.read_text(encoding='utf-8'))
     actions=verify_actions({p.name:p.read_text(encoding='utf-8') for p in (ROOT/'.github/workflows').glob('*.yml')},
@@ -86,7 +90,10 @@ def receipt(profile):
             if name in components or digest not in pins.get((name,version),set()):
                 raise ValueError(f'unlocked installed component: {name}')
             components[name]={'version':version,'sha256':digest,'wheel':artifact['url'].rsplit('/',1)[-1]}
-        if not {'setuptools','wheel','numpy','scipy','onnxruntime','playwright','cryptography'}<=components.keys():
+        required={'setuptools','wheel','numpy','scipy','onnxruntime','playwright','cryptography'}
+        if profile=='cuda':
+            required.update(('numba-cuda','cuda-bindings','nvidia-cuda-runtime-cu12'))
+        if not required<=components.keys():
             raise ValueError('resolved component receipt incomplete')
         installed=json.loads(run([*pip,'list','--format=json']))
         actual={normalize(item['name']):item['version'] for item in installed}
@@ -94,7 +101,18 @@ def receipt(profile):
             raise ValueError('environment has extra, missing or substituted distributions')
         run([*pip,'check'])
         wheel_dir=root/'wheel'
-        run([*pip,'wheel','--no-deps','--no-build-isolation','--no-index','-w',str(wheel_dir),str(ROOT)])
+        isolated=root/'source'
+        isolated.mkdir()
+        for name in run(['git','ls-files','-z','--','pyproject.toml','aerospatial_tools','LICENSE']).split('\x00'):
+            if not name:
+                continue
+            source=ROOT/name
+            if not source.is_file() or source.is_symlink():
+                raise ValueError(f'invalid tracked build source: {name}')
+            target=isolated/name
+            target.parent.mkdir(parents=True,exist_ok=True)
+            shutil.copyfile(source,target)
+        run([*pip,'wheel','--no-deps','--no-build-isolation','--no-index','-w',str(wheel_dir),str(isolated)])
         wheel,=wheel_dir.glob('*.whl')
         run([*pip,'install','--no-deps','--no-build-isolation','--no-index',str(wheel)])
         run([str(python),'-I','-c','import aerospatial_tools.cli, cv2, scipy, onnxruntime, playwright'],cwd=root)
