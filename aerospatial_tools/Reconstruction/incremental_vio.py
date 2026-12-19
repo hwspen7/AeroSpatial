@@ -153,19 +153,32 @@ class IncrementalVIO:
             usable=_spread_tracks(uv[0],(z>=.05)&(z<=100.),w,h,self._max_features)
             return uv[:,usable],z[usable]
 
-        uv,z=metric_tracks(self._track)
-        if len(z)<12 and self._baseline is not None:
-            # The optional recovery only extends the built-in detector's
-            # candidate set; an application-provided tracker is not replaced.
-            from aerospatial_tools.camera_replay import spatial_reserve_tracks, tracks
-            if self._track is tracks:
-                uv,z=metric_tracks(spatial_reserve_tracks)
-        if len(z)<12:
-            raise VisualTrackingLost('insufficient metric feature support')
         ext = np.array([f.body_from_camera for f in batch])
-        result = solve([f.exposure_ns for f in batch], uv, z, self._k, ext,
-                       imu_ns, imu, self._body, self._velocity, self._bias,
-                       uncertainty_ns=[f.uncertainty_ns for f in batch])
+        times = [f.exposure_ns for f in batch]
+        uncertainty = [f.uncertainty_ns for f in batch]
+
+        def solve_tracks(detector):
+            uv, z = metric_tracks(detector)
+            if len(z) < 12:
+                raise VisualTrackingLost('insufficient metric feature support')
+            return solve(times, uv, z, self._k, ext, imu_ns, imu,
+                         self._body, self._velocity, self._bias, uncertainty_ns=uncertainty)
+
+        try:
+            result = solve_tracks(self._track)
+        except VisualTrackingLost:
+            # A different calibrated support set can reject a moving foreground
+            # without weakening the solve. Never replace a host-provided tracker.
+            from aerospatial_tools.camera_replay import spatial_reserve_tracks, tracks
+            if self._baseline is None or self._track is not tracks:
+                raise
+            if max_compute_ns is not None or deadline_ns is not None:
+                now = perf_counter_ns()
+                if max_compute_ns is not None and now - started >= max_compute_ns:
+                    raise ValueError('pose batch exceeded compute budget before stereo reserve') from None
+                if deadline_ns is not None and now >= deadline_ns:
+                    raise ValueError('pose batch exceeded service deadline before stereo reserve') from None
+            result = solve_tracks(spatial_reserve_tracks)
         poses = (self._first_from_enu @ result.bodies @ ext)[1:]
         if (not np.isfinite(poses).all() or not np.isfinite(result.velocities).all()
                 or not np.isfinite(result.bias).all() or not np.isfinite(result.pixel_rms)):

@@ -618,3 +618,19 @@ change the reference population. Keep the original camera indices and
 hardware timestamps in the receipt, but pass monotonic admitted
 keyframe ordinals to the detector, as in the live passive adapter.
 The independent elapsed gap, truth labels, and geometry gates stay fixed.
+
+### Stereo support recovery after a rejected visual fit
+
+A nominally populated optical track set can be internally inconsistent in
+motion blur or when a foreground object supplies the strongest corners.
+Counting tracks then committing the invalid solve would move the estimate
+without trustworthy geometry. Retrying the same track pool in a shorter
+batch can preserve useful anchors, but does not replace biased image support
+for an isolated exposure. Reducing the reprojection or inertial acceptance
+requirements would admit contradictory evidence and is rejected. Choose one
+bounded retry of the existing spatial reserve after a visual-only rejection,
+still using the original stereo inputs and joint estimator. This spends
+additional feature work only on failure, and resource deadlines still apply.
+Verify physically consistent raw stereo through the real solver, fail closed
+on invalid inertial coverage and rejected retry, and rerun both full archives
+without selecting a validation window or altering the independent reference.
