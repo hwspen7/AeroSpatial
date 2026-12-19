@@ -74,7 +74,7 @@ _CONTRACT_EXPECTED = {
     'external-host': 1,
     'studio-diagnostic-history': 4,
     'studio-session-rotation': 5,
-    'focused-test-enforcement': 8,
+    'focused-test-enforcement': 9,
 }
 _TIMING_NATIVE_CASES = {
     "reconnect-clock-generation": ("native_temporal_join", "native_temporal_join_reconnect"),
