@@ -19,6 +19,7 @@ _CAPTURE_HASH = "621daebf66d40fbdffc1a0271d45906a2b4f4bb03fd6e872cd94432cbf29864
 _CAPTURE_SIZE_MAX = 500_000_000
 _REFERENCE_SIZE_MAX = 1_000_000
 _REPLAY_COUNT = 8
+_REPLAY_FAULTED = 2
 _DELAY = 3 * REQUEST_NS
 _FIXTURE_CLOCK_ERROR = 1_000_000  # both endpoints read the same host UTC clock
 
@@ -57,7 +58,7 @@ def load_recording(path: Path):
             raise ValueError("recorded source time regressed")
         result.append(VerifiedPose("tum_vie_optical", stamp_ns, tuple(map(float, (x, y, z))),
                                    tuple(map(float, (qx, qy, qz, qw))), index, True))
-        if len(result) == _REPLAY_COUNT:
+        if len(result) == _REPLAY_COUNT + _REPLAY_FAULTED:
             return result
     raise ValueError("pinned reference has insufficient samples")
 
@@ -107,13 +108,17 @@ def _relay(channel, source, controls):
         while True:
             if controls.poll():
                 mode = controls.recv()
+                # Release only when routing has resumed, after both the
+                # configured delay and the observer's confirmed timeout.
+                if mode == "forward" and pending is not None:
+                    if time.monotonic_ns() < pending[0]:
+                        raise RuntimeError("test attempted to reconnect before the injected delay")
+                    channel.sendto(pending[1], pending[2])
+                    totals["delayed_datagrams_forwarded"] += 1
+                    pending = None
                 controls.send(dict(totals))
                 if mode == "stop":
                     return
-            if pending is not None and time.monotonic_ns() >= pending[0]:
-                channel.sendto(pending[1], pending[2])
-                totals["delayed_datagrams_forwarded"] += 1
-                pending = None
             try:
                 payload, sender = channel.recvfrom(MAX_PAYLOAD + 1)
             except TimeoutError:
@@ -150,7 +155,7 @@ def _control(pipe, command):
 
 
 def exercise_network(recording):
-    if len(recording) < _REPLAY_COUNT:
+    if len(recording) < _REPLAY_COUNT + _REPLAY_FAULTED:
         raise ValueError("insufficient recorded poses")
     context = multiprocessing.get_context("spawn")
     with _listen() as source_socket, _listen() as relay_socket:
@@ -198,8 +203,13 @@ def exercise_network(recording):
                 exchange("corruption")
                 _control(relay_controller, "oversize")
                 exchange("resource_limit")
-                stats = _control(relay_controller, "forward")
                 _control(controller, "replay")
+                _control(relay_controller, "drop")
+                exchange("recorded_drop")
+                _control(relay_controller, "delay")
+                exchange("recorded_delay")
+                time.sleep(_DELAY / 1e9)
+                stats = _control(relay_controller, "forward")
                 delivered, replay_labeled_live = [], 0
                 for name in range(_REPLAY_COUNT):
                     result = exchange(f"recorded_{name}")
@@ -211,15 +221,16 @@ def exercise_network(recording):
                 expected = dict(initial="live", drop="timeout", delay="timeout",
                                 disconnect_first="timeout", disconnect_second="timeout",
                                 recover="live", old_acquisition="stale-pose", corruption="invalid-packet",
-                                resource_limit="invalid-packet", recover_after_replay="live")
+                                resource_limit="invalid-packet", recover_after_replay="live",
+                                recorded_drop="timeout", recorded_delay="timeout")
                 checks = dict(
-                    fault_counts=stats == dict(dropped_datagrams=1, held_datagrams=1,
-                        disconnected_requests=2, delayed_datagrams_forwarded=1,
+                    fault_counts=stats == dict(dropped_datagrams=2, held_datagrams=2,
+                        disconnected_requests=2, delayed_datagrams_forwarded=2,
                         corrupted_datagrams=1, oversized_datagrams=1),
                     expected_outcomes=all(outcomes[k]["kind"] == v for k, v in expected.items()),
                     no_old_live=all(empty[k] for k, v in expected.items() if v != "live"),
-                    old_response_rejected=observer.discarded_old_datagrams >= 1,
-                    exact_recorded_values=delivered == list(recording[:_REPLAY_COUNT]),
+                    old_response_rejected=observer.discarded_old_datagrams >= 2,
+                    exact_recorded_values=delivered == list(recording[_REPLAY_FAULTED:_REPLAY_FAULTED + _REPLAY_COUNT]),
                     replay_not_live=replay_labeled_live == 0,
                 )
                 report = dict(passed=all(checks.values()), checks=checks, fault_datagrams=stats,

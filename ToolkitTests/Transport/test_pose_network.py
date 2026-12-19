@@ -94,8 +94,8 @@ class PoseNetworkTests(unittest.TestCase):
         self.assertTrue(result["passed"], result)
         self.assertEqual(len(set(result["process_ids"].values())), 3)
         self.assertEqual(result["replay_poses_received"], 8)
-        self.assertGreaterEqual(result["discarded_old_datagrams"], 1)
-        self.assertGreaterEqual(result["timed_out_requests"], 4)
+        self.assertGreaterEqual(result["discarded_old_datagrams"], 2)
+        self.assertEqual(result["timed_out_requests"], 6)
         self.assertEqual(result["replay_marked_live"], 0)
 
 
