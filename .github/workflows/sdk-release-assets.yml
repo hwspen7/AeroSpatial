@@ -154,6 +154,21 @@ jobs:
           cmake --build "$client" --config Release --target legacy_sdk_runtime
           out="$scratch/sdk-release-output"
           mkdir "$out"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            cmake -S Examples/WindowsLoader -B "$scratch/standalone-loader" -DCMAKE_BUILD_TYPE=Release \
+                  "-DAEROSPATIAL_INSTALLED_INCLUDE=$scratch/sdk-old/include"
+            cmake --build "$scratch/standalone-loader" --config Release --target sdk_windows_loader
+            cp "$scratch/standalone-loader/probe-bin/sdk_windows_loader.exe" "$out/"
+            # This leg executes the genuine Windows loader, but the hosted
+            # developer image is not accepted as clean-host evidence.
+            for role in old new; do
+              minor=6; if [[ "$role" == old ]]; then minor=4; fi
+              library="$scratch/sdk-$role/bin/aerospatial_sdk.dll"
+              pin="$(sha256sum "$library" | cut -d' ' -f1)"
+              "$out/sdk_windows_loader.exe" "$(cygpath -w "$library")" "$pin" "$minor" --hosted |
+                tee "$out/windows-$role-loader.json"
+            done
+          fi
           if [[ -n "${OLD_TAG}${NEW_TAG}${OLD_PIN}${NEW_PIN}" ]]; then
             python Scripts/Validation/qualify-sdk-release.py published "$RELEASE_REPO" "$client/legacy-bin" --require-prerelease \
               --old "$OLD_TAG" "$BASELINE_REVISION" "$OLD_PIN" 4 \

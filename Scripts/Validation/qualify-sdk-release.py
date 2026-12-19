@@ -138,14 +138,25 @@ def require_exact_exports(observed,minor):
     return len(observed)
 
 
+def pe_policy():
+    path=Path(__file__).with_name('sdk-pe-contract.py')
+    loader=importlib.util.spec_from_file_location('sdk_pe_contract',path)
+    model=importlib.util.module_from_spec(loader)
+    loader.loader.exec_module(model)
+    return model
+
+
+def check_windows_runtime(library):
+    if host()[0]!='Windows':
+        return None
+    policy=pe_policy()
+    return dict(crt='static',system_imports=policy.require_system_dependencies(policy.Image(library).imports()))
+
+
 def check_export_boundary(library,minor):
     system,_=host()
     if system=='Windows':
-        path=Path(__file__).with_name('sdk-pe-contract.py')
-        loader=importlib.util.spec_from_file_location('sdk_pe_contract',path)
-        PE=importlib.util.module_from_spec(loader)
-        loader.loader.exec_module(PE)
-        symbols=PE.Image(library).exports()
+        symbols=pe_policy().Image(library).exports()
     else:
         tool=shutil.which('nm')
         require(tool is not None,'SDK export qualification requires a native nm')
@@ -252,6 +263,7 @@ def bundle(prefix,output,tag,revision,minor):
     _,digest=abi.fingerprint(library)
     runtime_floor=check_linux_runtime(library)
     macos_floor=check_macos_runtime(library)
+    windows_runtime=check_windows_runtime(library)
     exports=check_export_boundary(library,minor)
     abi.qualify(library,minor)
     require(abi.fingerprint(library)[1]==digest,'SDK changed while probing source')
@@ -274,6 +286,8 @@ def bundle(prefix,output,tag,revision,minor):
             manifest['linux_runtime_baseline']=runtime_floor
         if macos_floor is not None:
             manifest['macos_runtime_baseline']=macos_floor
+        if windows_runtime is not None:
+            manifest['windows_runtime']=windows_runtime
         output.mkdir(exist_ok=False)
         with archive.open('rb') as src,(output/archive_name).open('xb') as dest:
             shutil.copyfileobj(src,dest)
@@ -353,6 +367,9 @@ def verify(origin,expected,output,probe_dir):
     elif host()[0]=='Darwin':
         require(document.get('macos_runtime_baseline')==check_macos_runtime(library),
                 'macOS SDK runtime baseline metadata mismatch')
+    elif host()[0]=='Windows':
+        require(document.get('windows_runtime')==check_windows_runtime(library),
+                'Windows SDK runtime dependency manifest differs from binary')
     invoke=[sys.executable,ROOT/'Scripts'/'qualify-sdk-abi.py','--pinned-install-tree',
             str(minor),document['library_sha256'],output,'--legacy-probe-dir',probe_dir]
     env=dict(os.environ)

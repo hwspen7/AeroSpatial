@@ -24,6 +24,12 @@ function(aerospatial_apply_export_boundary name_file)
     endforeach()
     file(WRITE "${path}" "${contents}")
     set_target_properties(aerospatial_sdk PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS OFF)
+    if(MSVC)
+      # The SDK exposes a C-only ABI and owns its allocations. Do not make a
+      # freshly installed Windows consumer supply a developer CRT.
+      set_property(TARGET aerospatial_sdk PROPERTY MSVC_RUNTIME_LIBRARY
+                   "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    endif()
     target_sources(aerospatial_sdk PRIVATE "${path}")
   elseif(APPLE)
     set(path "${CMAKE_CURRENT_BINARY_DIR}/sdk-public.macos.exports")
