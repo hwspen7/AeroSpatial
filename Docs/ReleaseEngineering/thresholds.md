@@ -734,3 +734,14 @@ kernel-observed stopped state of the current owned child allows early
 termination. Unavailable state information, normal sleep, and unsupported
 platforms preserve the original elapsed-time watchdog. The gate does not
 credit release until the existing reaper and containment checks succeed.
+
+### Site recording replay admission
+
+Site-aware recording uses the existing event line limit, strictly ordered
+decoded frame indices, original file digests and shared host receipt clock.
+A geodetic record with height must declare its vertical datum. A horizontal
+record without height may update East and North but supplies no Up
+observation. Keep the existing estimator delay, age and noise limits; the
+recorder does not fit clocks or synthesize sensor timestamps. The installed
+decoder and legacy recording output remain unchanged unless the host opts in
+to named site, raw sensor, or normalized pose output.
