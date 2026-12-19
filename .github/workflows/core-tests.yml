@@ -418,7 +418,7 @@ jobs:
           # to the actual WAL. A later storage stall remains part of the score.
           sync -f "$stage"
           sync -f "$(dirname "$interpreter")"
-          sync -f "$storage_work"
+          sync -f "$storage"
           result=0
           for run in 1 2 3; do
             echo "Minimum-device trial $run"
