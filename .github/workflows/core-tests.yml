@@ -385,10 +385,26 @@ jobs:
           git archive "$WORKLOAD_REVISION" | tar -x -C "$stage"
           chmod 0755 "$stage"
           cd "$stage"
+          # Prefer a separately mounted data disk when present. Otherwise
+          # use the real root disk; never substitute a memory filesystem.
+          storage=/var/tmp
+          if mountpoint -q /mnt && [[ "$(findmnt -n -T /mnt -o SOURCE)" != "$(findmnt -n -T / -o SOURCE)" ]]; then
+            case "$(findmnt -n -T /mnt -o FSTYPE)" in ext4|xfs) storage=/mnt ;; esac
+          fi
+          findmnt -T "$storage" -o SOURCE,FSTYPE,TARGET,OPTIONS
+          case "$(findmnt -n -T "$storage" -o FSTYPE)" in
+            ext4|xfs) ;;
+            *) echo "Qualification requires block-backed ext4 or xfs storage." >&2; exit 1 ;;
+          esac
+          storage_work="$(sudo -n mktemp -d "$storage/aero-durable.XXXXXX")"
+          trap 'sudo -n rm -rf -- "$storage_work"; rm -rf -- "$stage"' EXIT
+          result=0
           for run in 1 2 3; do
-            sudo -n env "PATH=$PATH" "PYTHONPATH=$PWD" PYTHONDONTWRITEBYTECODE=1 AEROSPATIAL_MINIMUM_DEVICE_TIMINGS=1 \
-              "$interpreter" -m aerospatial_tools.Validation.audit_gate minimum-device-workload
+            echo "Minimum-device trial $run"
+            sudo -n env "PATH=$PATH" "PYTHONPATH=$PWD" "TMPDIR=$storage_work" PYTHONDONTWRITEBYTECODE=1 AEROSPATIAL_MINIMUM_DEVICE_TIMINGS=1 \
+              "$interpreter" -m aerospatial_tools.Validation.audit_gate minimum-device-workload || result=1
           done
+          exit "$result"
 
   spatial-estimation:
     name: Spatial geometry, optimization and reproducibility
