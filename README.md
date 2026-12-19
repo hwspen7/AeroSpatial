@@ -234,11 +234,40 @@ check from the repository root with
 `python -m unittest ToolkitTests.Storage.test_release_python_floor -v`.
 
 
-```bash
+### No-extras offline demo
+
+From the repository root, these commands use Python 3.10+ and the standard
+library only. They inspect a checked-in fixture and do not run the regression suite.
+
+```sh
+python -m aerospatial_tools validate Fixtures/session.jsonl
+python -m aerospatial_tools report Fixtures/session.jsonl
+```
+
+### Full strict regression
+
+Use a fresh Python 3.11 environment for the locked test profile. This profile
+adds mapping, OpenCV, privacy, model inference, and SDK build dependencies;
+the no-extras demo does not install them. Activate the environment as shown
+in the [development guide](Docs/Development/DEVELOPMENT.md#editable-cli-installation),
+then run:
+
+```sh
+python -m pip install --require-hashes --only-binary=:all: -r Scripts/Dependencies/runtime.lock
+python -m pip install --no-deps --no-build-isolation -e .
 ./Scripts/run-checks.sh
 ```
 
-Alternatively, run each subsystem independently:
+Windows uses the same Python lock; run `Scripts/Run-Checks.ps1` for the
+native and strict Python checks on that platform. For the CUDA software
+simulation CI profile, use `Scripts/Dependencies/cuda.lock` as documented in
+its workflow. The strict Python gate runs all required suites with native
+probes and rejects zero tests, failures, errors, expected failures and skips.
+To reproduce the dependency-free demo and strict Python suite in two fresh
+environments on the host, run `audit-gate documented-quickstart`. Other
+language and device workflows retain their own acceptance gates.
+
+Alternatively, run individual Swift or native checks independently:
 
 ```bash
 # Swift and the embedded C++ kernel
@@ -250,13 +279,6 @@ cmake -S Kernel -B build-native -DCMAKE_BUILD_TYPE=Release
 cmake --build build-native --parallel
 ctest --test-dir build-native --output-on-failure
 
-# Python without any third-party runtime dependencies
-PYTHONPATH=. python3 -m unittest discover -s ToolkitTests -v
-PYTHONPATH=. python3 -m aerospatial_tools simulate /tmp/sample-flight.jsonl --seconds 30 --seed 7
-PYTHONPATH=. python3 -m aerospatial_tools report /tmp/sample-flight.jsonl
-PYTHONPATH=. python3 -m aerospatial_tools audit /tmp/sample-flight.jsonl
-PYTHONPATH=. python3 -m aerospatial_tools gate /tmp/sample-flight.jsonl \
-  --profile Quality/simulator.json
 swift run aerospatial-scenario /tmp/swift-loop.jsonl 5 42 2
 PYTHONPATH=. python3 -m aerospatial_tools validate /tmp/swift-loop.jsonl
 ```

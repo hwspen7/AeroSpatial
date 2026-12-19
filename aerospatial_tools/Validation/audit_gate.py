@@ -250,6 +250,7 @@ def main(argv=None):
     reproducibility.add_argument("--output",type=Path)
     commands.add_parser("windows-checks-isolation", help="Run concurrent PowerShell validation workspaces")
     commands.add_parser("documented-editable-install")
+    commands.add_parser("documented-quickstart")
     args = parser.parse_args(argv)
     checkout = Path.cwd()
     if not (checkout / "ToolkitTests").is_dir() or not (checkout / "Kernel" / "CMakeLists.txt").is_file():
@@ -267,8 +268,11 @@ def main(argv=None):
             timeout=100,
         )
         return completed.returncode
-    if args.command == "documented-editable-install":
-        from aerospatial_tools.HostQualification.documented_editable import verify
+    if args.command in ("documented-editable-install", "documented-quickstart"):
+        if args.command == "documented-editable-install":
+            from aerospatial_tools.HostQualification.documented_editable import verify
+        else:
+            from aerospatial_tools.HostQualification.documented_quickstart import verify
         try:
             receipt = verify(checkout)
         except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
