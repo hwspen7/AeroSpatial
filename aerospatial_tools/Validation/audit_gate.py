@@ -248,6 +248,7 @@ def main(argv=None):
     reproducibility=commands.add_parser("dependency-reproducibility",help="Clean hash-only dependency installation")
     reproducibility.add_argument("--profile",choices=("runtime","cuda"),default="runtime")
     reproducibility.add_argument("--output",type=Path)
+    commands.add_parser("windows-checks-isolation", help="Run concurrent PowerShell validation workspaces")
     args = parser.parse_args(argv)
     checkout = Path.cwd()
     if not (checkout / "ToolkitTests").is_dir() or not (checkout / "Kernel" / "CMakeLists.txt").is_file():
@@ -259,6 +260,12 @@ def main(argv=None):
         if args.output is not None:
             options.extend(("--output",str(args.output)))
         return script["main"](options)
+    if args.command == "windows-checks-isolation":
+        completed = subprocess.run(
+            [sys.executable, str(checkout / "Scripts/Validation/check-windows-isolation.py")],
+            timeout=100,
+        )
+        return completed.returncode
     if args.command == "governance-inventory":
         from aerospatial_tools.Governance.inventory import verify
         receipt = verify(checkout)

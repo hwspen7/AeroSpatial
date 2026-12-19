@@ -1,27 +1,44 @@
+param(
+    [string]$Python = 'python',
+    [switch]$ValidationOnly
+)
+
 $ErrorActionPreference = 'Stop'
-Set-Location (Join-Path $PSScriptRoot '..')
-python Scripts/check-layout.py
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-cmake -S Kernel -B build-native -DAEROSPATIAL_BUILD_SOAK=ON -DAEROSPATIAL_BUILD_FUZZ_SMOKE=ON
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-cmake --build build-native --config Release --parallel
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-ctest --test-dir build-native -C Release --output-on-failure
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-& 'build-native/Release/aerospatial-fuzz-smoke.exe'
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-& 'build-native/Release/aerospatial-soak.exe' 25000
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-$env:PYTHONPATH = '.'
-$env:AEROSPATIAL_NATIVE_PROBE = (Resolve-Path 'build-native/Release/aerospatial-native-probe.exe').Path
-python -m unittest discover -s ToolkitTests -v
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-python -m aerospatial_tools validate Fixtures/session.jsonl
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-$sample = Join-Path $env:TEMP 'aerospatial-native-quality.jsonl'
+$PSNativeCommandUseErrorActionPreference = $false
+
+function Invoke-Required([string]$Command, [string[]]$Arguments) {
+    & $Command @Arguments
+    if ($LASTEXITCODE -ne 0) {
+        throw "$Command failed with exit code $LASTEXITCODE"
+    }
+}
+
+$Workspace = Join-Path ([System.IO.Path]::GetTempPath()) ('aerospatial-checks-' + [Guid]::NewGuid().ToString('N'))
+$OwnedWorkspace = $false
+Push-Location (Join-Path $PSScriptRoot '..')
 try {
-    python -m aerospatial_tools simulate $sample --seconds 5 --seed 42
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    python -m aerospatial_tools gate $sample --profile Quality/simulator.json
-    exit $LASTEXITCODE
-} finally { Remove-Item $sample -ErrorAction SilentlyContinue }
+    New-Item -ItemType Directory -Path $Workspace -ErrorAction Stop | Out-Null
+    $OwnedWorkspace = $true
+    Write-Output "Check workspace: $Workspace"
+    $env:PYTHONPATH = (Get-Location).Path
+    if (-not $ValidationOnly) {
+        Invoke-Required $Python @('Scripts/check-layout.py')
+        $Build = Join-Path $Workspace 'native'
+        Invoke-Required cmake @('-S', 'Kernel', '-B', $Build, '-DAEROSPATIAL_BUILD_SOAK=ON', '-DAEROSPATIAL_BUILD_FUZZ_SMOKE=ON')
+        Invoke-Required cmake @('--build', $Build, '--config', 'Release', '--parallel')
+        Invoke-Required ctest @('--test-dir', $Build, '-C', 'Release', '--output-on-failure')
+        $Release = Join-Path $Build 'Release'
+        Invoke-Required (Join-Path $Release 'aerospatial-fuzz-smoke.exe') @()
+        Invoke-Required (Join-Path $Release 'aerospatial-soak.exe') @('25000')
+        $env:AEROSPATIAL_NATIVE_PROBE = (Resolve-Path (Join-Path $Release 'aerospatial-native-probe.exe')).Path
+        Invoke-Required $Python @('-m', 'unittest', 'discover', '-s', 'ToolkitTests', '-v')
+    }
+    Invoke-Required $Python @('-m', 'aerospatial_tools', 'validate', 'Fixtures/session.jsonl')
+    $Sample = Join-Path $Workspace 'aerospatial-native-quality.jsonl'
+    Invoke-Required $Python @('-m', 'aerospatial_tools', 'simulate', $Sample, '--seconds', '5', '--seed', '42')
+    Invoke-Required $Python @('-m', 'aerospatial_tools', 'gate', $Sample, '--profile', 'Quality/simulator.json')
+    Write-Output 'quality validation passed'
+} finally {
+    Pop-Location
+    if ($OwnedWorkspace) { Remove-Item -LiteralPath $Workspace -Recurse -Force -ErrorAction Stop }
+}
