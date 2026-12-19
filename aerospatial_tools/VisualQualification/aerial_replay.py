@@ -187,11 +187,12 @@ def encode_decode(frames, settings, *, ffmpeg="ffmpeg", ffprobe="ffprobe"):
             "-bufsize", f"{settings.bitrate_kbps * 2}k", "-g", str(settings.gop),
             "-keyint_min", str(settings.gop), "-sc_threshold", "0", "-bf", "2", str(video),
         ], frames.tobytes())
-        probe = json.loads(_run("decoder probe", [
+        probe_payload = _run("decoder probe", [
             ffprobe, "-v", "error", "-select_streams", "v:0", "-show_frames", "-show_streams",
             "-show_entries", "stream=codec_name:frame=key_frame,pkt_size", "-of", "json", str(video),
-        ]))
+        ])
         try:
+            probe = json.loads(probe_payload)
             codec = probe["streams"][0]["codec_name"]
             video_frames = probe["frames"]
             keyframes = [i for i, entry in enumerate(video_frames) if entry["key_frame"]]
@@ -234,20 +235,21 @@ def measure_scene(scene, frames, tracker):
     ):
         raise ReplayError("decoder: missing, malformed or extra frames")
     stamps = receipt_schedule(scene.timestamps_ns)
-    attitude, position, tracks, inliers, occupancy, fractions = [], [], [], [], [], []
+    attitude, position, tracks, inliers, occupancy, fractions, feature_rates = ([] for _ in range(7))
     rejections = Counter()
     for index, image in enumerate(frames[1:], start=1):
         try:
             answer = tracker(frames[index - 1], image, scene.intrinsics,
                              int(stamps[index - 1]), int(stamps[index]))
             quality = (int(answer.candidate_tracks), int(answer.inliers),
-                       int(answer.occupied_cells), float(answer.inlier_fraction))
-            if min(quality) < 0 or quality[1] > quality[0] or not 0 <= quality[3] <= 1:
+                       int(answer.occupied_cells), float(answer.inlier_fraction), float(answer.tracking_fraction))
+            if min(quality) < 0 or quality[1] > quality[0] or not all(0 <= value <= 1 for value in quality[3:]):
                 raise ValueError("invalid quality metrics")
             tracks.append(quality[0])
             inliers.append(quality[1])
             occupancy.append(quality[2])
             fractions.append(quality[3])
+            feature_rates.append(quality[4])
             if answer.status != "relative":
                 if not isinstance(answer.reason, str) or not answer.reason.strip():
                     raise ValueError("rejection lacks reason")
@@ -299,6 +301,7 @@ def measure_scene(scene, frames, tracker):
         "track_quality": {
             "candidate_tracks": _distribution(tracks), "inlier_tracks": _distribution(inliers),
             "occupied_cells": _distribution(occupancy), "inlier_fraction": _distribution(fractions),
+            "feature_tracking_success_rate": _distribution(feature_rates),
         },
         "checks": checks,
         "passed": all(checks.values()),
@@ -313,10 +316,23 @@ def qualification(tracker=None):
     cases = []
     for name in SCENARIOS:
         scene = build_scene(name)
-        cases.append({"stream": "raw", **measure_scene(scene, scene.frames, tracker)})
+        raw_case = measure_scene(scene, scene.frames, tracker)
+        cases.append({"stream": "raw", **raw_case})
         for settings in (COMPRESSION_MATRIX if name == "compression" else (COMPRESSION_MATRIX[0],)):
             frames, evidence = encode_decode(scene.frames, settings)
-            cases.append({"stream": "h264", **evidence, **measure_scene(scene, frames, tracker)})
+            encoded_case = measure_scene(scene, frames, tracker)
+            deltas = {}
+            for key in ("attitude_error_deg", "relative_position_error_unit_baseline"):
+                old, new = raw_case[key]["median"], encoded_case[key]["median"]
+                deltas[key + "_median"] = new - old if old is not None and new is not None else None
+            deltas["pair_tracking_success_rate"] = (encoded_case["tracking_success_rate"]
+                                                      - raw_case["tracking_success_rate"])
+            deltas["feature_tracking_success_rate_median"] = (
+                encoded_case["track_quality"]["feature_tracking_success_rate"]["median"]
+                - raw_case["track_quality"]["feature_tracking_success_rate"]["median"]
+            )
+            cases.append({"stream": "h264", **evidence, **encoded_case,
+                          "delta_from_raw": deltas})
     return {
         "reference": "deterministic ray-projected passive camera scenes; independent analytic poses",
         "toolchain": {"opencv": cv2.__version__, "numpy": np.__version__,

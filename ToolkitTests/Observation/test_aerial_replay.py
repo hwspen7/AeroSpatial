@@ -1,6 +1,8 @@
 import json
+import subprocess
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import cv2
 import numpy as np
@@ -40,13 +42,14 @@ class AerialReplayTests(unittest.TestCase):
             return SimpleNamespace(status="relative", rotation=second.T @ first,
                                    translation_direction=delta / np.linalg.norm(delta),
                                    candidate_tracks=8, inliers=8, occupied_cells=4,
-                                   inlier_fraction=1.0, reason="accepted")
+                                   inlier_fraction=1.0, tracking_fraction=0.8, reason="accepted")
 
         result = measure_scene(scene, scene.frames, estimate)
         self.assertEqual(result["tracking_success_rate"], 1.0)
         self.assertLess(result["attitude_error_deg"]["p95"], 1e-5)
         self.assertLess(result["relative_position_error_unit_baseline"]["p95"], 1e-8)
         self.assertTrue(result["passed"])
+        self.assertAlmostEqual(result["track_quality"]["feature_tracking_success_rate"]["median"], 0.8)
 
         expected = iter(zip(scene.positions, scene.positions[1:],
                             scene.orientations, scene.orientations[1:]))
@@ -65,7 +68,7 @@ class AerialReplayTests(unittest.TestCase):
         scene = build_scene("weak-texture", count=6)
         result = measure_scene(scene, scene.frames, lambda *args: SimpleNamespace(
             status="degraded", reason="insufficient spatial support", candidate_tracks=4,
-            inliers=1, occupied_cells=1, inlier_fraction=0.25,
+            inliers=1, occupied_cells=1, inlier_fraction=0.25, tracking_fraction=0.2,
         ))
         self.assertFalse(result["passed"])
         self.assertEqual(result["tracking_success_rate"], 0.0)
@@ -75,7 +78,7 @@ class AerialReplayTests(unittest.TestCase):
             measure_scene(scene, scene.frames, lambda *args: SimpleNamespace(
                 status="relative", rotation=np.eye(3), translation_direction=np.full(3, np.nan),
                 reason="invalid", candidate_tracks=4, inliers=1, occupied_cells=1,
-                inlier_fraction=0.25,
+                inlier_fraction=0.25, tracking_fraction=0.2,
             ))
         with self.assertRaisesRegex(ReplayError, "decoder"):
             measure_scene(scene, scene.frames[:-1], lambda *args: None)
@@ -107,3 +110,20 @@ class AerialReplayTests(unittest.TestCase):
                 self.assertEqual(len(evidence["bitstream_sha256"]), 64)
         with self.assertRaisesRegex(ReplayError, "encoder"):
             encode_decode(scene.frames, COMPRESSION_MATRIX[0], ffmpeg="/nonexistent-ffmpeg")
+
+    def test_timed_out_and_damaged_codec_payloads_fail_visibly(self):
+        scene = build_scene("compression", count=6)
+        with patch("subprocess.run", side_effect=subprocess.TimeoutExpired("ffmpeg", 30)):
+            with self.assertRaisesRegex(ReplayError, "encoder:.*timed out"):
+                encode_decode(scene.frames, COMPRESSION_MATRIX[0])
+        for payload in (b"", b"{damaged", b"[]"):
+            with self.subTest(payload=payload):
+                with patch("subprocess.run", side_effect=[
+                    subprocess.CompletedProcess([], 0, stdout=b""),
+                    subprocess.CompletedProcess([], 0, stdout=payload),
+                ]):
+                    with self.assertRaisesRegex(ReplayError, "decoder probe: malformed metadata"):
+                        encode_decode(scene.frames, COMPRESSION_MATRIX[0])
+        bad_buffer = np.empty((62, 360, 640), np.uint8)
+        with self.assertRaisesRegex(ReplayError, "encoder:.*out-of-budget"):
+            encode_decode(bad_buffer, COMPRESSION_MATRIX[0])
