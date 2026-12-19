@@ -36,6 +36,23 @@ def locked_rows(text):
     return rows
 
 
+def verify_build_backend(text, pins):
+    section = re.search(r'(?m)^\[build-system\]\s*\n([\s\S]*?)(?=^\[|\Z)', text)
+    configured = re.search(r'(?m)^requires ?= ?(\[[^\n]*\])$', section[1]) if section else None
+    if not configured:
+        raise ValueError('build backend requires an exact reviewed dependency list')
+    entries = json.loads(configured[1])
+    reviewed = {}
+    for entry in entries:
+        name, operator, version = entry.partition('==')
+        if not operator or (normalize(name), version) not in pins or normalize(name) in reviewed:
+            raise ValueError('isolated build backend is not included in the profile lock')
+        reviewed[normalize(name)] = version
+    if not reviewed:
+        raise ValueError('missing build backend requirements')
+    return reviewed
+
+
 def verify_actions(workflows, reviewed):
     seen={}
     for path,content in workflows.items():
@@ -70,6 +87,7 @@ def receipt(profile):
         raise ValueError('CUDA simulator lock requires Linux x86_64')
     lock=FILES/(profile+'.lock')
     pins=locked_rows(lock.read_text(encoding='utf-8'))
+    build_backend=verify_build_backend((ROOT/'pyproject.toml').read_text(encoding='utf-8'),pins)
     actions=verify_actions({p.name:p.read_text(encoding='utf-8') for p in (ROOT/'.github/workflows').glob('*.yml')},
                            json.loads((FILES/'actions.json').read_text(encoding='utf-8')))
     with tempfile.TemporaryDirectory(prefix='as-dependencies-') as temp:
@@ -124,7 +142,7 @@ def receipt(profile):
         return dict(passed=True,browser_manifest_sha256=browser_manifest,profile=profile,platform=platform.system(),machine=platform.machine(),
                     python=platform.python_version(),installer=actual['pip'],lock_sha256=sha256(lock.read_bytes()).hexdigest(),
                     project_wheel=dict(name=wheel.name,sha256=sha256(wheel.read_bytes()).hexdigest()),
-                    resolved=components,reviewed_write_workflow_actions=actions)
+                    resolved=components,build_backend=build_backend,reviewed_write_workflow_actions=actions)
 
 
 def main(argv=None):

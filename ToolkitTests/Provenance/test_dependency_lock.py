@@ -26,3 +26,14 @@ class DependencyLockTests(unittest.TestCase):
         for ref in ('v4','main','34'*20):
             with self.assertRaises(ValueError):
                 verify({'release.yml':template+ref},review)
+    def test_isolated_backend_matches_both_platform_locks(self):
+        scripts = runpy.run_path(str(MODULE))
+        verify = scripts['verify_build_backend']
+        read = lambda name: (MODULE.parent / name).read_text(encoding='utf-8')
+        pyproject = (MODULE.parents[2] / 'pyproject.toml').read_text(encoding='utf-8')
+        for profile in ('runtime', 'cuda'):
+            rows = scripts['locked_rows'](read(profile + '.lock'))
+            self.assertEqual(verify(pyproject, rows), dict(
+                item for item in rows if item[0] == 'setuptools'))
+            with self.assertRaises(ValueError):
+                verify(pyproject.replace('setuptools==', 'setuptools>='), rows)

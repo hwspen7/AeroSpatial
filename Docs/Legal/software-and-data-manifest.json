@@ -481,7 +481,7 @@
   "python_inputs": {
     "base": [],
     "build-system": [
-      "setuptools>=64"
+      "setuptools==84.2.1"
     ],
     "cuda": [
       "numpy>=1.24",
