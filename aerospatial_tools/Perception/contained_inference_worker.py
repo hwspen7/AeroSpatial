@@ -90,6 +90,7 @@ class ContainedWorker:
         self._used=False
         self._ack=False
         self._reaped=False
+        self._reap_result=None
         self._kill_sent=False
         self._job=None
         self._process=subprocess.Popen(
@@ -177,11 +178,19 @@ class ContainedWorker:
                 return False
             self._kill_sent=True
         if not self._reaped:
+            # Wait for native process exit once in the background rather than
+            # polling POSIX waitpid via Popen.wait(timeout=...). The cleanup
+            # caller still observes the existing grace and retains authority.
+            if self._reap_result is None:
+                self._reap_result=_thread(child.wait)
             try:
-                child.wait(timeout=grace)
-                self._reaped=True
-            except (subprocess.TimeoutExpired,OSError):
+                reaped,_=self._reap_result.get(timeout=grace)
+            except queue.Empty:
                 return False
+            self._reap_result=None
+            if not reaped:
+                return False
+            self._reaped=True
         if os.name=='posix':
             try:
                 os.killpg(child.pid,0)
