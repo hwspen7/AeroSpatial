@@ -34,6 +34,21 @@ public enum AircraftSource: String, Codable, Sendable {
     case dji
 }
 
+/// Flight-controller estimate in east, north, up, measured in meters per second.
+public struct AircraftVelocity: Codable, Equatable, Sendable {
+    public let east: Double
+    public let north: Double
+    public let up: Double
+
+    public init(north: Double, east: Double, down: Double) {
+        self.east = east
+        self.north = north
+        self.up = -down
+    }
+
+    public var isFinite: Bool { east.isFinite && north.isFinite && up.isFinite }
+}
+
 public struct AircraftSnapshot: Codable, Equatable, Sendable {
     public var uptime: TimeInterval
     public var source: AircraftSource
@@ -46,6 +61,10 @@ public struct AircraftSnapshot: Codable, Equatable, Sendable {
     public var batteryPercent: Int?
     public var gimbalUptime: TimeInterval?
     public var batteryUptime: TimeInterval?
+    public var velocityENU: AircraftVelocity?
+    public var aircraftAttitudeDegrees: HeadPose?
+    /// Observed DJI angles in SDK convention; the host supplies mount calibration.
+    public var gimbalAttitudeDegrees: HeadPose?
 
     public init(
         uptime: TimeInterval,
@@ -76,6 +95,9 @@ public struct AircraftSnapshot: Codable, Equatable, Sendable {
         (position?.isValid ?? true) &&
         (altitudeMeters?.isFinite ?? true) &&
         (headingDegrees?.isFinite ?? true) &&
+        (velocityENU?.isFinite ?? true) &&
+        (aircraftAttitudeDegrees?.isFinite ?? true) &&
+        (gimbalAttitudeDegrees?.isFinite ?? true) &&
         (gimbalPitchDegrees?.isFinite ?? true) &&
         (batteryPercent.map { (0...100).contains($0) } ?? true)
     }

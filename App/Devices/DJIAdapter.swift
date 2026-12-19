@@ -20,8 +20,8 @@ final class DJIAdapter: NSObject, DroneAdapter {
     private var onDeviceEvidence: ((DeviceEvidence?) -> Void)?
 
     private enum Update: Sendable {
-        case flight(GeoPoint?, Double?, Double?, Bool)
-        case pitch(Double?)
+        case flight(GeoPoint?, Double?, Double?, Bool, AircraftVelocity?, HeadPose?)
+        case mount(Double?, HeadPose?)
         case battery(Int?)
     }
     private struct Event: Sendable {
@@ -50,7 +50,7 @@ final class DJIAdapter: NSObject, DroneAdapter {
         let time = event.received
         guard accepting, let product = currentAircraft, time >= connectedAt else { return }
         switch event.update {
-        case let .flight(point, altitude, heading, flying):
+        case let .flight(point, altitude, heading, flying, velocity, attitude):
             guard let fc = product.flightController, ObjectIdentifier(fc) == event.source else { return }
             if flying { review = nil }
             guard time > snapshot.uptime else { return }
@@ -58,15 +58,18 @@ final class DJIAdapter: NSObject, DroneAdapter {
             snapshot.position = point
             snapshot.altitudeMeters = altitude
             snapshot.headingDegrees = heading
+            snapshot.velocityENU = velocity
+            snapshot.aircraftAttitudeDegrees = attitude
             snapshot.flying = flying
             var observation = snapshot
             observation.expireMeasurements(at: time)
             onSnapshot?(observation)
-        case let .pitch(value):
+        case let .mount(value, attitude):
             guard let component = product.gimbal, ObjectIdentifier(component) == event.source,
                   time > (snapshot.gimbalUptime ?? 0) else { return }
             snapshot.gimbalUptime = time
             snapshot.gimbalPitchDegrees = value
+            snapshot.gimbalAttitudeDegrees = attitude
         case let .battery(value):
             guard let component = product.battery, ObjectIdentifier(component) == event.source,
                   time > (snapshot.batteryUptime ?? 0) else { return }
@@ -174,7 +177,10 @@ final class DJIAdapter: NSObject, DroneAdapter {
         snapshot.position = nil
         snapshot.altitudeMeters = nil
         snapshot.headingDegrees = nil
+        snapshot.velocityENU = nil
+        snapshot.aircraftAttitudeDegrees = nil
         snapshot.gimbalPitchDegrees = nil
+        snapshot.gimbalAttitudeDegrees = nil
         snapshot.batteryPercent = nil
         onSnapshot?(snapshot)
         // Aircraft stays under physical remote control. This does not disconnect the remote.
@@ -316,19 +322,27 @@ extension DJIAdapter: DJIFlightControllerDelegate {
         let coordinate = location?.coordinate
         let locationSample = coordinate.map { GeoPoint(latitude: $0.latitude, longitude: $0.longitude) }
         let altitude = state.altitude
-        let heading = Double(state.attitude.yaw)
+        let raw = state.attitude
+        let heading = Double(raw.yaw)
+        let attitude = HeadPose(yaw: heading, pitch: Double(raw.pitch), roll: Double(raw.roll))
+        let velocity = AircraftVelocity(north: Double(state.velocityX), east: Double(state.velocityY),
+                                        down: Double(state.velocityZ))
         let flying = state.isFlying
         enqueue(fc, received, .flight(locationSample?.isValid == true ? locationSample : nil,
             altitude.isFinite ? Double(altitude) : nil,
-            heading.isFinite ? Angle.compassDegrees(heading) : nil, flying))
+            heading.isFinite ? Angle.compassDegrees(heading) : nil, flying,
+            velocity.isFinite ? velocity : nil, attitude.isFinite ? attitude : nil))
     }
 }
 
 extension DJIAdapter: DJIGimbalDelegate {
     nonisolated func gimbal(_ gimbal: DJIGimbal, didUpdate state: DJIGimbalState) {
         let received = ProcessInfo.processInfo.systemUptime
-        let pitch = Double(state.attitudeInDegrees.pitch)
-        enqueue(gimbal, received, .pitch(pitch.isFinite ? pitch : nil))
+        let raw = state.attitudeInDegrees
+        let attitude = HeadPose(yaw: Double(state.yawRelativeToAircraftHeading),
+                                pitch: Double(raw.pitch), roll: Double(raw.roll))
+        enqueue(gimbal, received, .mount(attitude.pitch.isFinite ? attitude.pitch : nil,
+                                        attitude.isFinite ? attitude : nil))
     }
 }
 
