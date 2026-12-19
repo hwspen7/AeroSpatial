@@ -3,6 +3,8 @@ import json
 import struct
 import tempfile
 import unittest
+from time import perf_counter_ns
+from unittest.mock import patch
 from pathlib import Path
 
 import numpy as np
@@ -75,10 +77,56 @@ class VisualSDKTests(unittest.TestCase):
 
     def test_transport_rejects_untrusted_header_without_reading_body(self):
         import io
-        incoming = io.BytesIO(struct.pack(">4sIII", b"ASVW", 1, 1, 256*1024**2+1))
+        incoming = io.BytesIO(struct.pack(">4sIIIQ", b"ASVW", 1, 1, 256*1024**2+1, 1))
         outgoing = io.BytesIO()
         self.assertEqual(serve(self.service, incoming, outgoing), 2)
         self.assertEqual(outgoing.getvalue(), b"")
+
+    def test_metric_deadline_inside_transaction_rolls_back(self):
+        self.service.dispatch(1, self.config)
+        self.service.dispatch(2, self.frame(100_000_000))
+        expires = perf_counter_ns() + 10_000_000_000
+        with patch("aerospatial_tools.Mapping.metric_slam.perf_counter_ns",
+                   side_effect=[0, 0, expires]):
+            with self.assertRaisesRegex(TimeoutError, "before commit"):
+                self.service.dispatch(2, self.frame(150_000_000, 2), deadline_ns=expires)
+        self.assertEqual(len(self.service.dispatch(3, b"")["trajectory"]), 1)
+        self.assertEqual(self.service.dispatch(2, self.frame(150_000_000, 2))["frontier"], 2)
+
+    def test_inertial_modes_follow_known_pose_but_enroll_sparse_map_keyframes(self):
+        transform = np.eye(4).tolist()
+        for mode in ("depth-imu", "stereo-imu"):
+            with self.subTest(mode=mode):
+                worker = VisualSession(self.database.with_name(mode+".sqlite"))
+                try:
+                    config = dict(json.loads(self.config), mode=mode, initial_body=transform,
+                                  initial_velocity=[4/210/.05, 0, 0], initial_bias=[0]*6)
+                    if mode == "stereo-imu":
+                        config["stereo_baseline_m"] = 20/210
+                    worker.dispatch(1, json.dumps(config).encode())
+                    for frame in range(3):
+                        exposure = 100_000_001 + 50_000_000 * frame
+                        meta = dict(width=320, height=240, receipt_ns=exposure+500_000,
+                                    exposure_ns=exposure, uncertainty_ns=50_000, body_from_camera=transform)
+                        gray = np.roll(self.gray, -2*frame, axis=1)
+                        if frame:
+                            meta.update(imu_ns=[exposure-50_000_000, exposure-25_000_000, exposure],
+                                        imu=[[0, 0, 9.80665, 0, 0, 0]]*3)
+                        if mode == "stereo-imu":
+                            meta.update(right_exposure_ns=exposure, right_uncertainty_ns=50_000)
+                            encoded = json.dumps(meta).encode()
+                            data = struct.pack("<I", len(encoded)) + encoded + gray.tobytes() + np.roll(gray,-10,axis=1).tobytes()
+                        else:
+                            data = payload(meta, gray, self.depth)
+                        reply = worker.dispatch(2, data)
+                        self.assertEqual(reply["bundle_adjusted"], bool(frame))
+                        self.assertAlmostEqual(reply["position_m"][0], frame*4/210, delta=.02)
+                        self.assertEqual(reply["map_keyframe"], not frame)
+                    scene = worker.dispatch(3, b"")
+                    self.assertEqual(len(scene["trajectory"]), 3)
+                    self.assertGreater(len(scene["landmarks"]), 100)
+                finally:
+                    worker.close()
 
     def test_unknown_mode_is_rejected_without_opening_database(self):
         config = json.loads(self.config)
