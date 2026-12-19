@@ -723,3 +723,14 @@ passes the unchanged loss/retry control. Keep a single coherent trajectory:
 never union two pose frontiers, alter a timestamp, or read reference poses
 to select either replay. Both attempts retain the original source bounds,
 window size, calibration, inlier and independent-reference criteria.
+
+### Liveness checks inside an inference request
+
+The public wall deadline and the existing native termination reserve stay
+unchanged. During a blocked pipe wait, reuse the existing 50 ms native wait
+poll interval as the maximum interval between read-only POSIX child-state
+checks. Never extend an earlier deadline to reach another poll. Only a
+kernel-observed stopped state of the current owned child allows early
+termination. Unavailable state information, normal sleep, and unsupported
+platforms preserve the original elapsed-time watchdog. The gate does not
+credit release until the existing reaper and containment checks succeed.
