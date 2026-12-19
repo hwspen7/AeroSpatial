@@ -104,3 +104,30 @@ class PoseOutputTests(unittest.TestCase):
         report = session.frame(IMAGE, T + 550_000_000).record()
         self.assertEqual(report["telemetry"]["freshness"], "stale")
         self.assertIsNotNone(report["tracking"]["quality"])
+
+    def test_raw_position_clock_does_not_overwrite_camera_tracking_state(self):
+        from aerospatial_tools.Observation.raw_measurements import (
+            DelayModel, GnssFix, GnssModel, RawObservationModel,
+        )
+
+        model = RawObservationModel(gnss=GnssModel(np.eye(6), DelayModel(.02, .01, 1.),
+                                                   DelayModel(.015, .02, 1.)))
+        fusion = ConsumerFusion(T, epoch=1, raw_model=model)
+        mount = MovingMount(body_from_mount=np.eye(4), mount_from_camera=np.eye(4), epoch=1)
+        engine = PassiveCameraEngine(np.eye(3), fusion, mount, np.eye(4))
+        session = PassiveOutputSession(engine, frame_id="survey-enu", clock_domain="replay-projected-host",
+                                       clock=lambda: T + 30_000_000)
+        receipt = T + 25_000_000
+        result = session.raw_observation(GnssFix(1, 1, receipt, (0, 0, 0), (0, 0, 0),
+                                                 T + 1_000_000), receipt)
+        self.assertEqual(result.used, ("gnss-position", "gnss-velocity"))
+        frame, output = session.frame_with_result(IMAGE, T + 26_000_000)
+        packet = output.record()
+        self.assertEqual(packet["clock"], "replay-projected-host")
+        self.assertEqual(packet["tracking"]["state"], frame.visual)
+        raw = packet["raw_observations"]["gnss"]
+        self.assertEqual(raw["effective_ns"]["gnss-position"], str(T + 1_000_000))
+        self.assertEqual(raw["effective_ns"]["gnss-velocity"], str(receipt - 15_000_000))
+        self.assertEqual(raw["time_basis"], {"gnss-position": "host-mapped-sensor-time",
+                                             "gnss-velocity": "modeled-on-host-clock"})
+        self.assertIsNone(packet["telemetry"])

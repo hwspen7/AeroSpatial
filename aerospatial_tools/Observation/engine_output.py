@@ -271,7 +271,7 @@ class PassiveOutputSession:
                     return dict(source, freshness=freshness)
             return None
         telemetry = at_frame(self._telemetry)
-        raw = {kind: state for kind, source in self._raw.items() if (state := at_frame(source)) is not None}
+        raw = {kind: event for kind, source in self._raw.items() if (event := at_frame(source)) is not None}
         record = dict(format="aerospatial.passive-pose", frame_id=self._frame_id,
                       clock=self._clock_domain, epoch=str(self._engine.fusion.source_epoch),
                       sequence=str(self._sequence), arrival_ns=str(arrival_ns), publication_ns=str(now),

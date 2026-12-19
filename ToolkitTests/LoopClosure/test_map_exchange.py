@@ -67,3 +67,30 @@ class MapExchangeTests(unittest.TestCase):
                 stream.truncate(MAX_MAP_BYTES + 1)
             with self.assertRaisesRegex(ValueError, "byte budget"):
                 load_metric_map(target)
+
+    def test_survey_backed_map_retains_explicit_datum_and_held_out_residual(self):
+        from aerospatial_tools.Geometry.site_geodesy import (
+            GeodeticPoint, LocalSite, SurveyControl, align_map_to_site,
+        )
+
+        site = LocalSite(GeodeticPoint(45., 6., 120.), "survey")
+        control_xyz = [(0., 0., 0.), (2., 0., 0.), (0., 2., 0.),
+                       (1., 0., 2.), (2., 2., 1.), (0., 3., 2.)]
+        shift = np.array([4., 5., 6.])
+        points = [SurveyControl(str(i), xyz, site.from_enu(shift + xyz))
+                  for i, xyz in enumerate(control_xyz)]
+        alignment = align_map_to_site(site, "camera-map", points[:3], points[3:])
+        with TemporaryDirectory() as d, GlobalLoopMap(Path(d, "map.db"), "rig") as store:
+            store.append(LoopFrame("camera", 1, {"point": (0., 0., 0.)}), epoch=0, expected_revision=0)
+            target = Path(d, "map.json")
+            record = export_metric_map(store, target, alignment=alignment)
+            self.assertEqual(load_metric_map(target), record)
+            coords = record["coordinates"]
+            self.assertEqual(coords["frame_id"], "survey")
+            self.assertEqual(coords["source_frame_id"], "camera-map")
+            self.assertEqual(coords["survey"]["site"]["origin"]["vertical_datum"], "ellipsoid")
+            self.assertEqual(coords["survey"]["holdout_controls"], 3)
+            self.assertEqual(coords["survey"]["holdout_max_m"], alignment.holdout_max_m)
+            self.assertLess(coords["survey"]["holdout_max_m"], alignment.tolerance_m)
+            with self.assertRaisesRegex(ValueError, "relabeled|relabelled"):
+                map_snapshot_record(store, frame_id="different-site", alignment=alignment)
