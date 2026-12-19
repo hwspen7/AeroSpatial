@@ -1,4 +1,5 @@
 """Minimum-tier acceptance must fail closed without fresh, coherent observations."""
+from contextlib import closing
 import json
 from pathlib import Path, PurePosixPath
 import subprocess
@@ -159,7 +160,7 @@ class MinimumDeviceWorkloadTests(unittest.TestCase):
             self.assertEqual([index for index, _ in finished], [0, 1, 2])
             self.assertEqual(sorted(stamp for _, stamp in finished),
                              [stamp for _, stamp in finished])
-            with sqlite3.connect(target) as db:
+            with closing(sqlite3.connect(target)) as db:
                 self.assertEqual(db.execute("SELECT serial FROM pose ORDER BY serial").fetchall(),
                                  [(0,), (1,), (2,)])
 
@@ -184,7 +185,7 @@ class MinimumDeviceWorkloadTests(unittest.TestCase):
                     writer.submit((2, 2, bytes(128)))
                     release.set()
             self.assertEqual(finished, [0])
-            with sqlite3.connect(target) as db:
+            with closing(sqlite3.connect(target)) as db:
                 self.assertEqual(db.execute("SELECT serial FROM pose ORDER BY serial").fetchall(), [(0,)])
 
     def test_controlled_timeout_reaps_child(self):
