@@ -234,30 +234,51 @@ def _relative(first,second,k,shape,geometry_match,shutter_matches,verify_patches
     homography,h=cv2.findHomography(first,second,cv2.RANSAC,REPROJECTION_PX)
     planar=int(h.sum()) if h is not None else 0
     h_ok=h is not None and _support(first,second,h.ravel().astype(bool),shape)[2]
-    e,med=cv2.findEssentialMat(first,second,k,method=cv2.RANSAC,prob=.999,threshold=REPROJECTION_PX)
-    if e is None or med is None or e.shape[1]!=3 or e.shape[0]%3:
-        return AerialPair("planar" if h_ok else "lost","unconstrained-homography" if h_ok else "no-static-pose",**base)
     candidates=[]
-    for essential in np.vsplit(e,e.shape[0]//3):
-        count,r,t,matched=cv2.recoverPose(essential,first,second,k,mask=med.copy())
-        mask=matched.ravel().astype(bool)
-        count,cells,good=_support(first,second,mask,shape)
-        if not good:
+    # Preserve the prior positive-depth range when it is stricter than
+    # the observable disparity envelope.
+    depth_bound=min(50.,max(float(k[0,0]),float(k[1,1]))/MIN_PARALLAX_PX)
+    # A minimal fit can converge to an epipolar consensus that has no
+    # stable positive-depth pose. Try independent estimators only if the
+    # preferred one does not produce a usable geometric hypothesis.
+    methods=tuple(dict.fromkeys(getattr(cv2,name) for name in
+                  ("RANSAC","USAC_ACCURATE","USAC_MAGSAC") if hasattr(cv2,name)))
+    for method in methods:
+        try:
+            e,med=cv2.findEssentialMat(first,second,k,method=method,prob=.999,threshold=REPROJECTION_PX)
+        except cv2.error:
             continue
-        angle=np.arccos(np.clip(np.sum(((r@x[mask].T).T)*y[mask],axis=1),-1,1))
-        parallax=float(np.median(angle)*min(k[0,0],k[1,1]))
-        matrix=np.linalg.inv(k).T@essential@np.linalg.inv(k)
-        x0,x1=np.c_[first[mask],np.ones(count)],np.c_[second[mask],np.ones(count)]
-        left,right=x1@matrix,x0@matrix.T
-        denom=np.sqrt(np.sum(left[:,:2]**2+right[:,:2]**2,axis=1))
-        if np.any(denom<=0):
+        if e is None or med is None or not np.isfinite(e).all() or e.shape[1]!=3 or e.shape[0]%3:
             continue
-        error=float(np.median(np.abs(np.sum(x0*left,axis=1))/denom))
-        if np.isfinite(parallax) and np.isfinite(error) and error<=REPROJECTION_PX:
-            candidates.append((count,cells,error,parallax,r,t.ravel(),mask))
+        for essential in np.vsplit(e,e.shape[0]//3):
+            try:
+                if depth_bound == 50.:
+                    _,r,t,matched=cv2.recoverPose(essential,first,second,k,mask=med.copy())
+                else:
+                    _,r,t,matched,_=cv2.recoverPose(essential,first,second,k,
+                        distanceThresh=depth_bound,mask=med.copy())
+            except cv2.error:
+                continue
+            mask=matched.ravel().astype(bool)
+            count,cells,good=_support(first,second,mask,shape)
+            if not good:
+                continue
+            angle=np.arccos(np.clip(np.sum(((r@x[mask].T).T)*y[mask],axis=1),-1,1))
+            parallax=float(np.median(angle)*min(k[0,0],k[1,1]))
+            matrix=np.linalg.inv(k).T@essential@np.linalg.inv(k)
+            x0,x1=np.c_[first[mask],np.ones(count)],np.c_[second[mask],np.ones(count)]
+            left,right=x1@matrix,x0@matrix.T
+            denom=np.sqrt(np.sum(left[:,:2]**2+right[:,:2]**2,axis=1))
+            if np.any(denom<=0):
+                continue
+            error=float(np.median(np.abs(np.sum(x0*left,axis=1))/denom))
+            if np.isfinite(parallax) and np.isfinite(error) and error<=REPROJECTION_PX:
+                candidates.append((count,cells,error,parallax,r,t.ravel(),mask))
+        if candidates and max(c[3] for c in candidates)>=MIN_PARALLAX_PX:
+            break
     if not candidates:
         return AerialPair("planar" if h_ok else "lost","unconstrained-homography" if h_ok else "no-distributed-majority",**base)
-    count,cells,err,px,r,t,mask=min(candidates,key=lambda v:(-v[0],-v[1],v[2]))
+    count,cells,err,px,r,t,mask=min(candidates,key=lambda v:(v[3]<MIN_PARALLAX_PX,-v[0],-v[1],v[2]))
     quality=dict(candidate_tracks=len(first),inliers=count,inlier_fraction=count/len(first),
                  occupied_cells=cells,median_parallax_px=px,median_reprojection_px=err,
                  metric_reason=base.get("metric_reason","no-certified-ground-observation"))

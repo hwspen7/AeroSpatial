@@ -451,3 +451,11 @@ OpenCV accurate and MAGSAC robust fits, each with its own independent
 epipolar support and the same validation. Increasing inlier tolerance or
 publishing the highest support regardless of depth would admit erroneous
 handedness and distant planar alternatives.
+
+An experimental use of the full geometric search distance improved
+coverage but admitted reversed translations in the sparse-texture fixture:
+its compressed position-error p95 became 1.932 unit baselines. Preserve
+the existing OpenCV 50-unit depth cap whenever it is shorter than the
+derived optical maximum. Use independent robust fits for the remaining
+valid coverage. This retains the sparse-case sign check and the published
+replay thresholds rather than converting distant, ambiguous tracks to pose.
