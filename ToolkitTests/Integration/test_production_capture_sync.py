@@ -26,7 +26,13 @@ class ProductionCaptureSyncTests(unittest.TestCase):
         self.times=100_000_001+100_000_000*np.arange(9)
         self.receipts=self.times+np.array([500_000,9_200_000,1_300_000,7_700_000,2_000_000,
                                          3_300_000,6_000_000,1_500_000,4_700_000])
-        self.imu_times=100_000_001+10_000_000*np.arange(81)
+        self.raw_imu=70_000_001+10_000_000*np.arange(83,dtype=np.int64)
+        self.imu_times=90_000_001+10_000_200*np.arange(83,dtype=np.int64)
+        self.imu_clock=dict(source_clock='imu-clock-from-rig',calibration_revision='imu-fit-certified',
+                            source_anchor_ns=70_000_001,host_anchor_ns=90_000_001,drift_ppb=20_000,
+                            drift_uncertainty_ppb=1_000,anchor_uncertainty_ns=20_000,
+                            source_first_ns=60_000_001,source_last_ns=1_000_000_001,
+                            holdout=dict(source_ns=170_000_001,host_ns=190_002_001,uncertainty_ns=200))
         self.imu=np.tile([0.,0.,9.80665,0.,0.,0.],(len(self.imu_times),1))
         self.make('initial', [0], initial=True)
         self.make('first', [1,2])
@@ -38,7 +44,7 @@ class ProductionCaptureSyncTests(unittest.TestCase):
     def source_time(host):
         return int(host)-47_000_000+(int(host)-100_000_001)//100_000
 
-    def make(self,name,ids,*,initial=False,generation=1,mono='left-clock',skew=0,stereo=False,truncated_imu=False):
+    def make(self,name,ids,*,initial=False,generation=1,mono='left-clock',skew=0,stereo=False,truncated_imu=False,imu_uncertainty=30_000,imu_timestamp_error=0):
         t=self.times[ids]
         pixels=np.array([np.roll(self.image,-3*i,axis=1) for i in ids])
         archive=dict(exposure_ns=t,receipt_ns=self.receipts[ids],uncertainty_ns=np.full(len(ids),50_000),
@@ -59,7 +65,9 @@ class ProductionCaptureSyncTests(unittest.TestCase):
                            clock_domain='host-monotonic')
         else:
             tail=slice(-2,None) if truncated_imu else slice(None)
-            archive.update(imu_ns=self.imu_times[tail],imu=self.imu[tail])
+            archive.update(imu_ns=self.imu_times[tail]+imu_timestamp_error,imu=self.imu[tail],
+                           imu_source_ns=self.raw_imu[tail],
+                           imu_uncertainty_ns=np.full(len(self.raw_imu[tail]),imu_uncertainty,dtype=np.int64))
         path=self.inbox/(name+'.npz')
         np.savez(path,**archive)
         digest=sha256(path.read_bytes()).hexdigest()
@@ -80,6 +88,8 @@ class ProductionCaptureSyncTests(unittest.TestCase):
                                      receipt_ns=str(self.receipts[i]),source_ns=str(self.source_time(host)))
                                 for i,host in zip(ids,sensor_times)])
         record=proof(mono,t)
+        if not initial:
+            record['inertial_clock']={key:self.imu_clock[key] for key in ('source_clock','calibration_revision')}
         if stereo:
             record['stereo_right']=proof('right-clock',t+skew)
         self.save_proof(name,record)
@@ -91,7 +101,7 @@ class ProductionCaptureSyncTests(unittest.TestCase):
     def run_worker(self,requests,*extra,initial='initial',check=True):
         config=dict(schema='aerospatial.live-camera-source/1',capture_id='simulation-calibrated-rig',
                     calibration='fixture-calibration',left_clock='left-clock',
-                    right_clock='right-clock' if initial.startswith('stereo') else None)
+                    right_clock='right-clock' if initial.startswith('stereo') else None,imu=self.imu_clock)
         (self.trust/'source.json').write_text(json.dumps(config),encoding='utf-8')
         cmd=[sys.executable,'-m','aerospatial_tools.camera_stream',str(self.inbox/(initial+'.npz')),
              str(self.inbox),'--require-exposure-proof','--live-proof-directory',str(self.trust),
@@ -107,7 +117,7 @@ class ProductionCaptureSyncTests(unittest.TestCase):
         inbox.mkdir()
         trusted.mkdir()
         config=dict(schema='aerospatial.live-camera-source/1',capture_id='simulation-calibrated-rig',
-                    calibration='fixture-calibration',left_clock='left-clock',right_clock=None)
+                    calibration='fixture-calibration',left_clock='left-clock',right_clock=None,imu=self.imu_clock)
         (trusted/'source.json').write_text(json.dumps(config),encoding='utf-8')
         for name in ('initial','first','next'):
             (self.inbox/(name+'.npz')).replace(inbox/(name+'.npz'))
@@ -123,7 +133,9 @@ class ProductionCaptureSyncTests(unittest.TestCase):
                          dict(mode='unverified-replay',exposure='unverified-archive-time',hardware_attested=False))
         checked_replay=worker('--calibrated-replay')
         self.assertEqual(checked_replay.returncode,0,checked_replay.stderr)
-        self.assertEqual(json.loads(checked_replay.stdout.splitlines()[-1])['timing_provenance']['mode'],'calibrated-replay')
+        self.assertEqual(json.loads(checked_replay.stdout.splitlines()[-1])['timing_provenance'],
+                         dict(mode='unverified-calibrated-replay',exposure='calibrated-archive-time',
+                              hardware_attested=False))
         missing=worker('--require-exposure-proof')
         self.assertNotEqual(missing.returncode,0)
         self.assertIn('--live-proof-directory',missing.stderr)
@@ -208,6 +220,59 @@ class ProductionCaptureSyncTests(unittest.TestCase):
                                   input='',capture_output=True,text=True,timeout=15)
         self.assertNotEqual(legacy_run.returncode,0)
         self.assertIn('exposure-proof admission mode',legacy_run.stderr)
+
+    def test_inertial_clock_contract_corrects_offset_drift_and_rejects_before_commit(self):
+        bad_revision=self.make('wrong-imu-revision',[1,2])
+        bad_revision['inertial_clock']['calibration_revision']='another-imu-revision'
+        self.save_proof('wrong-imu-revision',bad_revision)
+        bad_domain=self.make('wrong-imu-clock',[1,2])
+        bad_domain['inertial_clock']['source_clock']='unknown-imu-clock'
+        self.save_proof('wrong-imu-clock',bad_domain)
+        missing=self.make('missing-imu-revision',[1,2])
+        missing.pop('inertial_clock')
+        self.save_proof('missing-imu-revision',missing)
+        self.make('unbounded-imu',[1,2],imu_uncertainty=1_980_000)
+        self.make('forged-imu-center',[1,2],imu_timestamp_error=1)
+        commands=('wrong-imu-revision','wrong-imu-clock','missing-imu-revision',
+                  'unbounded-imu','forged-imu-center','first')
+        events=self.run_worker(''.join(f'{name}.npz\n' for name in commands),'--checkpoint',self.state)
+        self.assertEqual([event['status'] for event in events],
+                         ['ready','rejected','rejected','rejected','rejected','rejected','accepted'],events)
+        self.assertIn('calibration revision',events[1]['reason'])
+        self.assertIn('source clock',events[2]['reason'])
+        self.assertIn('missing IMU',events[3]['reason'])
+        self.assertIn('uncertainty',events[4]['reason'])
+        self.assertIn('mapped timestamps',events[5]['reason'])
+        accepted=events[-1]
+        clock=accepted['inertial_clock']
+        self.assertEqual((clock['source_clock'],clock['calibration_revision']),
+                         ('imu-clock-from-rig','imu-fit-certified'))
+        self.assertEqual([int(clock['first_mapped_ns']),int(clock['last_mapped_ns'])],
+                         self.imu_times[[0,-1]].tolist())
+        self.assertGreater(clock['maximum_alignment_uncertainty_ns'],50_000)
+        self.assertLess(clock['maximum_alignment_uncertainty_ns'],2_000_000)
+        self.assertLess(abs(accepted['pose_matrices'][-1][0][3]-.08),.01)
+        recovery=self.run_worker('next.npz\n','--checkpoint',self.state)
+        self.assertEqual(recovery[0]['checkpoint_generation'],1)
+        self.assertEqual(recovery[0]['last_committed'],accepted)
+        self.assertEqual(recovery[-1]['status'],'accepted')
+        self.imu_clock=self.imu_clock | {'calibration_revision':'replaced-at-restart'}
+        changed=self.run_worker('next.npz\n','--checkpoint',self.state,check=False)
+        self.assertNotEqual(changed.returncode,0)
+        self.assertIn('IMU calibration revision',changed.stderr)
+
+    def test_inertial_enrollment_refuses_forged_holdout_and_reused_camera_clock(self):
+        original=self.imu_clock
+        self.imu_clock=original | {'holdout':original['holdout'] | {'host_ns':original['holdout']['host_ns']+4_000_000}}
+        bad_holdout=self.run_worker('first.npz\n',check=False)
+        self.assertNotEqual(bad_holdout.returncode,0)
+        self.assertEqual(bad_holdout.stdout,'')
+        self.assertIn('independent IMU calibration holdout',bad_holdout.stderr)
+        self.imu_clock=original | {'source_clock':'left-clock'}
+        duplicate=self.run_worker('first.npz\n',check=False)
+        self.assertNotEqual(duplicate.returncode,0)
+        self.assertEqual(duplicate.stdout,'')
+        self.assertIn('IMU source clock must be independent',duplicate.stderr)
 
     def test_dual_clock_proof_and_skew_in_production_stereo_path(self):
         self.make('stereo-init',[0],initial=True,stereo=True,skew=20_000)
