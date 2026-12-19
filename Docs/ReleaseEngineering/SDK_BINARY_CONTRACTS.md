@@ -33,3 +33,28 @@ redistributable entries in clean mode. Keep proof from the exact VM with
 the artifact record. The private Windows build job uses `--hosted` and
 labels that result as a developer image; its success, PE metadata, and
 cross-compilation do not establish execution on a fresh machine.
+
+## Language contract on the archived installation
+
+The release matrix verifies each extracted archive against the pinned
+manifest and then loads the exact hashed library, never a source-tree or
+statically linked substitute. The old-header C consumer and the Python
+binding exercise both libraries. An independently compiled current C
+consumer and a native Swift FFI consumer exercise the current library's
+host callback, exact integral timestamps above 2^53, current versus
+historical graph results, actual runtime profiling, and calibrated IMU
+interpolation with no writes on rejected inputs. The two compiled consumers
+check the loader's module identity as well as the enclosing digest check.
+
+The supported Linux x86_64 and macOS arm64 SDKs require the native Swift
+consumer; a missing Swift compiler fails qualification. Windows x86_64
+has C, Python, and the old-header client in this matrix; Windows Swift is
+outside the supported installed SDK contract. Native host execution is
+required for each target independently. A private build/download matrix
+qualifies only those exact artifacts; it is not a public release test.
+
+To rerun the current consumer matrix from one extracted, reviewed archive:
+
+```text
+python Scripts/qualify-sdk-abi.py --pinned-install-tree 6 SDK_SHA256 SDK_PREFIX --legacy-probe-dir LEGACY_PROBE_DIRECTORY --installed-languages
+```

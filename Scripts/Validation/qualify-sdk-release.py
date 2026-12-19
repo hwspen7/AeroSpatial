@@ -373,13 +373,22 @@ def verify(origin,expected,output,probe_dir):
                 'Windows SDK runtime dependency manifest differs from binary')
     invoke=[sys.executable,ROOT/'Scripts'/'qualify-sdk-abi.py','--pinned-install-tree',
             str(minor),document['library_sha256'],output,'--legacy-probe-dir',probe_dir]
+    if minor>=6:
+        invoke.append('--installed-languages')
     env=dict(os.environ)
     env['PYTHONPATH']=os.pathsep.join(filter(None,(str(ROOT),env.get('PYTHONPATH'))))
-    result=subprocess.run(invoke,capture_output=True,text=True,timeout=120,env=env)
+    result=subprocess.run(invoke,capture_output=True,text=True,timeout=360,env=env)
     require(result.returncode==0,'native release asset probe failed: '+(result.stderr+result.stdout)[:4096])
     reports=json.loads(result.stdout)
     require(len(reports)==1 and reports[0].get('legacy_runtime_client'),
             'legacy client evidence missing for release asset')
+    if minor>=6:
+        languages=reports[0].get('installed_language_contracts',{})
+        check_states={'c':'passed','python':'passed',
+                      'swift':'not-supported' if host()[0]=='Windows' else 'passed'}
+        require(languages.get('sdk_sha256')==document['library_sha256'] and
+                all(languages.get(lang,{}).get('status')==state for lang,state in check_states.items()),
+                'current release language matrix is missing or points to a different SDK artifact')
     return dict(tag=tag,revision=revision,manifest_sha256=manifest_sha,
                 archive_sha256=document['archive_sha256'],project_license=project_license,
                 sdk_public_exports=exports,native=reports[0])

@@ -1,0 +1,13 @@
+cmake_minimum_required(VERSION 3.16)
+project(AeroSpatialInstalledC LANGUAGES C)
+if(NOT IS_DIRECTORY "${AEROSPATIAL_INSTALLED_INCLUDE}")
+  message(FATAL_ERROR "Provide the exact extracted SDK include directory")
+endif()
+add_executable(sdk_current_c current_client.c)
+target_compile_features(sdk_current_c PRIVATE c_std_11)
+target_include_directories(sdk_current_c PRIVATE "${AEROSPATIAL_INSTALLED_INCLUDE}")
+if(CMAKE_DL_LIBS)
+  target_link_libraries(sdk_current_c PRIVATE ${CMAKE_DL_LIBS})
+endif()
+set_target_properties(sdk_current_c PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded"
+  RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/probe-bin>")
