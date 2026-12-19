@@ -283,3 +283,27 @@ Run complete pinned public raw-sensor qualification with the unchanged
 path. Keep any flight-controller-like transformations of the recorded data
 labelled as fixture conditions, and require real recordings before device
 claims. Protect prior compatibility with existing route and fixture assertions.
+
+## Hosted durability measurement starts after prerequisite writeback
+
+The full minimum-device qualifier succeeded on the independently mounted
+ext4 disk in three unchanged trials. On two GitHub runners sharing the root
+block filesystem with checkout and dependency setup, each first trial
+exceeded the latency cap in durable commit and each following trial passed.
+On the second runner, the worst frame spent 330.009 ms awaiting durable
+acknowledgment, compared with 4.538 ms in decode and 18.276 ms in estimation.
+There was no CPU throttling. These observations isolate the wait to I/O;
+they do not identify which queued writes caused the storage latency.
+
+Alternatives were an arbitrary settle delay, discarding the first trial,
+changing the journal durability, or synchronously finishing setup I/O and
+then running all existing exposure-to-durable trials. A sleep does not
+establish completion and the next two options weaken the acceptance
+contract. Use native filesystem synchronization for the already written
+dependency, staging, and benchmark-storage filesystems before the trial
+clock begins. A synchronization failure stops the workflow. Retain the
+same block filesystem, the same namespace and accounting, all three
+measured trials, FULL transactions, and the unchanged latency and drop
+thresholds. An actual stall during the measured workload still fails.
+Verify the shell contract and qualification on clean hosted runners and
+retain the original red receipts if the storage stall recurs.
