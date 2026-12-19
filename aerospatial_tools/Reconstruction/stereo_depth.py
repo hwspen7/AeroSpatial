@@ -77,6 +77,7 @@ def feature_depth(left, right, pixels, *, fx, baseline_m, max_disparity=96):
     dy, dx = np.meshgrid(delta, delta, indexing='ij')
     dx, dy = dx.ravel(), dy.ravel()
     d = np.arange(min(max_disparity+1, width-2*radius))
+    side = 2*radius+1
     output = np.full(len(points), np.nan)
     safe = ((points[:, 0] >= radius) & (points[:, 0] < width-radius-.5)
             & (points[:, 1] >= radius) & (points[:, 1] < height-radius-.5))
@@ -92,9 +93,15 @@ def feature_depth(left, right, pixels, *, fx, baseline_m, max_disparity=96):
         valid = (centers >= radius) & (centers < width-radius)
         # Clamp only for gathering; out-of-bounds alternatives never compete.
         sample_x = np.clip(centers, radius, width-radius-1)
-        candidates = other[y[:, None, None]+dy, sample_x[:, :, None]+dx].astype(np.float32)
+        # Gather complete windows using their top-left indices. Each candidate
+        # keeps the same row-major samples and float32 reductions as the
+        # direct per-pixel gather, without two additional index tensors.
+        tile = np.lib.stride_tricks.sliding_window_view(other, (side, side))
+        candidates = tile[y[:, None]-radius, sample_x-radius].reshape(len(center),len(d),-1).astype(np.float32)
         candidates -= candidates.mean(axis=2, keepdims=True)
-        costs = np.mean(np.abs(candidates-patches[:, None, :]), axis=2)
+        np.subtract(candidates, patches[:, None, :], out=candidates)
+        np.abs(candidates, out=candidates)
+        costs = candidates.mean(axis=2)
         costs[~valid] = np.inf
         index = costs.argmin(axis=1)
         row = np.arange(len(center))

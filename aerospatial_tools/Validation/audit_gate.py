@@ -81,6 +81,9 @@ def main(argv=None):
     sequence.add_argument("--marker-calibration", type=Path)
     network = commands.add_parser("external-network", help="Qualify passive poses across independent processes")
     network.add_argument("--recorded-archive", type=Path, required=True)
+    minimum_workload = commands.add_parser("minimum-device-workload", help="Qualify the fixed minimum desktop workload")
+    from aerospatial_tools.minimum_device_workload import configure as configure_minimum_workload
+    configure_minimum_workload(minimum_workload)
     strict = commands.add_parser("strict-tests", help="Run required repository test modules")
     strict.add_argument("--expected-count", type=int)
     strict.add_argument("modules", nargs="+")
@@ -151,6 +154,11 @@ def main(argv=None):
     if args.command == "multi-process-quotas":
         from aerospatial_tools.Validation.process_tree_qualification import main as qualify_tree
         return qualify_tree([])
+    if args.command == "minimum-device-workload":
+        from aerospatial_tools.minimum_device_workload import qualify as qualify_minimum_workload
+        if args.native != (args.recorded_archive is not None):
+            minimum_workload.error("--native requires --recorded-archive; fixture does not accept archive inputs")
+        return qualify_minimum_workload(args)
     if args.command == "large-map":
         from aerospatial_tools.MapQualification.large_map_scale import main as qualify_large_map
         return qualify_large_map(["--recorded-archive", str(args.recorded_archive)])

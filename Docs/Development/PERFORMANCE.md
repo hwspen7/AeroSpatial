@@ -49,3 +49,51 @@ card does not qualify device-specific performance.
 ## Safety and accuracy caveats
 
 Coordinate conversion assumes WGS84 geodetic positions with *ellipsoidal* heights, which must never be silently conflated with a DJI relative flight altitude. `ClockBridge` only estimates drift and offset from good paired samples. It is not a precise clock synchronization protocol and it must not expand the command gate's allowed staleness. The current SDK adapter is not flight validated.
+
+## Minimum-device stereo and inertial workload
+
+The [threshold record](../ReleaseEngineering/thresholds.md#minimum-device-workload)
+defines the lowest CPU-only Linux desktop tier, 20 Hz stereo / 200 Hz
+inertial load, and independent latency, on-time frame rate, drop count,
+peak resident memory, package power, and hardware thermal criteria.
+The latency frontier starts at scheduled host arrival and ends at
+durable pose commit; late completions stay in the latency distribution
+and also count against the real-time output rate.
+
+On Linux x86_64, create a Python environment with the `mapping` extra and
+run the resource-confined qualification fixture from the checkout:
+
+```sh
+python -m pip install -e '.[mapping]' pyyaml
+audit-gate minimum-device-workload
+```
+
+The command requires the util-linux `unshare` executable and permission
+to create user, PID, mount, IPC and UTS namespaces. It fails if isolation
+cannot be established. It verifies CPU affinity and a kernel-enforced
+address-space limit, including an allocation-refusal control. It runs
+the production stereo/IMU estimator on a pinned sensor generator at
+workload rate and reopens the resulting durable pose database. The
+power and thermal channels in this receipt are **simulated**; its
+mode is `resource-confined-fixture`. It cannot set
+`native_hardware_qualified`.
+
+On the declared desktop host, use the original publisher archive
+already pinned for public sequence qualification. Run with authorized
+read access to SMBIOS capacity, Intel RAPL package energy, and the thermal-throttle
+system counters. Sample detection or benchmark read permissions
+must not be widened on an unapproved host. Missing counters,
+archive corruption, the wrong host, and timing or integrity failure
+cause a nonzero result.
+
+```sh
+audit-gate minimum-device-workload --native --recorded-archive "$EUROC_VICON_ROOM_EASY_ARCHIVE"
+```
+
+This path reads no ground-truth pose, uses the first 1,200 observations
+after the calibrated anchor, and records real package energy and
+hardware throttle events. The hardware result is machine-measured,
+not an independently signed attestation. Save the exact commit, JSON
+receipt, tool versions, and host identification to substantiate a
+claim. The profile does not cover mobile hardware, unattended
+endurance, accelerators, or wall-outlet power.
