@@ -14,6 +14,11 @@ import unittest
 
 _CONTRACTS = {
     "cross-rig-map": ("ToolkitTests.Mapping.test_cross_rig_map",),
+    "scheduler-wall-deadline": (
+        "ToolkitTests.RuntimeSafety.test_scheduler_wall_deadline",
+        "ToolkitTests.Integration.test_accelerator_scheduler",
+        "ToolkitTests.Runtime.test_contained_inference_worker",
+    ),
     "sensor-mode-matrix": ("ToolkitTests.ExternalHost.test_sensor_modes",),
     "sequence-truth-method": (
         "ToolkitTests.Mapping.test_sequence_truth",
