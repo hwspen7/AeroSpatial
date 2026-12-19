@@ -100,6 +100,7 @@ class ConsumerFusion:
         self._sequence = -1
         self._receipt = None
         self._last_good_receipt = None
+        self._last_visual_ns = None
 
     def _predict(self, at_ns):
         if not _clock(at_ns) or at_ns < self._time:
@@ -129,7 +130,30 @@ class ConsumerFusion:
             raise ValueError("new observation epoch required")
         self._x, self._p = self._predict(at_ns)
         self._time, self._epoch, self._sequence = at_ns, epoch, -1
-        self._receipt = self._last_good_receipt = None
+        self._receipt = self._last_good_receipt = self._last_visual_ns = None
+
+    def observe_visual_heading(self, heading_rad, sigma_rad, time_ns, at_ns):
+        """Apply one geometrically measured orientation; never invent metric translation."""
+        pose = self.snapshot(at_ns)
+        if (not _real(heading_rad) or not _real(sigma_rad) or not 0 < sigma_rad <= math.pi
+                or not _clock(time_ns) or not 0 <= at_ns-time_ns <= MAX_AGE_NS):
+            return ObservationResult("invalid-visual-observation", pose)
+        if self._last_visual_ns is not None and time_ns <= self._last_visual_ns:
+            return ObservationResult("duplicate-visual-observation", pose)
+        x, p = self._predict(at_ns)
+        residual = _wrap(heading_rad - x[6])
+        variance = sigma_rad**2 + (at_ns-time_ns)/SECOND*math.radians(10)**2
+        innovation = p[6,6] + variance
+        if not math.isfinite(innovation) or abs(residual) > INNOVATION_SIGMA*math.sqrt(innovation):
+            return ObservationResult("visual-innovation", pose)
+        gain = p[:,6] / innovation
+        x = x + gain*residual
+        x[6] = _wrap(float(x[6]))
+        correction = np.eye(7)
+        correction[:,6] -= gain
+        p = correction@p@correction.T + np.outer(gain, gain)*variance
+        self._time, self._x, self._p, self._last_visual_ns = at_ns, x, (p+p.T)/2, time_ns
+        return ObservationResult("accepted", self._pose(at_ns, x, self._p), ("visual-heading",), time_ns)
 
     def observe_many(self, observations, at_ns):
         samples = tuple(islice(observations, CAPACITY + 1))
