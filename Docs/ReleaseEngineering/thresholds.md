@@ -830,7 +830,14 @@ frontier. The two simultaneous catalog source sessions and retained merge
 history stay under the existing 16,384-point storage bound. Fix the
 catalog cell at the existing maximum supported 100 m for the 3.2 km
 analytic route; each 200 m square remains within the existing 64-cell cap.
-Use the existing 3 m default for the published indoor motion.
+The public room-scale catalog uses a cell edge in whole metres bounded by
+the existing supported range. Compute the upper bound on cloud diameter
+as the Euclidean norm of the optical route's three axis spans plus the
+diagonal of a single 1 m cubic landmark station; round up and use at least
+the 3 m default. A rotation of the local map frame cannot increase this
+diameter. A scene fitting within one edge can touch adjacent bins but
+does not need separate duplicate halo scans. This changes no capacity
+ceiling, verification tolerance, point count, or geographic extent.
 
 Measure each phase in a separate fresh process using the kernel process
 RSS high-water (peak working set on Windows). Apply the existing scene
