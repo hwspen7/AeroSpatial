@@ -141,3 +141,29 @@ Approve encrypted sharing separately from backup. An approved backup can
 be restored only with a matching subject and resolvable key, and cannot
 overwrite a live record. Legacy portable formats remain available outside
 the opt-in encrypted host interface.
+
+## Capture and export governance inventory
+
+**Problem.** A blanket denial of live video contradicts the optional DJI
+callback, and a prose-only inventory can miss newly added sources or exports.
+Consider manual prose review (cheap but drifts), generated API documentation
+(queue-friendly but cannot describe consent), or a checked source inventory
+plus explicit human-reviewed flow contracts. Choose the latter: new or changed
+capture/export entrypoints require review; key platform behavior is checked
+against source and authentic transport permissions are documented separately.
+Verify with unregistered-entry and stale-document negative controls. There are
+no numerical defaults or hardware claims.
+
+## Host-declared regional policy boundary
+
+**Problem.** Jurisdiction and disclosure purposes are business decisions the
+engine cannot infer. Consider hard-coding country laws (requires legal
+maintenance and implies coverage), global on/off (cannot separate collection
+from onward disclosure), or an exact host-owned region/action/data matrix with
+mandatory decision telemetry. Choose the matrix. Unknown or absent region and
+unlisted operations deny; no default permissive rule. A configured hook runs
+before I/O, and an unavailable audit sink denies. Compatible standalone local
+APIs remain available without a configured deployment; calling them is not an
+authorized regional deployment. Verify two different host policy profiles,
+unknown and missing entries, audit sink failure, and filesystem non-effects.
+No numerical thresholds are introduced.
