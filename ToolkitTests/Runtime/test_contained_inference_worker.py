@@ -50,6 +50,20 @@ class ContainedInferenceWorkerTests(unittest.TestCase):
                 self.assertEqual(replacement.request(b'next',deadline()),sha256(b'next').digest())
             self.assertTrue(replacement.reaped)
 
+    def test_cleanup_reaps_a_real_child_without_timed_process_polling(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as directory:
+            worker = ContainedWorker('test', Path(directory))
+            self.addCleanup(worker.cleanup)
+            worker.ready(deadline())
+            with patch.object(worker._process, 'wait', wraps=worker._process.wait) as reap:
+                self.assertTrue(worker.cleanup())
+                self.assertTrue(worker.reaped)
+                reap.assert_called_once_with()
+            if os.name == 'posix':
+                with self.assertRaises(ProcessLookupError):
+                    os.kill(worker.pid, 0)
+
     def test_invalid_target_deadline_and_child_results_are_not_published(self):
         with tempfile.TemporaryDirectory() as directory:
             with self.assertRaises(ValueError):

@@ -63,7 +63,7 @@ _CONTRACT_EXPECTED = {
     'studio-external-source': 6,
     'studio-host-replay-frontier': 7,
     'cross-rig-map': 5,
-    'scheduler-wall-deadline': 24,
+    'scheduler-wall-deadline': 25,
     'sensor-mode-matrix': 8,
     'sequence-truth-method': 20,
     'exposure-clock-contract': 20,
