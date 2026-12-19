@@ -1,6 +1,7 @@
 from hashlib import sha256
 import time
 import unittest
+from unittest.mock import patch
 
 import cv2
 import numpy as np
@@ -131,6 +132,12 @@ class AppearanceRecognitionTests(unittest.TestCase):
         candidate = recognizer.prepare(first)
         self.assertEqual(recognizer.size, 0)
         self.assertFalse(recognizer.commit(candidate, deadline_ns=time.perf_counter_ns()-1))
+        self.assertEqual(recognizer.size, 0)
+        with patch("aerospatial_tools.VisualFrontend.place_recognition.perf_counter_ns", return_value=50):
+            deadline_bound = recognizer.prepare(first, deadline_ns=51)
+        with patch("aerospatial_tools.VisualFrontend.place_recognition.perf_counter_ns", return_value=52):
+            self.assertFalse(recognizer.commit(deadline_bound))
+            self.assertFalse(recognizer.commit(deadline_bound, deadline_ns=53))
         self.assertEqual(recognizer.size, 0)
         self.assertTrue(recognizer.commit(candidate))
         self.assertFalse(recognizer.commit(candidate))

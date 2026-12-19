@@ -623,8 +623,8 @@ Image-domain alias corroboration uses the existing 640 by 360 qualification
 image bound (aspect preserved) and the existing six-pixel corner spacing as
 the minimum independent displacement. Compare the central half-width and
 half-height template with displaced windows; a normalized correlation at or
-above the existing 0.90 planar support fraction leaves less than one in ten
-independent intensity variation under the period hypothesis. Require this
+above the existing 0.90 planar support fraction has at most a one-in-ten
+normalized correlation deficit from a perfectly repeating template. Require this
 check in both camera images, regardless of which ORB octaves supplied
 matches. It uses a transient grayscale buffer, not a second image archive.
 

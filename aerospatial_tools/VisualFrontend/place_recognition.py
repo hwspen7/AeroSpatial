@@ -121,6 +121,7 @@ class PlaceProposal:
     _owner: object
     _generation: int
     _entry: _Entry | None
+    _deadline_ns: int | None
 
 
 def _index(value):
@@ -417,7 +418,7 @@ class PlaceRecognizer:
 
     def prepare(self, frame, *, now_ns=None, deadline_ns=None):
         def make(result, entry=None):
-            return PlaceProposal(result, self._owner, self._generation, entry)
+            return PlaceProposal(result, self._owner, self._generation, entry, deadline_ns)
         with self._lock:
             if not isinstance(frame, PlaceFrame) or (deadline_ns is not None and not _index(deadline_ns)):
                 return make(PlaceResult("invalid", "invalid-observation"))
@@ -498,7 +499,8 @@ class PlaceRecognizer:
         with self._lock:
             if (not isinstance(proposal, PlaceProposal) or proposal._owner is not self._owner
                     or proposal._generation != self._generation or proposal._entry is None
-                    or (deadline_ns is not None and not _index(deadline_ns)) or _expired(deadline_ns)):
+                    or (deadline_ns is not None and not _index(deadline_ns))
+                    or _expired(deadline_ns) or _expired(proposal._deadline_ns)):
                 return False
             entry = proposal._entry
             self._entries[entry.frame_id] = entry
