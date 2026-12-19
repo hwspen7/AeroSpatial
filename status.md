@@ -2039,3 +2039,49 @@ contained inference implementation are unchanged by the EuRoC commits.
 The local clean native-enabled Linux run passed all 731 tests. A job-only
 rerun request received HTTP 403 while the entire workflow was still running;
 the hosted Foundation result is not credited on the initial attempt.
+
+## Suspended inference worker verification
+
+Source commit: `c4eacfc6d442a0c7f7c0e6db27b20c39146677f8`. The original
+EuRoC verification revision's [job-only macOS rerun](https://github.com/hwspen7/AeroSpatial/actions/runs/50515156566/job/155874689154)
+passed the full 731-test Python regression, then reproduced the same
+teardown assertion in the isolated 21-test suite: the request had timed
+out, but its reservation was still `(12582912, 0)`. This was a repeat
+failure, not a missing dependency or a waived test.
+
+The contained request now observes the kernel state of its owned POSIX
+worker during bounded pipe waits. A verified stopped worker immediately
+enters the existing termination and reaping path. An unavailable probe or
+normally sleeping worker retains the original transport deadline. Neither
+the public deadline nor the cancellation reserve changed. The budget and
+capsule remain owned until verified exit. No acceptance test was removed
+or weakened.
+
+The pre-fix liveness suite ran three tests and failed two: the actual
+stopped child and the controlled stopped-state path waited for
+`inference worker deadline expired` instead of identifying the stop.
+After the fix, ignoring the observed stop in a temporary source copy
+again failed the targeted assertion (one failure, exit 1).
+
+```text
+audit-gate strict-tests --expected-count 24 ToolkitTests.RuntimeSafety.test_inference_worker_liveness ToolkitTests.Integration.test_accelerator_scheduler ToolkitTests.Runtime.test_contained_inference_worker
+{"discovered":24,"errors":0,"expected":24,"expected_failures":0,"failures":0,"passed":true,"run":24,"skipped":0}
+audit-gate scheduler-wall-deadline
+{"discovered":25,"errors":0,"expected":25,"expected_failures":0,"failures":0,"passed":true,"run":25,"skipped":0}
+Real stopped ONNX process and recovery: 10 runs, zero skips or failures.
+python Scripts/Validation/run-regression-suite.py all
+{"discovered":734,"errors":0,"expected":734,"expected_failures":0,"failures":0,"passed":true,"run":734,"skipped":0}
+ctest --test-dir BUILD --output-on-failure
+100% tests passed out of 44
+audit-gate capability-score
+{"total_score":100.0,"maximum":100,"passed":true,"gates":59,"mutations_red":16}
+python Scripts/Validation/check-descriptive-naming.py
+Stage naming matches: 0
+```
+
+The full Linux regression used a fresh checkout, hash-locked Python
+dependencies, and fresh native targets. The [exact Foundation CI](https://github.com/hwspen7/AeroSpatial/actions/runs/50518638717)
+and [exact iPhone simulator](https://github.com/hwspen7/AeroSpatial/actions/runs/50518638713)
+were still running at this receipt. Foundation CI remains 0 here until
+the hosted outcome is verified. This change does not supply an NPU
+allocator authority or the original Easy capture's missing optical truth.
