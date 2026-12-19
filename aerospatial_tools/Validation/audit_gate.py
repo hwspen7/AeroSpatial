@@ -73,6 +73,8 @@ def main(argv=None):
     sequence.add_argument("--capture", help="fixed TUM-VIE optical capture name")
     sequence.add_argument("--camera-calibration", type=Path)
     sequence.add_argument("--marker-calibration", type=Path)
+    network = commands.add_parser("external-network", help="Qualify passive poses across independent processes")
+    network.add_argument("--recorded-archive", type=Path, required=True)
     strict = commands.add_parser("strict-tests", help="Run required repository test modules")
     strict.add_argument("--expected-count", type=int)
     strict.add_argument("modules", nargs="+")
@@ -143,6 +145,15 @@ def main(argv=None):
             parser.error("calibration arguments require a named optical capture")
         qualifier = runpy.run_path(str(checkout / "Scripts/Validation/qualify-sequence-truth.py"))
         return qualifier["main"]([str(args.archive)])
+    if args.command == "external-network":
+        from aerospatial_tools.Transport.pose_network_gate import qualify
+
+        try:
+            receipt = qualify(args.recorded_archive)
+        except (OSError, ValueError, RuntimeError, tarfile.TarError) as error:
+            parser.exit(1, f"Network qualification failed: {error}\n")
+        print(json.dumps(receipt, sort_keys=True))
+        return 0 if receipt["passed"] else 1
     if args.command == "strict-tests":
         if not all(_TEST_MODULE.fullmatch(name) for name in args.modules):
             parser.error("test names must be inside ToolkitTests")
