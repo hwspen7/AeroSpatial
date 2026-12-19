@@ -120,12 +120,21 @@ class MapExchangeTests(unittest.TestCase):
             self.assertEqual(survey["site"]["origin"]["ellipsoidal_height_m"], 170.)
             self.assertLess(survey["holdout_max_m"], .02)
             np.testing.assert_allclose(record["landmarks"]["sample"], [5., 7., 9.], atol=.02, rtol=0)
-            envelope = json.loads(target.read_bytes())
-            origin = envelope["payload"]["coordinates"]["survey"]["site"]["origin"]
-            origin["ellipsoidal_height_m"] = 200.
-            canonical = json.dumps(envelope["payload"], ensure_ascii=True, sort_keys=True,
-                                   separators=(",", ":"), allow_nan=False).encode("ascii")
-            envelope["sha256"] = sha256(canonical).hexdigest()
-            target.write_text(json.dumps(envelope), encoding="ascii")
-            with self.assertRaisesRegex(ValueError, "survey height datum"):
-                load_metric_map(target)
+            valid = target.read_bytes()
+            for defect in ("height", "control-count"):
+                with self.subTest(defect=defect):
+                    envelope = json.loads(valid)
+                    survey = envelope["payload"]["coordinates"]["survey"]
+                    if defect == "height":
+                        survey["site"]["origin"]["ellipsoidal_height_m"] = 200.
+                        error = "survey height datum"
+                    else:
+                        from aerospatial_tools.HostIO.site_geodesy import _MAX_CONTROLS
+                        survey["holdout_controls"] = _MAX_CONTROLS
+                        error = "survey control budget"
+                    canonical = json.dumps(envelope["payload"], ensure_ascii=True, sort_keys=True,
+                                           separators=(",", ":"), allow_nan=False).encode("ascii")
+                    envelope["sha256"] = sha256(canonical).hexdigest()
+                    target.write_text(json.dumps(envelope), encoding="ascii")
+                    with self.assertRaisesRegex(ValueError, error):
+                        load_metric_map(target)

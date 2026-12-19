@@ -104,7 +104,7 @@ def _survey(value, coordinates):
             raise ValueError("invalid map survey origin")
     if abs(origin["latitude_deg"]) > 90 or abs(origin["longitude_deg"]) > 180:
         raise ValueError("invalid map survey origin")
-    from aerospatial_tools.HostIO.site_geodesy import GeodeticPoint, _SURVEY_ERROR_LIMIT_M
+    from aerospatial_tools.HostIO.site_geodesy import GeodeticPoint, _MAX_CONTROLS, _SURVEY_ERROR_LIMIT_M
     point = GeodeticPoint(origin["latitude_deg"], origin["longitude_deg"], origin["reported_height_m"],
                           vertical_datum=origin["vertical_datum"], vertical_reference=origin["vertical_reference"],
                           geoid_undulation_m=origin["geoid_undulation_m"])
@@ -124,6 +124,8 @@ def _survey(value, coordinates):
         if (type(count) is not int or not minimum <= count < 2**63 or
                 not _finite(rmse) or not _finite(error) or not 0 <= rmse <= error <= tolerance):
             raise ValueError("invalid map alignment residual")
+    if value["training_controls"] + value["holdout_controls"] > _MAX_CONTROLS:
+        raise ValueError("map survey control budget exceeded")
 
 
 def _validate(record):
