@@ -427,3 +427,13 @@ independent support outside the existing two-pixel separability floor
 before preferring unconstrained translation. This preserves the original
 fit, support, and parallax tolerances without comparing unlike errors at
 their inlier count alone.
+
+A repeated-texture counterexample retained bidirectionally consistent
+flow matches displaced by one texture period. Those aliases passed the
+epipolar line test but appeared outside a valid planar model. Do not
+count those points as separable nonplanar evidence without independently
+confirming patch identity. When a distributed majority fits a plane,
+cross-check the proposed exceptions at the original pixel coordinates
+using reciprocal ORB patch matches with the existing .72 ratio. This
+retains the fixed ten-percent exception requirement and rejects
+bidirectionally reversible but visually mislabeled flow.
