@@ -6,7 +6,10 @@ import re
 import stat
 import time
 
-from Studio.diagnostic_history import DiagnosticHistory
+if __package__:
+    from .diagnostic_history import DiagnosticHistory
+else:
+    from diagnostic_history import DiagnosticHistory
 
 SCHEMA = "aerospatial.host-diagnostics/1"
 COUNTERS = ("decoded_frames", "callback_failures", "thermal_level")
