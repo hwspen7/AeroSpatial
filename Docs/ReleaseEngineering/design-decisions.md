@@ -34,3 +34,26 @@ A sample already seen and still retained in the open reorder set is a duplicate 
 **Decision.** Keep legacy APIs and same-calibration behavior unchanged. Use an additive, directed evidence contract with calibrated XYZ in meters, right-handed axes, matching descriptor semantics, exact source and target session/frame/calibration identities and checksummed snapshots. A trusted host pins the digest of independent survey evidence; the engine verifies its binding and arithmetic, not the identity of the survey operator. Fit the rigid transform using disjoint survey controls and verify independent holdout before comparing it against a separately derived map transform. Accept a pose only in the named target frame; never silently search other foreign rigs. The atomic merge retains the trusted evidence digest and preserves the target geometry/calibration.
 
 **Verification.** Test persisted two-rig maps for alignment, targeted retrieval, durable merged geometry and legacy non-opt-in behavior; verify that calibration, handedness, descriptor, stale-snapshot, alias, geometric and held-out survey failures cause no catalog mutation.
+## Explicit calibrated tracking recovery
+
+- **Problem:** An unreadable or miscalibrated packet is not spatial tracking
+  loss. A fresh valid packet may establish that visual geometry is lost, and
+  a stale anchor cannot bridge prolonged occlusion reliably.
+- **Alternatives:** (1) Retry the old anchor indefinitely; this preserves
+  convenience but cannot bridge a scene discontinuity or guarantee a truthful
+  pose. (2) Restart from a supplied pose on every outage; this trusts the
+  producer to pick a pose and silently loses the prior coordinate contract.
+  (3) Latch visual loss and validate an independent map-based bootstrap.
+- **Decision:** Use (3). Keep the previous committed anchor as history but
+  publish no live pose while lost. Explicit reacquisition locates fresh
+  calibrated images against a pinned catalog and requires a fresh inertial
+  solve to agree with the map before atomically committing the replacement.
+  Only the host can nominate a surveyed gravity-aligned catalog frame.
+  Unrelated or ambiguous map frames, contradictory estimates, malformed input,
+  timeouts and failed writes cannot commit a recovery. There is no pose output
+  during admission. The existing reset remains an explicit separate segment;
+  existing uninterrupted request and checkpoint formats remain readable.
+- **Verification:** `audit-gate tracking-recovery` runs real image tracking,
+  occlusion, registration, post-recovery VIO and checkpoint reopen. It also
+  covers excluded target frame, map ambiguity, malformed packets, lost-state
+  suppression, deadlines and rejected storage writes.

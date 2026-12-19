@@ -19,3 +19,14 @@ Opt in per stream by declaring its nominal integer sampling rate in hertz; zero 
 ## Cross-calibration map evidence
 
 Cross-calibration operations apply the existing independent map-merge limits in `Geometry/online_map_merge.py` and descriptor-overlap limits in `Integration/submap_alignment.py`, rather than introducing a weaker policy for foreign rigs. Keep the pre-existing 128 KiB registration cap, eight non-reused three-dimensionally distributed survey markers in each partition, separate fit and holdout, 20 mm worst independent residual and 20 mm maximum disagreement with map geometry. Fit the descriptor overlap at the existing 30 mm registration tolerance. The legacy map agreement, catalog work, and publication limits remain unchanged. Exact directed identity and immutable map-digest matches are required; descriptor aliases and any survey role reuse are rejected. No numeric limits are inferred from the new tests.
+## Tracking recovery acceptance
+
+Bootstrap requires at least three calibrated exposures: two map observations
+to establish a finite-difference velocity (velocity is not observable from a
+single pose), followed by an independent holdout that does not seed position
+or velocity. The packet remains within the existing one-to-five-frame worker
+admission cap and configured relocalization freshness budget. Pose consistency
+reuses the existing independent tracking-state agreement bounds of 25 mm and
+2 degrees in `tracking_handoff._matches_pose`; these bounds apply separately
+to each non-seeding position/orientation output. No optimizer tolerance,
+clock-error bound, deadline, or catalog match threshold is weakened.
