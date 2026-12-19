@@ -25,6 +25,8 @@ from aerospatial_tools.Transport.inertial_clock import (check_restored_inertial_
 from aerospatial_tools.process_memory import (RSS_SCOPES, ResidentMemoryGuard, budget_allocation,
                                               check_host_budgets, resident_memory_guard)
 from aerospatial_tools.incremental_vio import CalibratedFrame, IncrementalVIO, StereoObservation
+from aerospatial_tools.Validation.sensor_modes import (SensorModeError, infer_input_mode,
+                                                        match_mode, require_mode)
 
 
 FRAME_FIELDS = {'receipt_ns', 'exposure_ns', 'uncertainty_ns', 'luma', 'body_from_camera', 'depth_m'}
@@ -40,14 +42,19 @@ MAX_LINE = 1024
 
 
 @contextmanager
-def _archive(path, fields):
+def _archive(path, fields, *, sensor_mode=None, anchor_with_expected_imu=False):
     # Both passes use one opened file, so atomic replacement cannot mix versions.
     with (BytesIO(path) if isinstance(path, bytes) else path.open('rb')) as stream:
         with ZipFile(stream) as archive:
             items = archive.infolist()
             names = {i.filename for i in items}
-            if (len(items) != len(names) or not any(names == {f'{k}.npy' for k in schema} for schema in fields)
-                    or sum(i.file_size for i in items) > MAX_ARCHIVE_BYTES):
+            if len(items) != len(names) or sum(i.file_size for i in items) > MAX_ARCHIVE_BYTES:
+                raise ValueError('unexpected or oversized camera archive members')
+            if sensor_mode is not None and all(name.endswith('.npy') for name in names):
+                actual=infer_input_mode((name[:-4] for name in names),
+                                        anchor_with_expected_imu=anchor_with_expected_imu)
+                match_mode(sensor_mode,actual)
+            if not any(names == {f'{k}.npy' for k in schema} for schema in fields):
                 raise ValueError('unexpected or oversized camera archive members')
             for item in items:
                 if item.compress_type not in (ZIP_DEFLATED, ZIP_STORED) or item.flag_bits & 1:
@@ -101,12 +108,14 @@ def _file(folder, name):
     return candidate
 
 
-def _open_segment(path, *, checkpoint=False, require_exposure_proof=False, proof_directory=None):
+def _open_segment(path, *, checkpoint=False, require_exposure_proof=False, proof_directory=None,
+                  sensor_mode=None):
     proof = None
     if require_exposure_proof:
         path,proof = read_proven_archive(path,MAX_ARCHIVE_BYTES,proof_directory=proof_directory)
     extra = {'first_from_enu','max_features'} if checkpoint else set()
-    with _archive(path, (INITIAL_FIELDS | extra, STEREO_INITIAL | extra)) as data:
+    with _archive(path,(INITIAL_FIELDS | extra,STEREO_INITIAL | extra),sensor_mode=sensor_mode,
+                  anchor_with_expected_imu=True) as data:
         if (str(data['clock_domain']) != 'host-monotonic'
                 or str(data['imu_mount']) not in ('aircraft-body', 'rig-body')):
             raise ValueError('requires mapped exposure times and rigidly mounted IMU')
@@ -280,8 +289,13 @@ def _serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_n
           max_precommit_ns=None, ready_event=False, allow_reset=False, checkpoint=None,
           expected_checkpoint=None, max_rss_bytes=None, rss_scope='process', relocalization_catalog=None,
           relocalization_max_age_ns=2_000_000_000, require_exposure_proof=False,
-          resource_budget=None,allow_map_handoff=False,live_proof_directory=None,calibrated_replay=False):
+          resource_budget=None,allow_map_handoff=False,live_proof_directory=None,calibrated_replay=False,
+          sensor_mode=None):
     """Consume one local filename per line; emit one result before reading the next."""
+    mode_fields={}
+    if sensor_mode is not None:
+        contract=require_mode(sensor_mode,'stream')
+        mode_fields=dict(sensor_mode=sensor_mode,position_unit=contract['position_unit'])
     if require_exposure_proof and live_proof_directory is None:
         raise ValueError('live exposure proof requires --live-proof-directory; use --calibrated-replay for archive proof')
     if calibrated_replay and live_proof_directory is not None:
@@ -336,7 +350,8 @@ def _serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_n
     capture_clock = None
     tracking_context = None
     if recovered is None:
-        initial_segment = _open_segment(initial,require_exposure_proof=require_exposure_proof,proof_directory=proof_directory)
+        initial_segment = _open_segment(initial,require_exposure_proof=require_exposure_proof,
+                                        proof_directory=proof_directory,sensor_mode=sensor_mode)
         estimator, schema, scale, calibration, last_exposure = initial_segment[:5]
         if require_exposure_proof:
             capture_clock = initial_segment[5]
@@ -347,6 +362,8 @@ def _serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_n
     else:
         generation, payload, last_response = recovered
         estimator, schema, scale, calibration, last_exposure = restore_record(payload, last_response)
+        if sensor_mode is not None:
+            match_mode(sensor_mode,'depth-imu' if estimator._anchor.stereo is None else 'stereo-imu')
         segment = last_response['segment']
         tracking_context = last_response.get('tracking_context')
         capture_clock = last_response.get('capture_clock')
@@ -365,7 +382,8 @@ def _serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_n
     if check_rss is not None:
         check_rss()
     if ready_event:
-        event = dict(status='ready', scale=scale, calibration=calibration, segment=segment,timing_provenance=timing)
+        event = dict(status='ready', scale=scale, calibration=calibration, segment=segment,
+                     timing_provenance=timing,**mode_fields)
         if capture_clock is not None:
             event['capture_clock'] = capture_clock
         if imu_summary is not None:
@@ -472,7 +490,8 @@ def _serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_n
                 if not allow_reset:
                     raise ValueError('explicit segment reset is not enabled')
                 candidate = _open_segment(_file(inbox, name.removeprefix('reset:')),
-                                          require_exposure_proof=require_exposure_proof,proof_directory=proof_directory)
+                                          require_exposure_proof=require_exposure_proof,
+                                          proof_directory=proof_directory,sensor_mode=sensor_mode)
                 if require_exposure_proof:
                     check_continuity(capture_clock,candidate[5],reset=True)
                 if live:
@@ -509,7 +528,7 @@ def _serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_n
                         check_rss()
                     if deadline is not None and perf_counter_ns()>deadline:
                         raise ValueError('camera exposure proof exceeded service deadline')
-                with _archive(archive_path,schema) as data:
+                with _archive(archive_path,schema,sensor_mode=sensor_mode) as data:
                     frames = read_frames(data, 1, 5)
                     run_calibration = np.asarray(data['calibration'])
                     if run_calibration.shape or run_calibration.dtype.kind != 'U' or str(run_calibration) != calibration:
@@ -558,6 +577,8 @@ def _serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_n
                 has_accepted_anchor = True
         except (ValueError, KeyError, OSError, EOFError, BadZipFile, CompressionError) as exc:
             result = dict(batch=name, status='rejected', reason=str(exc))
+            if isinstance(exc,SensorModeError):
+                result['error_code']=exc.code
         finally:
             # Neither a rejected trial nor the previous request's image arrays
             # should stay alive while the worker awaits the next input.
@@ -565,6 +586,8 @@ def _serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_n
         if 'timing_provenance' not in result:
             result['timing_provenance']=dict(mode=timing['mode'],exposure='not-an-admitted-exposure',
                                              hardware_attested=False)
+        if result['status']=='accepted' and 'pose_matrices' in result:
+            result.update(mode_fields)
         print(json.dumps(result, allow_nan=False), file=output, flush=True)
 
 
@@ -599,7 +622,13 @@ def main():
     parser.add_argument('--allow-map-state-handoff',action='store_true',
                         help='permit pinned independent measured tracking state to transition a durable estimator')
     parser.add_argument('--opencv-threads', type=int, default=1)
+    parser.add_argument('--sensor-mode',help='require an exact camera/IMU combination from sensor-modes')
     args = parser.parse_args()
+    if args.sensor_mode is not None:
+        try:
+            require_mode(args.sensor_mode,'stream')
+        except SensorModeError as exc:
+            parser.exit(1,f'camera stream: {exc}\n')
     if args.max_compute_ms is not None and not 1 <= args.max_compute_ms <= 60000:
         parser.error('compute budget must be between 1 and 60000 ms')
     if args.max_service_ms is not None and not 1 <= args.max_service_ms <= 60000:
@@ -625,6 +654,7 @@ def main():
     cv2.setNumThreads(args.opencv_threads)
     max_rss = None if args.max_rss_mib is None else args.max_rss_mib*1024**2
     options = dict(ready_event=args.ready_event, allow_reset=args.allow_explicit_reset, max_rss_bytes=max_rss,
+                   sensor_mode=args.sensor_mode,
                    require_exposure_proof=args.require_exposure_proof,calibrated_replay=args.calibrated_replay,
                    live_proof_directory=args.live_proof_directory,
                    rss_scope=args.rss_scope,

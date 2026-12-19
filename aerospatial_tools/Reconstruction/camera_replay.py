@@ -13,6 +13,8 @@ from aerospatial_tools.incremental_vio import CalibratedFrame, IncrementalVIO
 from aerospatial_tools.stereo_depth import rectified_depth
 from aerospatial_tools.visual_inertial import _vector
 from aerospatial_tools.dense_mesh import reconstruct
+from aerospatial_tools.Validation.sensor_modes import (SensorModeError, infer_input_mode,
+                                                        match_mode, require_mode)
 
 
 def read_clip(path, *, digest=None):
@@ -218,7 +220,8 @@ def _read_capture_clock(path):
 
 
 
-def replay(clip, sidecar, *, capture_clock=None):
+def replay(clip, sidecar, *, capture_clock=None, sensor_mode=None):
+    contract = None if sensor_mode is None else require_mode(sensor_mode,'replay')
     digest=sha256() if capture_clock is not None else None
     frames = read_clip(clip,digest=digest)
     receipts,images = zip(*frames)
@@ -234,12 +237,22 @@ def replay(clip, sidecar, *, capture_clock=None):
     stereo = stereo_fields.intersection(sidecar.keys())
     if stereo and (stereo != stereo_fields or 'depth_m' in sidecar):
         raise ValueError('provide exactly one complete depth source')
-    if 'depth_m' not in sidecar and not stereo:
+    monocular = 'depth_m' not in sidecar and not stereo
+    if sensor_mode is not None:
+        match_mode(sensor_mode,infer_input_mode(sidecar.keys()))
+    elif not monocular:
+        require_mode(infer_input_mode(sidecar.keys()),'replay')
+    if monocular:
         if capture_clock is not None:
             raise ValueError('clock-bound metric replay requires aligned depth or calibrated stereo')
         edges = [relative(tracks(images[i:i+2]),k) for i in range(len(images)-1)]
-        return dict(product='relative-camera-edges',metric=False,calibration=str(version),
-                    receipt_ns=list(map(str,receipts)),edges=edges),None
+        scene=dict(product='relative-camera-edges',metric=False,calibration=str(version),
+                   receipt_ns=list(map(str,receipts)),edges=edges)
+        if contract is not None:
+            scene.update(sensor_mode=sensor_mode,position_unit=contract['position_unit'])
+        elif {'imu_ns','imu'}.intersection(sidecar.keys()):
+            scene['legacy_ignored_imu']=True
+        return scene,None
     t = clock(sidecar['exposure_ns'],4096)
     if str(sidecar['clock_domain']) != 'host-monotonic' or len(t) != len(images) or np.any(t > receipts):
         raise ValueError('exposure must be mapped into the receipt clock and precede delivery')
@@ -247,8 +260,8 @@ def replay(clip, sidecar, *, capture_clock=None):
     if (ext.shape != (len(t), 4, 4) or errors.shape != t.shape
             or errors.dtype.kind not in 'iu' or np.any(errors < 0)
             or np.any(errors > 2_000_000) or np.any(errors[:-1].astype(np.int64) + errors[1:].astype(np.int64) >= np.diff(t))
-            or str(sidecar['imu_mount']) != 'aircraft-body'):
-        raise ValueError('per-frame calibration and aircraft IMU required')
+            or str(sidecar['imu_mount']) not in ('rig-body','aircraft-body')):
+        raise ValueError('per-frame calibration and a rigid-body IMU (legacy aircraft-body accepted) required')
     clock_metadata=source_exposures=None
     if capture_clock is not None:
         clock_metadata,source_exposures=_validate_capture_clock(
@@ -292,6 +305,8 @@ def replay(clip, sidecar, *, capture_clock=None):
                        rotation=m[:3,:3].ravel().tolist()) for stamp,receipt,m in zip(t,receipts,poses)]
     scene = dict(schema=1,frame='first-sensor-meters',metric=True,product='feature-inertial',
                  scale=scale,calibration=str(version),trajectory=trajectory,windows=windows)
+    if contract is not None:
+        scene.update(sensor_mode=sensor_mode,position_unit=contract['position_unit'])
     if clock_metadata is not None:
         scene['clock_provenance']=clock_metadata
         for row,raw,error in zip(trajectory,source_exposures,errors):
@@ -306,10 +321,16 @@ def main():
     for name in ('clip','sidecar','output'):
         parser.add_argument(name,type=Path)
     parser.add_argument('--capture-clock',type=Path,help='independently measured and clip-bound exposure proof')
+    parser.add_argument('--sensor-mode',help='require an exact camera/IMU combination from sensor-modes')
     args = parser.parse_args()
-    with np.load(args.sidecar,allow_pickle=False) as data:
-        evidence=None if args.capture_clock is None else _read_capture_clock(args.capture_clock)
-        scene,mesh = replay(args.clip,data,capture_clock=evidence)
+    try:
+        if args.sensor_mode is not None:
+            require_mode(args.sensor_mode,'replay')
+        with np.load(args.sidecar,allow_pickle=False) as data:
+            evidence=None if args.capture_clock is None else _read_capture_clock(args.capture_clock)
+            scene,mesh = replay(args.clip,data,capture_clock=evidence,sensor_mode=args.sensor_mode)
+    except SensorModeError as exc:
+        parser.exit(1,f'camera replay: {exc}\n')
     payload = json.dumps(scene,allow_nan=False,indent=2)
     args.output.mkdir(exist_ok=False)
     if mesh is not None:

@@ -29,6 +29,7 @@ from dataclasses import asdict
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="aerospatial")
     commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("sensor-modes", help="List camera pose combinations and their scales")
     check = commands.add_parser("validate", help="Validate JSONL integrity")
     check.add_argument("path", type=Path)
     report = commands.add_parser("report", help="Summarize offline session metrics")
@@ -115,7 +116,11 @@ def main(argv: list[str] | None = None) -> int:
     bench.add_argument("--iterations", type=int, default=5)
     args = parser.parse_args(argv)
     try:
-        if args.command == "evidence-gate":
+        if args.command == "sensor-modes":
+            from aerospatial_tools.Validation.sensor_modes import sensor_capabilities
+            result = sensor_capabilities()
+            status = 0
+        elif args.command == "evidence-gate":
             from .evidence_gate import evaluate_evidence
             result = evaluate_evidence(
                 args.database, session=args.session,

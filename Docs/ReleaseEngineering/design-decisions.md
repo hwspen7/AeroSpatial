@@ -57,3 +57,59 @@ A sample already seen and still retained in the open reorder set is a duplicate 
   occlusion, registration, post-recovery VIO and checkpoint reopen. It also
   covers excluded target frame, map ambiguity, malformed packets, lost-state
   suppression, deadlines and rejected storage writes.
+## Camera pose sensor combinations
+
+**Problem.** The offline replay and incremental worker expose different
+camera routes. A caller could mistake a monocular relative direction for
+meter-valued translation or assume that adding inertial samples enables
+an unimplemented monocular fusion path.
+
+**Alternatives.** Infer the output and scale entirely from present arrays,
+using the legacy relative fallback for every caller; or expose an explicit
+per-route capability registry and let a caller pin its intended combination.
+Pure inference is easy for old recordings but cannot distinguish incidental
+inertial fields from a request for actual fusion.
+
+**Decision.** Use one queryable registry for the camera replay and incremental
+pose routes. Only monocular without IMU supports relative replay; calibrated
+stereo with synchronized IMU and aligned depth with synchronized IMU support
+metric replay and incremental poses. The remaining combinations return an
+explicit unsupported-mode error. A caller can pin a mode before opening its
+source. This is a pose-route contract and does not make claims about
+standalone depth generation or point-cloud mapping. Unpinned replay keeps
+the legacy monocular fallback, reports if it ignored inertial fields, and
+scales no translation to meters.
+
+**Tradeoff.** Explicit callers have one more setting but cannot get a
+different algorithm or scale silently. The contract does not add unverified
+estimation methods or change calibration, geometry or timing thresholds.
+
+**Verification.** Run `audit-gate sensor-mode-matrix` against real decoding,
+stereo/depth/inertial consumers, and all six declared combinations in both
+routes. Reject incomplete or conflicting inputs and a mismatched batch
+before it can replace an accepted anchor. Verify legacy metric and
+relative behavior, and query the capabilities without the mapping extra.
+
+Hosts can query the JSON table without installing geometry extras:
+
+```sh
+aerospatial sensor-modes
+```
+
+Use the exact `name` from the table to pin an implementation, for example:
+
+```sh
+python -m aerospatial_tools.camera_replay capture.asluma camera.npz scene --sensor-mode stereo-imu
+python -m aerospatial_tools.camera_stream initial.npz inbox --sensor-mode depth-imu
+```
+
+In Python, query `aerospatial_tools.Validation.sensor_modes.sensor_capabilities()`.
+The table lists the required `mapping` extra for supported routes; route
+support does not confer physical verification or waive input calibration.
+The incremental worker requires actual timed IMU samples in each batch,
+even though its initial file contains only the estimator anchor and IMU
+initialization. A mode change requires a new worker with the new declared
+combination. Explicit mode errors have stable `unknown-sensor-mode`,
+`unsupported-sensor-mode`, or `sensor-mode-input-mismatch` codes; a failed
+batch emits no pose and the original anchor remains available for retry.
+Only meter-valued products carry `position_unit: "meters"`.
