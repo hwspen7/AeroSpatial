@@ -36,6 +36,7 @@ class OffsetTracker:
         self._rows = {key: deque(maxlen=CAPACITY) for key in ("telemetry", "video")}
         self._last = None
         self._trend = deque(maxlen=CAPACITY)
+        self._centers = deque(maxlen=CAPACITY)
         self._cached = None
 
     def push(self, stream, time_ns, rate_rad_per_s):
@@ -65,6 +66,7 @@ class OffsetTracker:
         if any(now_ns-rows[-1][0] > MAX_AGE_NS for rows in data):
             self._last = None
             self._trend.clear()
+            self._centers.clear()
             return OffsetReport("degraded", "stale")
         tele, video = data
         video = [(t, r) for t, r in video if
@@ -110,18 +112,32 @@ class OffsetTracker:
                                           for prior in (self._last, *recent)):
             self._last = None
             self._trend.clear()
+            self._centers.clear()
             return OffsetReport("degraded", "discontinuity")
-        information = float(np.sum(slopes[best]**2 / variance[best]))
+        weights = slopes[best]**2 / variance[best]
+        information = float(np.sum(weights))
         if information <= 0 or not math.isfinite(information):
             return OffsetReport("degraded", "uncertain")
         sigma = max(RESOLUTION//2, math.ceil(SECOND/math.sqrt(information)))
         if math.sqrt(CHI_SQUARE)*sigma > PERIOD/2:
             return OffsetReport("degraded", "uncertain")
+        center = anchor + round(SECOND*float(np.dot(vt[valid], weights)/information))
         self._last = current
         self._trend.append((now_ns, current))
+        self._centers.append((now_ns, center, current))
         while self._trend and self._trend[0][0] < now_ns-WINDOW:
             self._trend.popleft()
+            self._centers.popleft()
         first = self._trend[0]
         trend = ("drifting" if now_ns-first[0] >= WINDOW//2 and abs(current-first[1]) >= RESOLUTION
                  else "stable")
+        if trend == "drifting":
+            _, older_center, older_lag = self._centers[0]
+            separation = center-older_center
+            if separation >= WINDOW//2:
+                horizon = max(0, now_ns-center)
+                current += round((current-older_lag)*horizon/separation)
+                sigma = math.ceil(math.hypot(sigma, RESOLUTION*horizon/separation))
+                if abs(current) > MAX_OFFSET or math.sqrt(CHI_SQUARE)*sigma > PERIOD/2:
+                    return OffsetReport("degraded", "uncertain")
         return OffsetReport("inferred", "accepted", current, sigma, trend)
