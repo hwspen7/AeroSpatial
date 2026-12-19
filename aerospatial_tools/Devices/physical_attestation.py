@@ -31,7 +31,7 @@ _REVIEW = 'aerospatial.physical-review/1'
 _TRUST = 'aerospatial.physical-trust/1'
 _ID = re.compile(r'[a-z][a-z0-9_-]{0,63}\Z')
 _PROFILES = frozenset(('video-reconnect', 'field-track', 'accelerator', 'airpods',
-                       'passive-camera', 'iphone-endurance'))
+                       'passive-camera', 'iphone-endurance', 'power-loss-restart'))
 _SOURCES = frozenset(('device-export', 'instrument-export'))
 
 
