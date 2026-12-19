@@ -250,6 +250,22 @@ def negative_control(estimator,new,stamps,imu):
     return observed,dict(passed=True,reason=reason,state_unchanged=unchanged,retry_exact=exact)
 
 
+def estimate_with_anchor_recovery(attempt):
+    """Select a single estimate before the independent reference is opened."""
+    primary = attempt(preserve_metric_anchor=False)
+    frontier, accepted = primary[:2]
+    if len(accepted) == len(frontier) or primary[4] is not None or not primary[6]['passed']:
+        return primary
+    alternate = attempt(preserve_metric_anchor=True)
+    alternate_frontier, alternate_accepted = alternate[:2]
+    if (alternate[4] is None and alternate[6]['passed']
+            and np.array_equal(frontier, alternate_frontier)
+            and len(alternate_accepted) > len(accepted)
+            and np.isin(accepted, alternate_accepted, assume_unique=True).all()):
+        return alternate
+    return primary
+
+
 def estimate(archive,contract=LEGACY):
     """This function reads calibrated passive sensor data only; no reference argument."""
     left,right=(rows(archive,f'cam{i}/data.csv',limit=20_000) for i in (0,1))
@@ -264,7 +280,13 @@ def estimate(archive,contract=LEGACY):
     calibration=calibrate(archive)
     ext=calibration[1]
     get=frame_reader(archive,exposures,names,ext,calibration[2],calibration[4])
-    return estimate_calibrated(source_stamps,exposures,imu_stamps,imu,calibration,get)
+    def attempt(*, preserve_metric_anchor):
+        cv2.setRNGSeed(0)
+        result = estimate_calibrated(source_stamps, exposures, imu_stamps, imu, calibration, get,
+                                     preserve_metric_anchor=preserve_metric_anchor)
+        result[7]['metric_anchor_replay_used'] = preserve_metric_anchor
+        return result
+    return estimate_with_anchor_recovery(attempt)
 
 
 def supported_batch_stops(begin, total, get, intrinsics, baseline):

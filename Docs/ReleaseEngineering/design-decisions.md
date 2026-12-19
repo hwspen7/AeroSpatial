@@ -649,3 +649,17 @@ rewrite the inertial history. Distinguish a rejected fit from malformed
 input; invalid clocks and samples do not get a retry. Exercise reliable
 reconstruction with depth outliers and fail closed on contradictory or
 missing later views. Replay complete public frontiers to measure the effect.
+
+### Whole-source stereo replay after an unusable anchor
+
+Local live processing cannot revisit an already published anchor. An offline
+qualification can replay the original calibrated sensors from the start.
+Keeping the primary replay regardless of losses rejects reproducible input
+whose alternate anchors have independently supported observations. Joining
+primary and alternate estimates per exposure would mix incompatible states
+and conceal the loss. Select one coherent sensor-only replay: retain the
+primary if complete and retry with the established bounded metric endpoint
+policy only if useful. Admit the retry only when it retains all previously accepted
+exposures, estimates additional original exposures, and its blank-image rollback/retry control succeeds. Calibration
+and ground truth are separate: branch selection sees sensor results only,
+and the selected estimate is sealed before opening the reference member.
