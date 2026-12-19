@@ -105,7 +105,7 @@ jobs:
           set --
           if [ "$RUNNER_OS" = Linux ]; then
             export CC=gcc-11 CXX=g++-11
-            set -- "-DCMAKE_SHARED_LINKER_FLAGS=-static-libstdc++ -Wl,--exclude-libs,libstdc++.a -Wl,--version-script=\"$PWD/Scripts/Validation/linux-sdk.exports\""
+            set -- "-DCMAKE_SHARED_LINKER_FLAGS=-static-libstdc++ -Wl,--exclude-libs,libstdc++.a"
           fi
           # End portable linker arguments.
           if [ "$RUNNER_OS" = macOS ]; then
@@ -120,8 +120,11 @@ jobs:
           test "$(git rev-parse HEAD)" = "$CANDIDATE_REVISION"
           for role in old new; do
             source=Kernel
-            if [[ "$role" == old ]]; then source=legacy-source/Kernel; fi
+            minor=6
+            if [[ "$role" == old ]]; then source=legacy-source/Kernel; minor=4; fi
             cmake -S "$source" -B "$scratch/build-$role" -DCMAKE_BUILD_TYPE=Release \
+              "-DCMAKE_PROJECT_INCLUDE=$PWD/Scripts/Validation/sdk-native-policy.cmake" \
+              "-DAEROSPATIAL_RELEASE_EXPORT_LIST=$PWD/Scripts/Validation/sdk-public-$minor.symbols" \
               -DBUILD_TESTING=OFF -DAEROSPATIAL_SHARED_SDK=ON -DCMAKE_INSTALL_PREFIX="$scratch/sdk-$role" "$@"
             cmake --build "$scratch/build-$role" --config Release --target aerospatial_native aerospatial_sdk --parallel 4
             cmake --install "$scratch/build-$role" --config Release
