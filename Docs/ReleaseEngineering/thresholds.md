@@ -701,3 +701,14 @@ the full estimator admission thresholds and the caller's deadline. No
 additional time, feature, body-motion or residual tolerance is allocated.
 An invalid inertial measurement, numerical failure or expired budget
 terminates the transaction rather than trying alternative image support.
+
+### Cross-exposure stereo support after a failed joint fit
+
+Retry a rejected stereo solution using depth measured by both eyes at
+multiple exposures. Reuse the existing metric revisit registration
+tolerance of 0.03 m for shared calibrated points, the joint window's
+3-pixel reprojection and 12-inlier support bounds, and the existing
+one-to-five-frame window and resource limits. Each candidate depth is
+checked by the unchanged reciprocal stereo matcher. The original joint
+inertial/visual acceptance rules apply to the second solve. No pose is
+published from the registration alone.
