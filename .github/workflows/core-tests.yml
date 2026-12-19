@@ -294,6 +294,21 @@ jobs:
           python -m aerospatial_tools spatial-demo --seed 77
           OPENBLAS_NUM_THREADS=1 python Scripts/qualification-map.py
 
+      - name: Qualify the minimum desktop workload on a dedicated runner
+        if: >-
+          github.repository == 'hwspen7/AeroSpatial' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          github.event.pull_request.head.ref == 'refactor/organized-source-layout'
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          set -euo pipefail
+          interpreter="$(command -v python)"
+          for run in 1 2 3; do
+            sudo -n env "PATH=$PATH" "PYTHONPATH=$PWD" "$interpreter" \
+              -m aerospatial_tools.Validation.audit_gate minimum-device-workload
+          done
+
       - name: Test durable pose recovery across worker process failures
         env:
           PYTHONPATH: .

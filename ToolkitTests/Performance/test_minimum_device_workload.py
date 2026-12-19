@@ -6,6 +6,8 @@ import struct
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from threading import Event
+from time import perf_counter_ns
 
 from aerospatial_tools.Performance import minimum_device_workload as workload
 
@@ -100,6 +102,37 @@ class MinimumDeviceWorkloadTests(unittest.TestCase):
         struct.pack_into("<H", record, 12, 0xffff)
         with self.assertRaisesRegex(ValueError, "unknown"):
             installed_memory(bytes(record)+b"\0\0"+end)
+
+    def test_decode_overlaps_processing_with_one_pending_frame(self):
+        second_started, third_started = Event(), Event()
+        def decode(index):
+            if index == 2:
+                second_started.set()
+            elif index == 3:
+                third_started.set()
+            return index
+        with workload.prefetched_frames(decode, 3, perf_counter_ns()-10*workload.PERIOD_NS) as frames:
+            self.assertEqual(next(frames), 1)
+            self.assertTrue(second_started.wait(2))
+            self.assertFalse(third_started.is_set())
+            self.assertEqual(next(frames), 2)
+            self.assertTrue(third_started.wait(2))
+            self.assertEqual(next(frames), 3)
+            with self.assertRaises(StopIteration):
+                next(frames)
+
+    def test_failed_decode_stops_submission_and_is_not_republished(self):
+        requested = []
+        def decode(index):
+            requested.append(index)
+            if index == 2:
+                raise ValueError("broken frame")
+            return index
+        with workload.prefetched_frames(decode, 3, perf_counter_ns()-10*workload.PERIOD_NS) as frames:
+            self.assertEqual(next(frames), 1)
+            with self.assertRaisesRegex(ValueError, "broken frame"):
+                next(frames)
+        self.assertEqual(requested, [1, 2])
 
     def test_controlled_timeout_reaps_child(self):
         with self.assertRaises(TimeoutError):

@@ -170,6 +170,18 @@ class IncrementalCameraTests(unittest.TestCase):
             self.assertFalse(np.isfinite(ambiguous).any())
         self.assertFalse(np.isfinite(feature_depth(left,left,points,fx=160.,baseline_m=.15)).any())
 
+    def test_sparse_reverse_check_keeps_interleaved_output_order(self):
+        rng = np.random.default_rng(52)
+        left = rng.integers(0, 256, (96, 192), np.uint8)
+        right = np.roll(left, -16, axis=1)
+        points = np.array([(1, 15), (60, 20), (75, 0), (106, 34),
+                           (190, 50), (102, 75), (40, 200), (60, 20)])
+        depths = feature_depth(left, right, points, fx=160., baseline_m=.15)
+        np.testing.assert_array_equal(np.isfinite(depths),
+                                      [False, True, False, True, False, True, False, True])
+        np.testing.assert_allclose(depths[np.isfinite(depths)], 1.5, atol=.03, rtol=0)
+        self.assertEqual(depths[1], depths[-1])
+
     @unittest.skipUnless(importlib.util.find_spec('cv2'), 'requires OpenCV')
     def test_sparse_worker_uses_calibrated_pair_and_keeps_anchor_after_skew(self):
         import io
