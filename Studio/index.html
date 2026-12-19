@@ -41,6 +41,9 @@ p{font-size:12px;line-height:1.6}label{display:flex;align-items:center;gap:8px;m
 <h2>Annotation editor</h2><p id="details">Select a landmark to edit its label.</p>
 <form id="edit" hidden><input id="label" type="text" maxlength="80" aria-label="Landmark label"><button>Apply label</button></form>
 <hr><h2>Trajectory diagnostics</h2>
+<details id="host-console"><summary>External host diagnostics</summary>
+<button id="host-start" type="button">Watch sources</button><p id="host-error" aria-live="polite"></p>
+<ul id="host-status" aria-live="polite"></ul></details>
 <input id="review-file" type="file" accept=".json" hidden><button id="review-open">Open review report</button>
 <p id="review-error" role="alert"></p>
 <div id="review-panel" hidden>
@@ -264,6 +267,52 @@ $('review-file').onchange=async e=>{
   }catch(err){if(request===reviewLoad)$('review-error').textContent=err.message}
 };
 let live=false,liveEpoch=0,liveTimer,liveFetch;
+let hostTimer=null, hostBusy=false, hostEpoch=0;
+async function refreshHosts(epoch){
+  if(hostBusy)return;
+  hostBusy=true;
+  try{
+    const res=await fetch('/api/external-sources',{signal:AbortSignal.timeout(2000),cache:'no-store'});
+    if(!res.ok)throw Error('Host diagnostics unavailable.');
+    const data=await res.json();
+    if(data.schema!=='aerospatial.studio-host-sources/1'||!Array.isArray(data.sources))
+      throw Error('Invalid host diagnostics.');
+    if(epoch!==hostEpoch)return;
+    const rows=data.sources.map(item=>{
+      const row=document.createElement('li');
+      row.dataset.host=item.source;
+      row.textContent=item.source+': '+item.state+
+        (item.decoded_frames===undefined?'': ' · '+item.decoded_frames+' frames · '+item.callback_failures+' callback errors');
+      if(item.map_available){
+        const button=document.createElement('button');
+        button.type='button'; button.textContent='Open host map';
+        button.onclick=async()=>{
+          const request=++mapLoad;
+          try{
+            const res=await fetch('/api/external-map/'+encodeURIComponent(item.source),{signal:AbortSignal.timeout(2000),cache:'no-store'});
+            if(!res.ok)throw Error('Host map unavailable.');
+            const map=await res.json();
+            if(request===mapLoad&&epoch===hostEpoch)load(map,item.source+' · host map');
+          }catch(error){if(request===mapLoad&&epoch===hostEpoch)$('host-error').textContent=error.message}
+        };
+        row.append(' ',button);
+      }
+      return row;
+    });
+    $('host-status').replaceChildren(...rows); $('host-error').textContent='';
+  }catch(error){if(epoch===hostEpoch){$('host-error').textContent=error.message;$('host-status').replaceChildren()}}
+  finally{hostBusy=false}
+}
+$('host-start').onclick=()=>{
+  const epoch=++hostEpoch;
+  if(hostTimer!==null){
+    clearInterval(hostTimer); hostTimer=null;
+    $('host-start').textContent='Watch sources'; $('host-status').replaceChildren(); $('host-error').textContent='';
+  }else{
+    $('host-start').textContent='Stop watching';
+    refreshHosts(epoch); hostTimer=setInterval(()=>refreshHosts(epoch),500);
+  }
+};
 const livePanel=$('live-panel'), liveStatus=$('live-status'), liveButton=$('live-start'), graphProfile=$('live-graph-profile');
 livePanel.hidden=!(location.protocol==='http:'&&location.hostname==='127.0.0.1');
 const liveLabels={ready:'Ready',accepted:'Accepted',rejected:'Rejected',reset:'Reset',
