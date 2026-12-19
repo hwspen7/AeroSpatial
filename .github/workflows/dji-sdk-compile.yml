@@ -30,7 +30,9 @@ jobs:
           for key in NSMotionUsageDescription NSLocationWhenInUseUsageDescription DJISDKAppKey; do
             test -n "$(plutil -extract "$key" raw App/Info.plist)"
           done
-          pod install --repo-update
+          spec_dir="$(mktemp -d)"
+          python3 Scripts/Dependencies/prepare-dji-spec.py "$spec_dir/DJI-SDK-iOS.podspec.json"
+          AEROSPATIAL_DJI_PODSPEC="$spec_dir/DJI-SDK-iOS.podspec.json" pod install
       - name: Compile the DJI-linked application without signing
         run: |
           xcodebuild -workspace AeroSpatial.xcworkspace \
