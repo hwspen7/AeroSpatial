@@ -249,6 +249,7 @@ def main(argv=None):
     reproducibility.add_argument("--profile",choices=("runtime","cuda"),default="runtime")
     reproducibility.add_argument("--output",type=Path)
     commands.add_parser("windows-checks-isolation", help="Run concurrent PowerShell validation workspaces")
+    commands.add_parser("documented-editable-install")
     args = parser.parse_args(argv)
     checkout = Path.cwd()
     if not (checkout / "ToolkitTests").is_dir() or not (checkout / "Kernel" / "CMakeLists.txt").is_file():
@@ -266,6 +267,15 @@ def main(argv=None):
             timeout=100,
         )
         return completed.returncode
+    if args.command == "documented-editable-install":
+        from aerospatial_tools.HostQualification.documented_editable import verify
+        try:
+            receipt = verify(checkout)
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+            receipt = {"passed": False, "error": str(error)}
+        print(json.dumps(receipt, sort_keys=True))
+        return 0 if receipt["passed"] else 1
+
     if args.command == "governance-inventory":
         from aerospatial_tools.Governance.inventory import verify
         receipt = verify(checkout)
