@@ -2,7 +2,7 @@ import ast
 from pathlib import Path
 import unittest
 
-from aerospatial_tools.CameraService import protocol, tracking
+from aerospatial_tools.CameraService import request_framing as protocol, tracking
 
 
 class CameraBoundaries(unittest.TestCase):
@@ -25,7 +25,7 @@ class CameraBoundaries(unittest.TestCase):
 
     def test_protocol_tracking_and_commit_do_not_import_camera_estimator(self):
         root = Path("aerospatial_tools/CameraService")
-        for name in ("protocol", "tracking", "commit"):
+        for name in ("request_framing", "tracking", "commit"):
             tree = ast.parse((root / (name + ".py")).read_text())
             for node in ast.walk(tree):
                 if isinstance(node, (ast.Import, ast.ImportFrom)):

@@ -51,8 +51,10 @@ PROBE = textwrap.dedent("""
     else:
         raise AssertionError("exception identity")
     assert importlib.reload(grouped) is flat
-    assert importlib.import_module("aerospatial_tools.Observation.audit_rules").CommandPairingRule is (
-        importlib.import_module("aerospatial_tools.audit_rules").CommandPairingRule)
+    assert importlib.import_module("aerospatial_tools.Observation.audit_rules") is (
+        importlib.import_module("aerospatial_tools.audit_rules"))
+    assert importlib.import_module("aerospatial_tools.CameraService.request_framing") is (
+        importlib.import_module("aerospatial_tools.request_framing"))
 """)
 
 

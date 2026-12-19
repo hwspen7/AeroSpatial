@@ -119,7 +119,7 @@ patched globals and command entry points in a fresh isolated environment.
 
 ### Camera worker boundaries
 
-`CameraService.protocol` owns bounded line framing and the command names;
+`CameraService.request_framing` owns bounded line framing and the command names;
 `CameraService.tracking` owns immutable tracking-state transitions;
 `CameraService.commit` owns checkpoint generation and resource checks.
 The camera adapter binds those pieces to the estimator and SQLite catalog
