@@ -740,3 +740,35 @@ effects on posterior pose and covariance and exercise malformed, stale,
 reordered, disconnected, expired and over-capacity requests. Only a
 complete numerical update commits a candidate; a failed batch deadline
 does not advance its transaction.
+
+### Measure long-route durability with isolated commit phases
+
+A single interpreter lifetime high-water cannot identify which phase used
+memory, and Python heap probes miss NumPy and SQLite allocations. Use fresh
+worker processes for incremental storage/catalog import, durable merge and
+read-only reopen; report kernel peaks and monotonic operation times. The
+existing long-route loop score measures a different property and remains
+unchanged. Reporting one aggregate timing is simpler but obscures commit
+stalls and reopening costs. Running full stereo reconstruction would mix
+front-end and map costs; instead drive calibrated local landmark observations
+from a deliberately labeled analytic fixture and independently archived EuRoC
+optical motion. The published motion is real; the landmark geometry and
+registration controls are generated and do not certify field map accuracy.
+
+The incremental landmark store previously issued an indexed SQLite lookup
+per visible point, even when all these lookups used the same snapshot.
+Use bounded parameterized set queries with the existing 256-point
+relocalization query width; reconstruct the original sorted order before
+the same fit so numerical reproducibility and transaction semantics remain.
+An unbounded IN clause may exceed portable SQLite limits; a cache can go
+stale after an independently confirmed-map revision. The bounded keyed read
+works on either live or confirmed tables without caching. Verify actual
+SQL statements, stable pose and map geometry, and rollback under failure.
+
+On Linux, use the worker address space's kernel `VmHWM` for the RSS
+receipt: a parent's process high-water can persist in `getrusage` across
+a child exec. Prepare optical motion in its own process on all platforms
+so the measurement parent does not retain the archive/reference readers.
+Reopening also compares the endpoint error of the estimated pose axes
+applied to three one-metre basis vectors against the same known-geometry
+position tolerance.

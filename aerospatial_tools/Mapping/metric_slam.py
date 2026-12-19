@@ -69,6 +69,18 @@ def _register(local, world, tolerance):
     return r, t, mask, float(np.sqrt(np.mean(error[mask]**2)))
 
 
+# Reuse the relocalization input width and stay below portable SQLite bind
+# limits. The caller supplies a stable order; IN does not promise row order.
+def _ordered_landmark_rows(db, table, ids, columns):
+    rows = {}
+    for begin in range(0, len(ids), 256):
+        keys = ids[begin:begin + 256]
+        parameters = ','.join('?' for _ in keys)
+        rows.update((row[0], row[1:]) for row in db.execute(
+            f'SELECT id,{columns} FROM {table} WHERE id IN ({parameters})', keys))
+    return {k: rows[k] for k in ids if k in rows}
+
+
 class MetricMap:
     def __init__(self, path, calibration, *, tolerance_m=.08, max_points=20000, max_frames=2000,
                  loop_interval=0, max_rss_bytes=None, rss_scope='process',
@@ -181,16 +193,12 @@ class MetricMap:
             if count >= self.max_frames or last is not None and time_ns <= last:
                 raise ValueError('out of order or full trajectory')
             total = self.db.execute('SELECT count(*) FROM metric_points').fetchone()[0]
-            known = {}
-            for k in ids:
-                row = self.db.execute(f'SELECT x,y,z,hits FROM {reference} WHERE id=?', (k,)).fetchone()
-                if row is not None:
-                    known[k] = row
+            known = _ordered_landmark_rows(self.db, reference, ids, 'x,y,z,hits')
             new = len(ids) - len(known)
             existing = set()
             if reviewing:
-                existing = {k for k in ids if k not in known and self.db.execute(
-                    'SELECT 1 FROM metric_points WHERE id=?',(k,)).fetchone()}
+                existing = set(_ordered_landmark_rows(
+                    self.db, 'metric_points', [k for k in ids if k not in known], 'hits'))
             if total + new - len(existing) > self.max_points:
                 raise ValueError('landmark capacity exceeded')
             if count:
