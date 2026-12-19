@@ -437,3 +437,17 @@ cross-check the proposed exceptions at the original pixel coordinates
 using reciprocal ORB patch matches with the existing .72 ratio. This
 retains the fixed ten-percent exception requirement and rejects
 bidirectionally reversible but visually mislabeled flow.
+
+### Recovering a coherent essential hypothesis under compression
+
+The severe short-GOP replay had distributed 1 px epipolar consensus even
+on rejected pairs. A minimal essential hypothesis can still fail positive
+depth on the same support, particularly when a default triangulation
+distance cuts off points whose rotation-corrected parallax is observable.
+Keep the same image, track, support, residual, and planar ambiguity tests.
+Tie the positive-depth distance to the declared resolution bound rather
+than its library default. If the initial fit fails those checks, try the
+OpenCV accurate and MAGSAC robust fits, each with its own independent
+epipolar support and the same validation. Increasing inlier tolerance or
+publishing the highest support regardless of depth would admit erroneous
+handedness and distant planar alternatives.

@@ -496,3 +496,10 @@ monocular tracking. Attitude error is the geodesic rotation distance, at most
 corresponds to a roughly 22 pixel rotation displacement near the optical
 axis in this fixture. Rejected pairs are counted in coverage, never treated
 as zero-error pairs.
+
+For the aerial essential hypothesis only, the maximum positive-depth
+search distance in unit-baseline camera coordinates is
+`max(focal_x, focal_y) / minimum_parallax_px`. This follows from the
+pinhole first-order displacement of one unit of baseline at depth z
+(`f / z`). The actual post-rotation angular support test must still pass
+the original 2 px floor. No existing raw stereo/inertial gate is changed.
