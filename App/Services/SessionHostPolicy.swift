@@ -19,14 +19,19 @@ struct SessionHostPolicy {
         return Self(authorize: { action, url in
             url.isFileURL && action != .backup
         }, audit: { action, allowed in
-            log.notice("Session access action=\(action.rawValue, privacy: .public) allowed=\(allowed, privacy: .public)")
+            if !allowed || action != .write {
+                let decision = allowed ? "allowed" : "denied"
+                log.notice("Session access action=\(action.rawValue, privacy: .public) decision=\(decision, privacy: .public)")
+            }
         })
     }
 
     func require(_ action: Action, _ subject: URL, explicit: Bool) throws {
         let allowed: Bool
-        do { allowed = explicit ? try authorize(action, subject) : false }
-        catch {
+        do {
+            if explicit { allowed = try authorize(action, subject) }
+            else { allowed = false }
+        } catch {
             try audit(action, false)
             throw error
         }
