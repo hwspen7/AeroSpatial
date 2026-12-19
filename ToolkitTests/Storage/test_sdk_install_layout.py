@@ -23,7 +23,7 @@ class SDKInstallLayoutTests(unittest.TestCase):
                     path=root/relative
                     path.parent.mkdir(exist_ok=True)
                     path.write_bytes(b'layout fixture, not an executable')
-                    self.assertEqual(sdk.installed_artifact(root,system=platform),path)
+                    self.assertEqual(sdk.installed_artifact(root,system=platform),path.resolve(strict=True))
             with self.assertRaisesRegex(ValueError,'unsupported'):
                 sdk.installed_artifact(root,system='Other')
 
@@ -35,7 +35,7 @@ class SDKInstallLayoutTests(unittest.TestCase):
             resolved.write_bytes(b'layout fixture, not an executable')
             alias=root/'lib/libaerospatial_sdk.so'
             alias.symlink_to(resolved.name)
-            self.assertEqual(sdk.installed_artifact(root,system='Linux'),resolved)
+            self.assertEqual(sdk.installed_artifact(root,system='Linux'),resolved.resolve(strict=True))
             outside=Path(work)/'outside'
             outside.write_bytes(b'not declared')
             alias.unlink()

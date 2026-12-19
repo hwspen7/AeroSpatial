@@ -35,14 +35,14 @@ class ReleaseSignatureTests(unittest.TestCase):
         for index, call in enumerate(execute.call_args_list):
             command = call.args[0]
             self.assertEqual(command[:3], ["gh", "attestation", "verify"])
-            self.assertEqual(Path(command[3]), (self.manifest, self.archive)[index])
+            self.assertEqual(Path(command[3]), (self.manifest, self.archive)[index].resolve(strict=True))
             self.assertIn(signing.REPOSITORY, command)
             self.assertIn(signing.SIGNER, command)
             self.assertIn(signing.CANONICAL_REF, command)
             self.assertIn("--deny-self-hosted-runners", command)
             self.assertEqual(command[command.index("--source-digest")+1], REVISION)
             self.assertEqual(command[command.index("--signer-digest")+1], REVISION)
-            self.assertEqual(command[command.index("--custom-trusted-root")+1], str(self.trust))
+            self.assertEqual(command[command.index("--custom-trusted-root")+1], str(self.trust.resolve(strict=True)))
 
     @patch.object(signing.subprocess, "run")
     def test_missing_bundle_refused_before_cli(self, execute):

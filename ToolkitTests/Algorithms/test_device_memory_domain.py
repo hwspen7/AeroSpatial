@@ -32,12 +32,16 @@ class DeviceMemoryDomainTests(unittest.TestCase):
             (path/'dmem.max').write_text(REGION+' 8192\n')
             (path/'dmem.current').write_text(REGION+' 0\n')
             (path/'cgroup.procs').write_text(str(os.getpid())+'\n')
-            domain=NvidiaDeviceMemoryDomain(str(path),GPU,8192)
+            group = str(path) if os.name != "nt" else "/" + path.name
+            if os.name == "nt":
+                with self.assertRaises(ValueError):
+                    NvidiaDeviceMemoryDomain(str(path),GPU,8192)
+            domain=NvidiaDeviceMemoryDomain(group,GPU,8192)
             with self.assertRaises(HardResourceLimitUnavailable):
                 domain.check()
             with self.assertRaises(HardResourceLimitUnavailable):
                 ResourceBudget(8192,maximum_device_workspace_bytes=1024,
-                               hard_device_group_path=str(path),hard_device_uuid=GPU,
+                               hard_device_group_path=group,hard_device_uuid=GPU,
                                hard_device_bytes=8192)
 
     def test_reject_mig_and_malformed_cpu_or_gpu_authority_options(self):

@@ -73,7 +73,7 @@ class DeviceAcceptanceCommands(unittest.TestCase):
 
     def test_missing_invalid_and_explicitly_untrusted_inputs_print_zero(self):
         self.reject(['airpods', self.evidence], 'required')
-        self.reject(['airpods', self.evidence, self.base/'missing'],'No such file')
+        self.reject(['airpods', self.evidence, self.base/'missing'],'path not found')
         self.reject(['airpods', self.evidence, self.base],'regular file')
         self.evidence.write_text('{"bad":', encoding='utf-8')
         self.reject(['airpods', self.evidence, self.raw],'malformed evidence')
@@ -100,7 +100,7 @@ class DeviceAcceptanceCommands(unittest.TestCase):
                 self.reject(['airpods', self.evidence, self.raw],'Permission denied')
             finally:
                 self.evidence.chmod(0o600)
-        self.reject(['passive-camera', self.base/'unavailable', self.raw],'No such file')
+        self.reject(['passive-camera', self.base/'unavailable', self.raw],'path not found')
 
     def test_checker_timeout_uses_actual_process_and_preserves_single_result(self):
         self.reject(['--timeout-seconds','0.001','airpods',self.evidence,self.raw],'timed out')

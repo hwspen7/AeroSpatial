@@ -1,4 +1,5 @@
 """Qualification of automatic submaps, session separation and durable retrieval."""
+import contextlib
 import json
 from pathlib import Path
 import sqlite3
@@ -133,7 +134,7 @@ class SubmapTests(unittest.TestCase):
             nonlocal changed
             if not changed:
                 # Touch metadata with a second connection during verification.
-                with sqlite3.connect(self.catalog) as writer:
+                with contextlib.closing(sqlite3.connect(self.catalog)) as writer, writer:
                     writer.execute('UPDATE map_session SET reviewed=1')
                 changed=True
             return solve_features(*args)

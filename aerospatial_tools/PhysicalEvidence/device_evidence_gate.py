@@ -114,6 +114,9 @@ def main():
         passed=_run()
     except SystemExit:
         passed=False
+    except FileNotFoundError as exc:
+        print(f'Acceptance gate failed: evidence or checker path not found: {exc.filename}',file=sys.stderr)
+        passed=False
     except (OSError,ValueError,subprocess.TimeoutExpired) as exc:
         print(f'Acceptance gate failed: {exc}',file=sys.stderr)
         passed=False

@@ -142,6 +142,24 @@ def _role(worker,shared,group,rehearsal=False):
         release()
 
 
+def _worker_matches_launch(launcher, worker_pid, *, rehearsal):
+    if type(worker_pid) is not int or worker_pid <= 0 or launcher.poll() is not None:
+        return False
+    if launcher.pid == worker_pid:
+        return True
+    if sys.platform != 'win32' or not rehearsal or sys.prefix == sys.base_prefix:
+        return False
+    # A Windows venv interpreter can have a redirector and one Python child.
+    # Verify the still-live OS parent and its exact executable. A native job
+    # qualification never accepts indirect membership or changes its count.
+    import psutil
+    try:
+        worker = psutil.Process(worker_pid)
+        return worker.ppid() == launcher.pid and os.path.samefile(worker.exe(), sys._base_executable)
+    except (OSError, psutil.Error):
+        return False
+
+
 def _workers(shared,group,rehearsal=False):
     children=[]
     try:
@@ -155,8 +173,9 @@ def _workers(shared,group,rehearsal=False):
         files=[shared/(name+'.ready') for name in _ROLES]
         _await(files,children)
         workers={name:_read(path) for name,path in zip(_ROLES,files)}
-        _require({name:data['pid'] for name,data in workers.items()}==
-                 dict(zip(_ROLES,[child.pid for child in children])),'worker PIDs do not match actual workload processes')
+        _require(len({row['pid'] for row in workers.values()})==len(_ROLES) and all(
+                 _worker_matches_launch(child, workers[name]['pid'], rehearsal=rehearsal)
+                 for name, child in zip(_ROLES, children)), 'worker PIDs do not match actual workload processes')
         _require({name:row['proof'] for name,row in workers.items()}==
                  {'decode':{'frames':3},'inference':{'real_cpu_onnx':True},'map':{'reopened_poses':1}},
                  'missing real product workload')
