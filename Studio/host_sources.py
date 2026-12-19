@@ -17,6 +17,10 @@ REQUIRED = {"schema", "generation", "sequence", "observed_unix_ms", "connected",
 MAX_BYTES = 4 << 20
 MAX_INT = 2**53 - 1
 SOURCE = re.compile(r"[a-z][a-z0-9-]{0,31}\Z")
+HOST_FRAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}\Z")
+UNITS = {"m": 1, "cm": .01, "mm": .001}
+EPSILON = 1e-6
+
 STAMP = re.compile(r"[1-9][0-9]{0,18}\Z")
 
 
@@ -33,17 +37,54 @@ def unique(pairs):
     return result
 
 
+def vector(value, bound=1e7):
+    return (type(value) is list and len(value) == 3
+            and all(type(x) in (int, float) and -bound <= x <= bound for x in value))
+
+
+def dot(a, b):
+    return sum(x * y for x, y in zip(a, b))
+
+
+def host_transform(declaration):
+    if (type(declaration) is not dict
+            or set(declaration) != {"source_frame", "target_frame", "unit", "rotation", "translation_m"}
+            or not all(type(declaration[k]) is str and HOST_FRAME.fullmatch(declaration[k])
+                       for k in ("source_frame", "target_frame"))
+            or declaration["source_frame"] == declaration["target_frame"]
+            or type(declaration["unit"]) is not str or declaration["unit"] not in UNITS):
+        raise ValueError("invalid host coordinate declaration")
+    rotation, translation = declaration["rotation"], declaration["translation_m"]
+    if (not vector(translation) or type(rotation) is not list or len(rotation) != 3
+            or not all(vector(row, 1 + EPSILON) for row in rotation)):
+        raise ValueError("invalid host rigid transform")
+    for i, a in enumerate(rotation):
+        for j, b in enumerate(rotation):
+            if abs(dot(a, b) - (i == j)) > EPSILON:
+                raise ValueError("host rotation must be orthonormal")
+    a, b, c = rotation
+    cross = [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]]
+    if abs(dot(cross, c) - 1) > EPSILON:
+        raise ValueError("host rotation must preserve handedness")
+    scale = UNITS[declaration["unit"]]
+    return lambda xyz: [origin + dot(row, xyz)*scale for row, origin in zip(rotation, translation)], scale
+
+
 def map_scene(scene):
-    if (type(scene) is not dict or set(scene) != {"schema", "frame", "points", "trajectory"}
-            or not integer(scene["schema"], 1, 1) or scene["frame"] != "first-sensor-meters"):
+    fields = {"schema", "frame", "points", "trajectory"}
+    if (type(scene) is not dict or not fields <= set(scene) or not integer(scene["schema"], 1, 1)
+            or scene["frame"] not in ("first-sensor-meters", "host-coordinates")):
         raise ValueError("invalid scene schema")
+    host = scene["frame"] == "host-coordinates"
+    if set(scene) != (fields | {"coordinates"} if host else fields):
+        raise ValueError("invalid scene schema")
+    position, scale = host_transform(scene["coordinates"]) if host else (lambda xyz: xyz, 1)
     points, poses = scene["points"], scene["trajectory"]
     if type(points) is not list or not 1 <= len(points) <= 100_000 or type(poses) is not list or not 1 <= len(poses) <= 10_000:
         raise ValueError("invalid scene limits")
 
-    def vector(value):
-        return (type(value) is list and len(value) == 3
-                and all(type(x) in (int, float) and -1e7 <= x <= 1e7 for x in value))
+    def valid_position(xyz):
+        return vector(xyz) and vector(position(xyz))
 
     def stamp(value):
         if type(value) is not str or not STAMP.fullmatch(value):
@@ -54,7 +95,7 @@ def map_scene(scene):
     for p in points:
         if (type(p) is not dict or set(p) - {"xyz", "first", "last", "hits", "id", "label"}
                 or not {"xyz", "first", "last", "hits", "id"} <= set(p)
-                or not vector(p["xyz"]) or not integer(p["hits"], 1)
+                or not valid_position(p["xyz"]) or not integer(p["hits"], 1)
                 or stamp(p["last"]) < stamp(p["first"])
                 or type(p["id"]) is not str or not 1 <= len(p["id"]) <= 128 or p["id"] in ids):
             raise ValueError("invalid scene landmark")
@@ -65,13 +106,18 @@ def map_scene(scene):
     previous = 0
     for p in poses:
         if (type(p) is not dict or set(p) != {"xyz", "time", "rms", "inliers", "rejected", "added"}
-                or not vector(p["xyz"]) or stamp(p["time"]) <= previous
-                or type(p["rms"]) not in (int, float) or not 0 <= p["rms"] <= 1e7
+                or not valid_position(p["xyz"]) or stamp(p["time"]) <= previous
+                or type(p["rms"]) not in (int, float) or not 0 <= p["rms"] <= 1e7 / scale
                 or not all(integer(p[k]) for k in ("inliers", "rejected", "added"))):
             raise ValueError("invalid scene pose")
         previous = stamp(p["time"])
         clean_poses.append(p)
-    return dict(schema=1, frame="first-sensor-meters", points=clean_points, trajectory=clean_poses)
+    result = dict(schema=1, frame=scene["frame"], points=clean_points, trajectory=clean_poses)
+    if host:
+        # Send the checked public declaration and source coordinates once; the same
+        # importer used for local files normalizes the display/exported view.
+        result["coordinates"] = scene["coordinates"]
+    return result
 
 
 def read(path):
