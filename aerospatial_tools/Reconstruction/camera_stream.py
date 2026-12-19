@@ -17,6 +17,10 @@ from zlib import error as CompressionError
 
 import numpy as np
 
+from aerospatial_tools.CameraService.commit import CommitCoordinator
+from aerospatial_tools.CameraService.protocol import publish, requests
+from aerospatial_tools.CameraService.tracking import TrackingState
+
 from aerospatial_tools.camera_replay import tracks
 from aerospatial_tools.capture_sync import (check_continuity, check_enrolled_capture, load_live_source,
                                              proof_for_frames, read_proven_archive)
@@ -357,7 +361,6 @@ def _serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_n
     guard = resident_memory_guard(max_rss_bytes,rss_scope)
     check_rss = (None if guard is None and resource_budget is None else
                  lambda: check_host_budgets(guard,resource_budget))
-    storage_checks = {} if check_rss is None else {'precommit_check':check_rss}
     if check_rss is not None:
         check_rss()
     if expected_checkpoint is not None:
@@ -411,16 +414,17 @@ def _serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_n
     phase = 'lost' if loss_boundary is not None else (
         'tracking' if last_response is not None and last_response['status']=='accepted' else 'initializing')
 
+    tracking_state = TrackingState(phase, loss_boundary, lost_reason)
+    commits = CommitCoordinator(checkpoint, check_rss, _checkpoint, generation)
+
     def tracking(reason=None):
-        result = dict(state=phase, reason=reason or (lost_reason if phase=='lost' else
-                                                    'pose_available' if phase=='tracking' else 'awaiting_frames'))
-        if loss_boundary is not None:
-            result['loss_boundary_ns']=str(loss_boundary)
-        return result
+        return tracking_state.report(reason)
 
     def mark_loss(name, code, detail, boundary, *, measured=None, inertial=None, deadline=None):
-        nonlocal phase,loss_boundary,lost_reason,catalog_bound,last_response,generation,capture_clock,has_accepted_anchor
-        phase,loss_boundary,lost_reason,catalog_bound,has_accepted_anchor='lost',boundary,code,False,False
+        nonlocal tracking_state,catalog_bound,last_response,capture_clock,has_accepted_anchor
+        # Confirmed visual loss/revocation immediately fences publication even
+        # when durable persistence fails; a failed pose commit never adopts a trial.
+        tracking_state,catalog_bound,has_accepted_anchor=tracking_state.lost(boundary,code),False,False
         loss = dict(batch=name,status='tracking-lost',reason=detail,scale=scale,
                     calibration=calibration,segment=segment,pose_valid=False,
                     frame='first-sensor-meters' if tracking_context is None else tracking_context['frame_id'],
@@ -434,8 +438,7 @@ def _serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_n
         if tracking_context is not None:
             loss['tracking_context']=tracking_context
         if checkpoint is not None:
-            generation=checkpoint.commit(generation,_checkpoint(estimator,calibration),loss,
-                                         deadline_ns=deadline,**storage_checks)
+            commits.commit(estimator, calibration, loss, deadline)
         last_response,capture_clock=loss,clock
         return loss
 
@@ -454,7 +457,7 @@ def _serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_n
     worker_nonce = token_bytes(32) if relocalization_catalog is not None else None
     if check_rss is not None:
         check_rss()
-    if ready_event:
+    def publish_ready():
         event = dict(status='ready', scale=scale, calibration=calibration, segment=segment,
                      timing_provenance=timing,pose_valid=False,tracking=tracking(),**mode_fields)
         if capture_clock is not None:
@@ -464,308 +467,320 @@ def _serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_n
         if tracking_context is not None:
             event['tracking_context']=tracking_context
         if checkpoint is not None:
-            event.update(checkpoint_generation=generation, last_committed=last_response)
-        print(json.dumps(event, allow_nan=False), file=output, flush=True)
+            event.update(checkpoint_generation=commits.generation, last_committed=last_response)
+        publish(output, event)
 
-    for line in iter(lambda: source.readline(MAX_LINE + 1), ''):
-        if len(line) > MAX_LINE:
-            while line and not line.endswith('\n'):
-                line = source.readline(MAX_LINE + 1)
-            print(json.dumps(dict(batch=None, status='rejected', reason='camera stream request too long',
-                                       timing_provenance=timing, pose_valid=False,tracking=tracking('invalid_input'))),
-                  file=output, flush=True)
-            continue
-        name = line.strip()
-        if not name:
-            continue
-        deadline = None if budget is None else perf_counter_ns()+budget
-        try:
+    if ready_event:
+        publish_ready()
+
+    def handle_reacquire(name, deadline):
+        nonlocal last_response,segment,estimator,tracking_context,last_exposure,has_accepted_anchor,tracking_state,catalog_bound,capture_clock
+        if tracking_recovery_frame is None or tracking_state.phase!='lost':
+            raise ValueError('explicit tracking recovery requires lost state and a surveyed catalog')
+        archive_path = _file(inbox,name.removeprefix('reacquire:'))
+        measured = inertial = None
+        if require_exposure_proof:
+            archive_path,proof = read_proven_archive(archive_path, MAX_ARCHIVE_BYTES,
+                                                     proof_directory=proof_directory)
+        with _archive(archive_path,schema,sensor_mode=sensor_mode) as data:
+            frames = read_frames(data, 3, 5)
+            archive_calibration = np.asarray(data['calibration'])
+            if (archive_calibration.shape or archive_calibration.dtype.kind!='U'
+                    or str(archive_calibration)!=calibration):
+                raise ValueError('tracking recovery calibration changed')
+            if require_exposure_proof:
+                measured = proof_for_frames(proof,frames,calibration)
+                check_continuity(capture_clock,measured,recovering=True)
+            if live:
+                check_enrolled_capture(enrolled,measured,calibration)
+                imu_ns,inertial=verify_inertial_batch(enrolled['imu'],proof[0],data,frames[0],frames[1:])
+            else:
+                imu_ns=data['imu_ns']
+            imu = data['imu']
+        with pin_recovery_catalog(relocalization_catalog):
+            trial,poses,evidence,context,end = recover_tracking(
+                estimator, frames, imu_ns, imu, relocalization_catalog, tracking_recovery_frame,
+                calibration, tracking_state.boundary, relocalization_max_age_ns, deadline, max_compute_ns)
+            response=dict(batch=name,status='accepted',transition='catalog-reacquired',
+                          scale=scale,calibration=calibration,segment=segment+1,
+                          frame=context['frame_id'],pose_matrices=poses.tolist(),
+                          exposure_ns=[str(int(f.exposure_ns)) for f in frames[1:]],
+                          inliers=evidence.inliers,pixel_rms=evidence.pixel_rms,
+                          tracking_context=context,timing_provenance=timing,
+                          tracking=dict(state='tracking',reason='catalog_reacquired'),
+                          pose_valid=True,catalog_recovery_bound=True,**mode_fields)
+            if measured is not None:
+                response['capture_clock']=measured
+            if inertial is not None:
+                response['inertial_clock']=inertial
+            if allow_map_handoff:
+                response['handoff_body_from_camera']=[f.body_from_camera.tolist() for f in frames[1:]]
             if check_rss is not None:
                 check_rss()
-            if catalog_bound:
-                with recovered_catalog():
-                    pass
-            if name.startswith('reacquire:'):
-                if tracking_recovery_frame is None or phase!='lost':
-                    raise ValueError('explicit tracking recovery requires lost state and a surveyed catalog')
-                archive_path = _file(inbox,name.removeprefix('reacquire:'))
-                measured = inertial = None
-                if require_exposure_proof:
-                    archive_path,proof = read_proven_archive(archive_path, MAX_ARCHIVE_BYTES,
-                                                             proof_directory=proof_directory)
-                with _archive(archive_path,schema,sensor_mode=sensor_mode) as data:
-                    frames = read_frames(data, 3, 5)
-                    archive_calibration = np.asarray(data['calibration'])
-                    if (archive_calibration.shape or archive_calibration.dtype.kind!='U'
-                            or str(archive_calibration)!=calibration):
-                        raise ValueError('tracking recovery calibration changed')
-                    if require_exposure_proof:
-                        measured = proof_for_frames(proof,frames,calibration)
-                        check_continuity(capture_clock,measured,recovering=True)
-                    if live:
-                        check_enrolled_capture(enrolled,measured,calibration)
-                        imu_ns,inertial=verify_inertial_batch(enrolled['imu'],proof[0],data,frames[0],frames[1:])
-                    else:
-                        imu_ns=data['imu_ns']
-                    imu = data['imu']
-                with pin_recovery_catalog(relocalization_catalog):
-                    trial,poses,evidence,context,end = recover_tracking(
-                        estimator, frames, imu_ns, imu, relocalization_catalog, tracking_recovery_frame,
-                        calibration, loss_boundary, relocalization_max_age_ns, deadline, max_compute_ns)
-                    response=dict(batch=name,status='accepted',transition='catalog-reacquired',
-                                  scale=scale,calibration=calibration,segment=segment+1,
-                                  frame=context['frame_id'],pose_matrices=poses.tolist(),
-                                  exposure_ns=[str(int(f.exposure_ns)) for f in frames[1:]],
-                                  inliers=evidence.inliers,pixel_rms=evidence.pixel_rms,
-                                  tracking_context=context,timing_provenance=timing,
-                                  tracking=dict(state='tracking',reason='catalog_reacquired'),
-                                  pose_valid=True,catalog_recovery_bound=True,**mode_fields)
-                    if measured is not None:
-                        response['capture_clock']=measured
-                    if inertial is not None:
-                        response['inertial_clock']=inertial
-                    if allow_map_handoff:
-                        response['handoff_body_from_camera']=[f.body_from_camera.tolist() for f in frames[1:]]
-                    if check_rss is not None:
-                        check_rss()
-                    generation=checkpoint.commit(generation,_checkpoint(trial,calibration),response,
-                                                 deadline_ns=end,**storage_checks)
-                result = last_response = response
-                segment += 1
-                estimator,tracking_context,last_exposure=trial,context,int(frames[-1].exposure_ns)
-                has_accepted_anchor = True
-                phase,loss_boundary,catalog_bound='tracking',None,True
-                if measured is not None:
-                    capture_clock=measured
-            elif phase=='lost' and not name.startswith('reset:'):
-                result = dict(batch=name,status='rejected',reason='tracking is lost; reacquire or reset explicitly',
-                              tracking=tracking('reacquisition_required'),pose_valid=False)
-            elif name.startswith(('locate:','verify-locate:')):
-                if relocalization_catalog is None:
-                    raise ValueError('relocalization candidate lookup is not enabled')
-                action,_,path=name.partition(':')
-                expected=None
-                if action=='verify-locate':
-                    expected,sep,path=path.partition(':')
-                    if not sep or len(expected)!=64 or any(c not in '0123456789abcdef' for c in expected):
-                        raise ValueError('invalid relocalization candidate token')
-                result = _locate_candidate(_file(inbox,path),
-                                           relocalization_catalog,calibration,segment,last_exposure,
-                                           relocalization_max_age_ns)
-                if check_rss is not None:
-                    check_rss()
-                if deadline is not None and perf_counter_ns()>deadline:
-                    raise ValueError('relocalization candidate exceeded service deadline')
-                if expected is not None:
-                    if not compare_digest(expected,result['candidate_token']):
-                        raise ValueError('relocalization candidate changed')
-                    result['status']='relocalization-candidate-verified'
-                result['batch']=name
-            elif name == 'map-anchor' or name.startswith('verify-map-anchor:'):
-                if relocalization_catalog is None:
-                    raise ValueError('relocalization is not enabled')
-                if not has_accepted_anchor:
-                    raise ValueError('map anchor requires a successful camera batch')
-                expected = name.partition(':')[2]
-                if name != 'map-anchor' and (len(expected) != 64 or any(c not in '0123456789abcdef' for c in expected)):
-                    raise ValueError('invalid map anchor token')
-                result = _map_anchor(estimator, relocalization_catalog, calibration, segment,
-                                     relocalization_max_age_ns, worker_nonce)
-                if check_rss is not None:
-                    check_rss()
-                now = perf_counter_ns()
-                if (deadline is not None and now > deadline) or now > int(result['expires_monotonic_ns']):
-                    raise ValueError('map anchor exceeded its deadline or expired')
-                if expected:
-                    if not compare_digest(expected, result['anchor_token']):
-                        raise ValueError('map anchor changed; verify a fresh proposal')
-                    result['status'] = 'map-anchor-verified'
-                result['batch'] = name
-            elif name.startswith('apply-map-handoff:'):
-                if not allow_map_handoff or not has_accepted_anchor or last_response is None:
-                    raise ValueError('map state handoff requires a recent committed camera batch')
-                from aerospatial_tools.submap_catalog import SubmapCatalog
-                from aerospatial_tools.tracking_handoff import prepare_tracking_handoff
-                digest, sep, proof_file = name.removeprefix('apply-map-handoff:').partition(':')
-                if not sep:
-                    raise ValueError('map state handoff needs a pinned independent state file')
-                # Keep the same catalog generation visible until the camera
-                # checkpoint commits. A rollback-journal reader prevents a
-                # competing catalog writer from committing during this step.
-                try:
-                    with SubmapCatalog(relocalization_catalog,read_only=True) as pinned_catalog:
-                        if pinned_catalog.db.execute('PRAGMA journal_mode').fetchone()[0] not in (
-                                'delete','truncate','persist'):
-                            raise ValueError('tracking handoff requires a rollback-journal catalog')
-                        pinned_catalog.db.execute('BEGIN')
-                        pinned_catalog.db.execute('SELECT count(*) FROM map_session').fetchone()
-                        if catalog_bound:
-                            verify_recovery_snapshot(pinned_catalog.db,calibration,tracking_context)
-                        proposal=_map_anchor(estimator,relocalization_catalog,calibration,segment,
-                                             relocalization_max_age_ns,worker_nonce)
-                        trial, context, expiry=prepare_tracking_handoff(
-                            estimator,proposal,last_response,inbox,proof_file,digest)
-                        end=expiry if deadline is None else min(expiry,deadline)
-                        result=dict(batch=name,status='accepted',transition='verified-map-state',
-                                    segment=segment,calibration=calibration,scale=scale,
-                                    exposure_ns=[str(last_exposure)],frame=context['frame_id'],
-                                    pose_matrices=[(trial._body@trial._anchor.body_from_camera).tolist()],
-                                    tracking_context=context,timing_provenance=timing,
-                                    tracking=tracking(),pose_valid=True,**mode_fields)
-                        if capture_clock is not None:
-                            result['capture_clock']=capture_clock
-                        if live:
-                            result['inertial_clock']=last_response['inertial_clock']
-                        generation=checkpoint.commit(generation,_checkpoint(trial,calibration),result,
-                                                     deadline_ns=end,**storage_checks)
-                except DatabaseError as exc:
-                    raise ValueError('tracking handoff catalog or storage unavailable') from exc
-                estimator,tracking_context,last_response=trial,context,result
-                catalog_bound=False
-            elif name.startswith('reset:'):
-                if not allow_reset:
-                    raise ValueError('explicit segment reset is not enabled')
-                candidate = _open_segment(_file(inbox, name.removeprefix('reset:')),
-                                          require_exposure_proof=require_exposure_proof,
-                                          proof_directory=proof_directory,sensor_mode=sensor_mode)
-                if require_exposure_proof:
-                    check_continuity(capture_clock,candidate[5],reset=True)
-                if live:
-                    check_enrolled_capture(enrolled,candidate[5],candidate[3])
-                if (loss_boundary is not None
-                        and candidate[4]-candidate[0]._anchor.uncertainty_ns <=loss_boundary):
-                    raise ValueError('replacement anchor must follow the tracking loss boundary')
-                if candidate[4] <= last_exposure:
-                    raise ValueError('replacement anchor must be newer than the last accepted exposure')
-                if deadline is not None and perf_counter_ns() > deadline:
-                    raise ValueError('replacement segment exceeded service deadline')
-                result = dict(batch=name, status='reset', segment=segment+1, scale=candidate[2],
-                              calibration=candidate[3], anchor_exposure_ns=str(candidate[4]),
-                              frame='first-sensor-meters',timing_provenance=timing,pose_valid=False,
-                              tracking=dict(state='initializing',reason='awaiting_frames'),**mode_fields)
-                if require_exposure_proof:
-                    result['capture_clock'] = candidate[5]
-                if live:
-                    result['inertial_clock']=imu_summary
-                if check_rss is not None:
-                    check_rss()
-                if checkpoint is not None:
-                    generation = checkpoint.commit(generation, _checkpoint(candidate[0],candidate[3]),
-                                                   result, deadline_ns=deadline, **storage_checks)
-                estimator, schema, scale, calibration, last_exposure = candidate[:5]
-                if require_exposure_proof:
-                    capture_clock = candidate[5]
-                segment += 1
-                tracking_context=None
-                last_response=result if checkpoint is not None else None
-                has_accepted_anchor = False
-                phase,loss_boundary,catalog_bound='initializing',None,False
-            else:
-                archive_path = _file(inbox,name)
-                measured = inertial = imu_ns = None
-                if require_exposure_proof:
-                    archive_path,proof = read_proven_archive(archive_path,MAX_ARCHIVE_BYTES,proof_directory=proof_directory)
-                    if check_rss is not None:
-                        check_rss()
-                    if deadline is not None and perf_counter_ns()>deadline:
-                        raise ValueError('camera exposure proof exceeded service deadline')
-                with _archive(archive_path,schema,sensor_mode=sensor_mode) as data:
-                    frames = read_frames(data, 1, 5)
-                    run_calibration = np.asarray(data['calibration'])
-                    if run_calibration.shape or run_calibration.dtype.kind != 'U' or str(run_calibration) != calibration:
-                        raise ValueError('camera stream calibration changed')
-                    if require_exposure_proof:
-                        measured = proof_for_frames(proof,frames,calibration)
-                        check_continuity(capture_clock,measured)
-                        if live:
-                            check_enrolled_capture(enrolled,measured,calibration)
-                        if deadline is not None and perf_counter_ns()>deadline:
-                            raise ValueError('camera exposure proof exceeded service deadline')
-                    if live:
-                        imu_ns,inertial=verify_inertial_batch(enrolled['imu'],proof[0],data,estimator._anchor,frames)
-                        if deadline is not None and perf_counter_ns()>deadline:
-                            raise ValueError('IMU clock proof exceeded service deadline')
-                    else:
-                        imu_ns=data['imu_ns']
-                    trial = (estimator if checkpoint is None and check_rss is None and not require_exposure_proof
-                             else copy(estimator))
-                    estimation_started = perf_counter_ns()
-                    try:
-                        poses, evidence = trial.advance(frames, imu_ns, data['imu'],
-                                                        max_compute_ns=max_compute_ns, deadline_ns=deadline)
-                    except VisualTrackingLost as exc:
-                        # A timeout, memory rejection or malformed input is
-                        # never operational evidence of visual loss.
-                        failed_at=perf_counter_ns()
-                        if (deadline is not None and failed_at>deadline
-                                or max_compute_ns is not None and failed_at-estimation_started>max_compute_ns):
-                            raise ValueError('pose batch exceeded estimation deadline') from exc
-                        if check_rss is not None:
-                            check_rss()
-                        boundary = max(int(f.exposure_ns)+int(f.uncertainty_ns) for f in frames)
-                        loss=mark_loss(name,'visual_support_lost',str(exc),boundary,
-                                       measured=measured,inertial=inertial,deadline=deadline)
-                        print(json.dumps(loss,allow_nan=False),file=output,flush=True)
-                        continue
-                result = dict(batch=name, status='accepted', scale=scale, calibration=calibration, segment=segment,
-                              frame='first-sensor-meters' if tracking_context is None else tracking_context['frame_id'],
-                              pose_matrices=poses.tolist(),
-                              exposure_ns=[str(int(f.exposure_ns)) for f in frames],
-                              inliers=evidence.inliers, pixel_rms=evidence.pixel_rms,timing_provenance=timing,
-                              tracking=dict(state='tracking',reason='pose_available'),pose_valid=True,**mode_fields)
-                if measured is not None:
-                    result['capture_clock'] = measured
-                if live:
-                    result['inertial_clock']=inertial
-                if tracking_context is not None:
-                    result['tracking_context']=tracking_context
-                if allow_map_handoff:
-                    result['handoff_body_from_camera']=[f.body_from_camera.tolist() for f in frames]
+            commits.commit(trial, calibration, response, end)
+        result = last_response = response
+        segment += 1
+        estimator,tracking_context,last_exposure=trial,context,int(frames[-1].exposure_ns)
+        has_accepted_anchor = True
+        tracking_state,catalog_bound=tracking_state.accepted(),True
+        if measured is not None:
+            capture_clock=measured
+        return result
+
+    def handle_locate(name, deadline):
+        if relocalization_catalog is None:
+            raise ValueError('relocalization candidate lookup is not enabled')
+        action,_,path=name.partition(':')
+        expected=None
+        if action=='verify-locate':
+            expected,sep,path=path.partition(':')
+            if not sep or len(expected)!=64 or any(c not in '0123456789abcdef' for c in expected):
+                raise ValueError('invalid relocalization candidate token')
+        result = _locate_candidate(_file(inbox,path),
+                                   relocalization_catalog,calibration,segment,last_exposure,
+                                   relocalization_max_age_ns)
+        if check_rss is not None:
+            check_rss()
+        if deadline is not None and perf_counter_ns()>deadline:
+            raise ValueError('relocalization candidate exceeded service deadline')
+        if expected is not None:
+            if not compare_digest(expected,result['candidate_token']):
+                raise ValueError('relocalization candidate changed')
+            result['status']='relocalization-candidate-verified'
+        result['batch']=name
+        return result
+
+    def handle_anchor(name, deadline):
+        if relocalization_catalog is None:
+            raise ValueError('relocalization is not enabled')
+        if not has_accepted_anchor:
+            raise ValueError('map anchor requires a successful camera batch')
+        expected = name.partition(':')[2]
+        if name != 'map-anchor' and (len(expected) != 64 or any(c not in '0123456789abcdef' for c in expected)):
+            raise ValueError('invalid map anchor token')
+        result = _map_anchor(estimator, relocalization_catalog, calibration, segment,
+                             relocalization_max_age_ns, worker_nonce)
+        if check_rss is not None:
+            check_rss()
+        now = perf_counter_ns()
+        if (deadline is not None and now > deadline) or now > int(result['expires_monotonic_ns']):
+            raise ValueError('map anchor exceeded its deadline or expired')
+        if expected:
+            if not compare_digest(expected, result['anchor_token']):
+                raise ValueError('map anchor changed; verify a fresh proposal')
+            result['status'] = 'map-anchor-verified'
+        result['batch'] = name
+        return result
+
+    def handle_handoff(name, deadline):
+        nonlocal estimator,tracking_context,last_response,catalog_bound
+        if not allow_map_handoff or not has_accepted_anchor or last_response is None:
+            raise ValueError('map state handoff requires a recent committed camera batch')
+        from aerospatial_tools.submap_catalog import SubmapCatalog
+        from aerospatial_tools.tracking_handoff import prepare_tracking_handoff
+        digest, sep, proof_file = name.removeprefix('apply-map-handoff:').partition(':')
+        if not sep:
+            raise ValueError('map state handoff needs a pinned independent state file')
+        # Keep the same catalog generation visible until the camera
+        # checkpoint commits. A rollback-journal reader prevents a
+        # competing catalog writer from committing during this step.
+        try:
+            with SubmapCatalog(relocalization_catalog,read_only=True) as pinned_catalog:
+                if pinned_catalog.db.execute('PRAGMA journal_mode').fetchone()[0] not in (
+                        'delete','truncate','persist'):
+                    raise ValueError('tracking handoff requires a rollback-journal catalog')
+                pinned_catalog.db.execute('BEGIN')
+                pinned_catalog.db.execute('SELECT count(*) FROM map_session').fetchone()
                 if catalog_bound:
-                    result['catalog_recovery_bound']=True
+                    verify_recovery_snapshot(pinned_catalog.db,calibration,tracking_context)
+                proposal=_map_anchor(estimator,relocalization_catalog,calibration,segment,
+                                     relocalization_max_age_ns,worker_nonce)
+                trial, context, expiry=prepare_tracking_handoff(
+                    estimator,proposal,last_response,inbox,proof_file,digest)
+                end=expiry if deadline is None else min(expiry,deadline)
+                result=dict(batch=name,status='accepted',transition='verified-map-state',
+                            segment=segment,calibration=calibration,scale=scale,
+                            exposure_ns=[str(last_exposure)],frame=context['frame_id'],
+                            pose_matrices=[(trial._body@trial._anchor.body_from_camera).tolist()],
+                            tracking_context=context,timing_provenance=timing,
+                            tracking=tracking(),pose_valid=True,**mode_fields)
+                if capture_clock is not None:
+                    result['capture_clock']=capture_clock
+                if live:
+                    result['inertial_clock']=last_response['inertial_clock']
+                commits.commit(trial, calibration, result, end)
+        except DatabaseError as exc:
+            raise ValueError('tracking handoff catalog or storage unavailable') from exc
+        estimator,tracking_context,last_response=trial,context,result
+        catalog_bound=False
+        return result
+
+    def handle_reset(name, deadline):
+        nonlocal estimator,schema,scale,calibration,last_exposure,capture_clock,segment,tracking_context,last_response,has_accepted_anchor,tracking_state,catalog_bound
+        if not allow_reset:
+            raise ValueError('explicit segment reset is not enabled')
+        candidate = _open_segment(_file(inbox, name.removeprefix('reset:')),
+                                  require_exposure_proof=require_exposure_proof,
+                                  proof_directory=proof_directory,sensor_mode=sensor_mode)
+        if require_exposure_proof:
+            check_continuity(capture_clock,candidate[5],reset=True)
+        if live:
+            check_enrolled_capture(enrolled,candidate[5],candidate[3])
+        if (tracking_state.boundary is not None
+                and candidate[4]-candidate[0]._anchor.uncertainty_ns <=tracking_state.boundary):
+            raise ValueError('replacement anchor must follow the tracking loss boundary')
+        if candidate[4] <= last_exposure:
+            raise ValueError('replacement anchor must be newer than the last accepted exposure')
+        if deadline is not None and perf_counter_ns() > deadline:
+            raise ValueError('replacement segment exceeded service deadline')
+        result = dict(batch=name, status='reset', segment=segment+1, scale=candidate[2],
+                      calibration=candidate[3], anchor_exposure_ns=str(candidate[4]),
+                      frame='first-sensor-meters',timing_provenance=timing,pose_valid=False,
+                      tracking=dict(state='initializing',reason='awaiting_frames'),**mode_fields)
+        if require_exposure_proof:
+            result['capture_clock'] = candidate[5]
+        if live:
+            result['inertial_clock']=imu_summary
+        if check_rss is not None:
+            check_rss()
+        if checkpoint is not None:
+            commits.commit(candidate[0], candidate[3], result, deadline)
+        estimator, schema, scale, calibration, last_exposure = candidate[:5]
+        if require_exposure_proof:
+            capture_clock = candidate[5]
+        segment += 1
+        tracking_context=None
+        last_response=result if checkpoint is not None else None
+        has_accepted_anchor = False
+        tracking_state,catalog_bound=TrackingState(),False
+        return result
+
+    def handle_batch(name, deadline):
+        nonlocal estimator,last_response,capture_clock,last_exposure,has_accepted_anchor,tracking_state
+        archive_path = _file(inbox,name)
+        measured = inertial = imu_ns = None
+        if require_exposure_proof:
+            archive_path,proof = read_proven_archive(archive_path,MAX_ARCHIVE_BYTES,proof_directory=proof_directory)
+            if check_rss is not None:
+                check_rss()
+            if deadline is not None and perf_counter_ns()>deadline:
+                raise ValueError('camera exposure proof exceeded service deadline')
+        with _archive(archive_path,schema,sensor_mode=sensor_mode) as data:
+            frames = read_frames(data, 1, 5)
+            run_calibration = np.asarray(data['calibration'])
+            if run_calibration.shape or run_calibration.dtype.kind != 'U' or str(run_calibration) != calibration:
+                raise ValueError('camera stream calibration changed')
+            if require_exposure_proof:
+                measured = proof_for_frames(proof,frames,calibration)
+                check_continuity(capture_clock,measured)
+                if live:
+                    check_enrolled_capture(enrolled,measured,calibration)
+                if deadline is not None and perf_counter_ns()>deadline:
+                    raise ValueError('camera exposure proof exceeded service deadline')
+            if live:
+                imu_ns,inertial=verify_inertial_batch(enrolled['imu'],proof[0],data,estimator._anchor,frames)
+                if deadline is not None and perf_counter_ns()>deadline:
+                    raise ValueError('IMU clock proof exceeded service deadline')
+            else:
+                imu_ns=data['imu_ns']
+            trial = (estimator if checkpoint is None and check_rss is None and not require_exposure_proof
+                     else copy(estimator))
+            estimation_started = perf_counter_ns()
+            try:
+                poses, evidence = trial.advance(frames, imu_ns, data['imu'],
+                                                max_compute_ns=max_compute_ns, deadline_ns=deadline)
+            except VisualTrackingLost as exc:
+                # A timeout, memory rejection or malformed input is
+                # never operational evidence of visual loss.
+                failed_at=perf_counter_ns()
+                if (deadline is not None and failed_at>deadline
+                        or max_compute_ns is not None and failed_at-estimation_started>max_compute_ns):
+                    raise ValueError('pose batch exceeded estimation deadline') from exc
                 if check_rss is not None:
                     check_rss()
-                with recovered_catalog():
-                    if checkpoint is not None:
-                        generation = checkpoint.commit(generation, _checkpoint(trial,calibration),
-                                                       result, deadline_ns=deadline, **storage_checks)
-                estimator = trial
-                if checkpoint is not None:
-                    last_response=result
-                if measured is not None:
-                    capture_clock = measured
-                last_exposure = int(frames[-1].exposure_ns)
-                has_accepted_anchor = True
-                phase = 'tracking'
-        except RecoveryCatalogRevoked as exc:
-            if catalog_bound:
-                try:
-                    result=mark_loss(name,'catalog_revoked',str(exc),
-                                     last_exposure+estimator._anchor.uncertainty_ns,deadline=deadline)
-                except (ValueError,OSError) as persist_error:
-                    result=dict(batch=name,status='rejected',reason=str(persist_error),
-                                tracking=tracking('catalog_revoked'),pose_valid=False)
-            else:
-                result=dict(batch=name,status='rejected',reason=str(exc),
-                            tracking=tracking('candidate_rejected'),pose_valid=False,tracking_attempt='recovering')
-        except (ValueError, KeyError, OSError, EOFError, BadZipFile, CompressionError) as exc:
-            reason = 'candidate_rejected' if name.startswith('reacquire:') else 'invalid_input'
-            result = dict(batch=name, status='rejected', reason=str(exc),tracking=tracking(reason),
-                          pose_valid=False)
-            if name.startswith('reacquire:'):
-                result['tracking_attempt']='recovering'
-            if isinstance(exc,SensorModeError):
-                result['error_code']=exc.code
-        finally:
-            # Neither a rejected trial nor the previous request's image arrays
-            # should stay alive while the worker awaits the next input.
-            frames = poses = evidence = trial = candidate = run_calibration = archive_path = proof = measured = inertial = imu_ns = imu = None
-        result.setdefault('tracking',tracking())
-        result.setdefault('pose_valid',False)
-        if 'timing_provenance' not in result:
-            result['timing_provenance']=dict(mode=timing['mode'],exposure='not-an-admitted-exposure',
-                                             hardware_attested=False)
-        print(json.dumps(result, allow_nan=False), file=output, flush=True)
+                boundary = max(int(f.exposure_ns)+int(f.uncertainty_ns) for f in frames)
+                loss=mark_loss(name,'visual_support_lost',str(exc),boundary,
+                               measured=measured,inertial=inertial,deadline=deadline)
+                return loss
+        result = dict(batch=name, status='accepted', scale=scale, calibration=calibration, segment=segment,
+                      frame='first-sensor-meters' if tracking_context is None else tracking_context['frame_id'],
+                      pose_matrices=poses.tolist(),
+                      exposure_ns=[str(int(f.exposure_ns)) for f in frames],
+                      inliers=evidence.inliers, pixel_rms=evidence.pixel_rms,timing_provenance=timing,
+                      tracking=dict(state='tracking',reason='pose_available'),pose_valid=True,**mode_fields)
+        if measured is not None:
+            result['capture_clock'] = measured
+        if live:
+            result['inertial_clock']=inertial
+        if tracking_context is not None:
+            result['tracking_context']=tracking_context
+        if allow_map_handoff:
+            result['handoff_body_from_camera']=[f.body_from_camera.tolist() for f in frames]
+        if catalog_bound:
+            result['catalog_recovery_bound']=True
+        if check_rss is not None:
+            check_rss()
+        with recovered_catalog():
+            if checkpoint is not None:
+                commits.commit(trial, calibration, result, deadline)
+        estimator = trial
+        if checkpoint is not None:
+            last_response=result
+        if measured is not None:
+            capture_clock = measured
+        last_exposure = int(frames[-1].exposure_ns)
+        has_accepted_anchor = True
+        tracking_state = tracking_state.accepted()
+        return result
+
+    dispatch = dict(reacquire=handle_reacquire, locate=handle_locate, anchor=handle_anchor,
+                    handoff=handle_handoff, reset=handle_reset, batch=handle_batch)
+
+    def run_requests():
+        for request in requests(source, MAX_LINE):
+            name, action = request.name, request.action
+            if action == 'oversized':
+                publish(output, dict(batch=None, status='rejected', reason='camera stream request too long',
+                                     timing_provenance=timing, pose_valid=False, tracking=tracking('invalid_input')))
+                continue
+            deadline = None if budget is None else perf_counter_ns()+budget
+            try:
+                commits.admit()
+                if catalog_bound:
+                    with recovered_catalog():
+                        pass
+                if tracking_state.phase=='lost' and action not in ('reacquire', 'reset'):
+                    result = dict(batch=name,status='rejected',reason='tracking is lost; reacquire or reset explicitly',
+                                  tracking=tracking('reacquisition_required'),pose_valid=False)
+                else:
+                    result = dispatch[action](name, deadline)
+            except RecoveryCatalogRevoked as exc:
+                if catalog_bound:
+                    try:
+                        result=mark_loss(name,'catalog_revoked',str(exc),
+                                         last_exposure+estimator._anchor.uncertainty_ns,deadline=deadline)
+                    except (ValueError,OSError) as persist_error:
+                        result=dict(batch=name,status='rejected',reason=str(persist_error),
+                                    tracking=tracking('catalog_revoked'),pose_valid=False)
+                else:
+                    result=dict(batch=name,status='rejected',reason=str(exc),
+                                tracking=tracking('candidate_rejected'),pose_valid=False,tracking_attempt='recovering')
+            except (ValueError, KeyError, OSError, EOFError, BadZipFile, CompressionError) as exc:
+                reason = 'candidate_rejected' if action=='reacquire' else 'invalid_input'
+                result = dict(batch=name, status='rejected', reason=str(exc),tracking=tracking(reason),
+                              pose_valid=False)
+                if action=='reacquire':
+                    result['tracking_attempt']='recovering'
+                if isinstance(exc,SensorModeError):
+                    result['error_code']=exc.code
+            result.setdefault('tracking',tracking())
+            result.setdefault('pose_valid',False)
+            if 'timing_provenance' not in result:
+                result['timing_provenance']=dict(mode=timing['mode'],exposure='not-an-admitted-exposure',
+                                                 hardware_attested=False)
+            publish(output, result)
+
+    run_requests()
 
 
 def main():

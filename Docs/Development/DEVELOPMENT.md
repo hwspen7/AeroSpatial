@@ -116,3 +116,18 @@ observation implementation.
 `audit-gate installed-import-identity` builds one wheel offline and checks
 both import orders, exception handling, reload, pickle compatibility,
 patched globals and command entry points in a fresh isolated environment.
+
+### Camera worker boundaries
+
+`CameraService.protocol` owns bounded line framing and the command names;
+`CameraService.tracking` owns immutable tracking-state transitions;
+`CameraService.commit` owns checkpoint generation and resource checks.
+The camera adapter binds those pieces to the estimator and SQLite catalog
+through per-request handlers. Keep initialization, dispatch and each handler
+under 32 syntax-tree branches (including nested control flow within that
+handler), less than half the audited 69-branch request function. The gate
+checks both the dependency boundaries and the behavior/rollback suite:
+
+```sh
+audit-gate camera-service-boundaries
+```
