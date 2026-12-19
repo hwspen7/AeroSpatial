@@ -10,18 +10,35 @@ from aerospatial_tools.process_memory import ResidentMemoryGuard, ResidentMemory
 
 class ResidentMemoryTests(unittest.TestCase):
     def test_real_touched_pages_exceed_admission_limit(self):
-        base=current_rss_bytes()
-        self.assertGreater(base,0)
-        max_bytes=base + 8*1024**2
-        guard=ResidentMemoryGuard(max_bytes)
-        self.assertLessEqual(guard.check(),max_bytes)
-        data=bytearray(32*1024**2)
-        for i in range(0,len(data),4096):
-            data[i]=37
-        self.assertGreater(current_rss_bytes(),max_bytes)
-        with self.assertRaisesRegex(ResidentMemoryLimit,'resident'):
-            guard.check()
-        self.assertEqual(data[0],37)
+        import sys
+        from textwrap import dedent
+        # The process guard measures kernel residency, not bytearray size.
+        # A fresh mapping in a fresh interpreter cannot borrow resident
+        # allocator pages from prior tests or their unloading libraries.
+        child = subprocess.run([sys.executable, "-c", dedent("""
+            import mmap
+            from aerospatial_tools.process_memory import (
+                ResidentMemoryGuard, ResidentMemoryLimit, current_rss_bytes,
+            )
+            base = current_rss_bytes()
+            assert base > 0
+            limit = base + 8*1024**2
+            guard = ResidentMemoryGuard(limit)
+            assert guard.check() <= limit
+            with mmap.mmap(-1, 32*1024**2) as data:
+                for offset in range(0, len(data), mmap.PAGESIZE):
+                    data[offset] = 37
+                observed = current_rss_bytes()
+                assert observed > limit, (base, limit, observed)
+                try:
+                    guard.check()
+                except ResidentMemoryLimit as exc:
+                    assert 'resident' in str(exc)
+                else:
+                    raise AssertionError('touched pages were admitted past the resident limit')
+                assert data[0] == 37
+        """)], capture_output=True, text=True, timeout=30)
+        self.assertEqual(child.returncode, 0, child.stdout + child.stderr)
 
     def test_peak_policy_records_released_pages_on_host(self):
         import sys
