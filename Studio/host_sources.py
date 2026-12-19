@@ -6,6 +6,8 @@ import re
 import stat
 import time
 
+from Studio.diagnostic_history import DiagnosticHistory
+
 SCHEMA = "aerospatial.host-diagnostics/1"
 COUNTERS = ("decoded_frames", "callback_failures", "thermal_level")
 REQUIRED = {"schema", "generation", "sequence", "observed_unix_ms", "connected", *COUNTERS}
@@ -99,14 +101,17 @@ class HostSources:
             raise ValueError("invalid or duplicate host source enrollment")
         self.paths = dict(rows)
         self.frontiers = {}
+        self.timelines = {name: DiagnosticHistory() for name in self.paths}
 
     def get(self, source, stale_after):
         path = self.paths.get(source)
         if path is None:
             return None, None
 
-        def result(state, scene=None, **info):
-            return dict(source=source, state=state, map_available=scene is not None, **info), scene
+        def result(state, scene=None, *, identity=None, **info):
+            summary = dict(source=source, state=state, map_available=scene is not None, **info)
+            self.timelines[source].observe(summary, identity)
+            return summary, scene
 
         try:
             data = read(path)
@@ -144,7 +149,9 @@ class HostSources:
         self.frontiers[source] = generation, seq, stamp, fingerprint
         connected = record["connected"]
         return result("current" if connected else "disconnected", scene if connected else None,
+                      identity={"stream": generation, "sequence": seq},
                       **{key: record[key] for key in COUNTERS})
 
     def snapshot(self, stale_after):
-        return [self.get(source, stale_after)[0] for source in self.paths]
+        return [dict(self.get(source, stale_after)[0], history=self.timelines[source].snapshot())
+                for source in self.paths]

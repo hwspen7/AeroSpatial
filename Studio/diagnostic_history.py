@@ -12,7 +12,7 @@ import time
 HISTORY_LIMIT = 256
 _ACCEPTED = {"current", "disconnected", "simulation"}
 _STATES = _ACCEPTED | {"unavailable", "waiting", "partial", "invalid", "stale",
-                       "replayed", "rotation-required"}
+                       "replayed", "rotation-required", "rate-limited"}
 _COUNTERS = ("decoded_frames", "callback_failures", "thermal_level")
 _STREAM = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\Z")
 _DIGEST = re.compile(r"[0-9a-f]{64}\Z")

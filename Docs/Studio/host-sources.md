@@ -42,3 +42,9 @@ editable local copy, not the producer's file.
 isolated source summaries. `GET /api/external-map/<name>` returns the public
 map or 404. Run `audit-gate studio-external-source` with Playwright and
 Chromium installed; it requires real Chromium interaction, not mocked DOM.
+
+Each enrolled source has its own bounded diagnostic timeline. The server
+keeps the same 256-observation cap as the native-device view, includes
+allowlisted counters only for accepted observations, and records failure
+or reconnect transitions without affecting a peer's timeline. Operator
+wall clocks are used for freshness, not map-time linkage.
