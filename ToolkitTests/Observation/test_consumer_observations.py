@@ -193,3 +193,21 @@ class ConsumerObservationTests(unittest.TestCase):
         engine.disconnect(2, t + 100_000_000)
         self.assertEqual(engine.frame(np.zeros((64,64), dtype=np.uint8), t+120_000_000).visual, "initial")
         self.assertEqual(engine.fusion.snapshot(t+120_000_000).quality, "degraded")
+
+    def test_channel_delays_remain_independent_in_one_fused_packet(self):
+        from aerospatial_tools.Observation.consumer_fusion import ObservationModel
+
+        model = ObservationModel(horizontal_delay=(0.2, 0.04), altitude_delay=(0.3, 0.06),
+                                 heading_delay=(0.01, 0.01), velocity_delay=(0.05, 0.02))
+        core = ConsumerFusion(TIME, epoch=1, velocity_mps=(2, 0, 1), model=model)
+        v = core.observe(sample(1, horizontal_m=(-0.4,0), altitude_m=-0.3,
+                                heading_rad=0, velocity_mps=(2,0,1)), TIME)
+        self.assertEqual(dict(v.channel_time_ns), {"horizontal":TIME-200_000_000,
+                         "altitude":TIME-300_000_000,"heading":TIME-10_000_000,
+                         "velocity":TIME-50_000_000})
+        for point in v.pose.position_m:
+            self.assertAlmostEqual(point, 0)
+        with self.assertRaises(ValueError):
+            ObservationModel(horizontal_delay=(0.8, 0.01))
+        with self.assertRaises(ValueError):
+            ObservationModel(velocity_delay=(0, math.nan))
