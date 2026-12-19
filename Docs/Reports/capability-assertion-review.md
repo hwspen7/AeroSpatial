@@ -126,7 +126,7 @@ are evidence identifiers, not instructions to change history.
 | Compression replay, ground-plane observability, and shutter readout | `bd5310d` | `40b409f`, `728f57e`, `afde2b7` |
 | Essential cheirality horizon | `e4f1203` | `dd8d15b` |
 | Traceable appearance retrieval and geometric verification | `ea15a22` | `fc59f13` |
-| Independent periodic image peak discrimination | `7b3ad03` | `c572f46` |
+| Independent periodic image peak discrimination | `958b5f4` | `c572f46` |
 | Atomic graph acceptance and rollback | `ea15a22` | `946114c` |
 | Sparse graph conditioning | `f037b13` | `af281ee` |
 | Long-route drift and fixed-gauge public revisit relevance | `3599be1` | `ab76802` |
