@@ -6,9 +6,13 @@ import subprocess
 
 _REGISTRY = Path("Docs/Safety/governance-inventory.json")
 _DOC = Path("Docs/Safety/DATA_GOVERNANCE.md")
-_TERMS = re.compile(r"capture|export|record|sanitize|redact|publish|share|upload|videoFeed|didUpdateVideoData|startUpdatingLocation|startDeviceMotionUpdates|ReceiveVideo", re.I)
+_TERMS = re.compile(r"capture|export|record|sanitize|redact|publish|share|upload|backup|restore|ingest|videoFeed|didUpdateVideoData|startUpdatingLocation|startDeviceMotionUpdates|ReceiveVideo", re.I)
 _DECL = re.compile(r"\b(?:def|func|class|struct|enum)\s+([A-Za-z_]\w*)\s*(?:\(|:|\{|<)")
 _BINDING = re.compile(r"\b(AVCaptureSession|AVCaptureDeviceInput|AVAudioRecorder|AVAudioEngine|didUpdateVideoData|startUpdatingLocation|startDeviceMotionUpdates|ShareLink|UIActivityViewController|URLSession|CLLocationManager|DJIVideoFeedListener)\b")
+
+
+_HTTP = re.compile(r"self\.path(?:\s*==\s*|\.startswith\()['\"](/api/[^'\"]+)['\"]")
+_WEB_EXPORT = re.compile(r"URL\.createObjectURL|navigator\.share|showSaveFilePicker|\.download\s*=")
 
 
 def discover(root, paths=None):
@@ -19,13 +23,15 @@ def discover(root, paths=None):
     found = {}
     for name in sorted(set(paths)):
         path = root / name
-        if not path.is_file() or path.suffix not in {".swift", ".py", ".cpp", ".h", ".js"}:
+        if not path.is_file() or path.suffix not in {".swift", ".py", ".cpp", ".h", ".js", ".html"}:
             continue
         if not name.startswith(("App/", "Core/", "Adapters/", "Observation/", "Demo/",
                                 "Kernel/", "Studio/", "aerospatial_tools/", "Scripts/", "Examples/")):
             if "/" in name or paths is None:
                 continue
-        if "Governance/" in name or name.endswith("/audit_gate.py"):
+        if ("Governance/" in name or name.endswith("/audit_gate.py")
+                or name.startswith("Studio/Checks/")
+                or name.startswith("Studio/") and (name.endswith("_check.py") or name=="Studio/check.py")):
             continue
         for line in path.read_text(encoding="utf-8").splitlines():
             if line.lstrip().startswith(("#", "//", "/*", "*")):
@@ -34,6 +40,12 @@ def discover(root, paths=None):
                 symbol = match[1]
                 if _TERMS.search(symbol):
                     found[name+"::"+symbol] = "entrypoint"
+            if name == "Studio/serve.py":
+                for endpoint in _HTTP.findall(line):
+                    found[name+"::"+endpoint] = "transport-route"
+            if path.suffix in {".js", ".html"}:
+                for api in _WEB_EXPORT.findall(line):
+                    found[name+"::"+api.replace(" ", "")] = "platform-binding"
             for api in _BINDING.findall(line):
                 found[name+"::"+api] = "platform-binding"
     return found
