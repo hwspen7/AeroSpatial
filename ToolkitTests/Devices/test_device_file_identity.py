@@ -68,7 +68,5 @@ class DeviceFileIdentityTests(unittest.TestCase):
 
         stderr = StringIO()
         with patch("sys.argv", ["aerospatial-device-kit.exe", "--help"]), redirect_stderr(stderr):
-            with self.assertRaises(SystemExit) as outcome:
-                main()
-        self.assertEqual(outcome.exception.code, 0)
+            self.assertEqual(main(), 0)
         self.assertIn("usage: aerospatial-device-kit ", stderr.getvalue())
