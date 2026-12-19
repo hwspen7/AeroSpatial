@@ -73,6 +73,12 @@ class PlaceEvidence:
     angle_std_rad: float | None = None
     capture_time_uncertainty_ms: float | None = None
     trace_id: str = ""
+    first_image_sha256: str = ""
+    second_image_sha256: str = ""
+    associations_sha256: str = ""
+    fit_matches: int = 0
+    fit_inliers: int = 0
+    holdout_matches: int = 0
 
 
 @dataclass(frozen=True)
@@ -97,6 +103,7 @@ class _Entry:
     shape: tuple
     intrinsics: np.ndarray
     digest: str
+    image_sha256: str
     descriptors: np.ndarray
     points: np.ndarray
     words: np.ndarray
@@ -227,7 +234,8 @@ def _extract(frame, deadline):
         z = np.where(depth[iy, ix] > 0, depth[iy, ix], np.nan)
         with np.errstate(over="ignore", invalid="ignore"):
             xyz = _immutable((np.c_[points, np.ones(len(points))] @ np.linalg.inv(k).T) * z[:, None])
-    fingerprint = sha256()
+    image_sha = sha256(memoryview(np.ascontiguousarray(pixels)).cast("B")).hexdigest()
+    fingerprint = sha256(image_sha.encode("ascii"))
     for arr in (gray, k.astype("<f8"), None if xyz is None else xyz.astype("<f8")):
         if arr is not None:
             fingerprint.update(str(arr.shape).encode("ascii"))
@@ -235,7 +243,7 @@ def _extract(frame, deadline):
     aliases = _alias_distances(points, descriptors, gray.shape)
     return _Entry(
         frame.frame_id, frame.sequence, frame.epoch, frame.receipt_ns, frame.calibration_id,
-        gray.shape, _immutable(k), fingerprint.hexdigest(), _immutable(descriptors),
+        gray.shape, _immutable(k), fingerprint.hexdigest(), image_sha, _immutable(descriptors),
         _immutable(points), _immutable(_words(descriptors)), _immutable(aliases), _repeated_scene(gray), xyz,
         frame.capture_time_uncertainty_ms, frame.position_std_m, frame.angle_std_rad,
     )
@@ -296,7 +304,8 @@ def _support(first, second, a, b, mask, holdout):
     h = int((mask & holdout).sum())
     cells = min(_spatial_count(a[mask], first.shape), _spatial_count(b[mask], second.shape))
     return (n >= MIN_INLIERS and n >= MIN_RATIO * len(mask)
-            and h >= max(MIN_HOLDOUT, MIN_RATIO * holdout.sum()) and cells >= MIN_CELLS)
+            and h >= max(MIN_HOLDOUT, MIN_RATIO * holdout.sum())
+            and n-h >= max(MIN_HOLDOUT, MIN_RATIO * (~holdout).sum()) and cells >= MIN_CELLS)
 
 
 def _project(points, intrinsics):
@@ -367,7 +376,12 @@ def _verify(first, second, deadline):
         first.frame_id, second.frame_id, first.sequence, second.sequence, second.epoch,
         second.calibration_id, first.digest, second.digest, correspondences, count, count / len(matches),
         int((inliers & holdout).sum()), cells, float(np.quantile(err[inliers], .95)),
-        "rigid" if valid_depth else "projective", *metric_fields)
+        "rigid" if valid_depth else "projective", *metric_fields,
+        first_image_sha256=first.image_sha256, second_image_sha256=second.image_sha256,
+        associations_sha256=sha256(json.dumps(correspondences, allow_nan=False,
+                                               separators=(",", ":")).encode("ascii")).hexdigest(),
+        fit_matches=int(train.sum()), fit_inliers=int((inliers & train).sum()),
+        holdout_matches=int(holdout.sum()))
     encoded = json.dumps(asdict(result), allow_nan=False, sort_keys=True, separators=(",", ":"))
     return replace(result, trace_id=sha256(encoded.encode("utf-8")).hexdigest())
 
@@ -375,10 +389,12 @@ def _verify(first, second, deadline):
 class PlaceRecognizer:
     """Bounded passive place index with prepare/commit observation semantics."""
 
-    def __init__(self, *, epoch, capacity=MAX_RECORDS):
-        if not _index(epoch) or type(capacity) is not int or not 1 <= capacity <= MAX_RECORDS:
+    def __init__(self, *, epoch, capacity=MAX_RECORDS, minimum_separation_ns=0):
+        if (not _index(epoch) or not _index(minimum_separation_ns)
+                or type(capacity) is not int or not 1 <= capacity <= MAX_RECORDS):
             raise ValueError("invalid-place-index-policy")
         self._epoch, self._capacity = epoch, capacity
+        self._minimum_separation_ns = minimum_separation_ns
         self._lock = RLock()
         self._owner = object()
         self._entries = {}
@@ -435,6 +451,7 @@ class PlaceRecognizer:
                     if _expired(deadline_ns):
                         raise TimeoutError("deadline-during-candidate-retrieval")
                     if (query.sequence-candidate.sequence < MIN_SEPARATION
+                            or query.receipt_ns-candidate.receipt_ns < self._minimum_separation_ns
                             or candidate.calibration_id != query.calibration_id or candidate.shape != query.shape
                             or not np.array_equal(candidate.intrinsics, query.intrinsics)):
                         continue

@@ -1,4 +1,4 @@
-import dataclasses
+from hashlib import sha256
 import time
 import unittest
 
@@ -64,6 +64,12 @@ class AppearanceRecognitionTests(unittest.TestCase):
                 self.assertLessEqual(evidence.reprojection_p95_px, 1.)
                 self.assertEqual(len(evidence.correspondences), evidence.geometric_inliers)
                 self.assertEqual(len(evidence.trace_id), 64)
+                self.assertEqual(evidence.first_image_sha256, sha256(image.tobytes()).hexdigest())
+                self.assertEqual(evidence.second_image_sha256, sha256(image_query.tobytes()).hexdigest())
+                self.assertEqual(len(evidence.associations_sha256), 64)
+                self.assertEqual(evidence.fit_inliers + evidence.holdout_inliers, evidence.geometric_inliers)
+                self.assertAlmostEqual(evidence.geometric_inlier_ratio, evidence.geometric_inliers /
+                                       (evidence.fit_matches + evidence.holdout_matches))
                 other = PlaceRecognizer(epoch=9)
                 other.observe(frame('reference', 0, image))
                 self.assertEqual(other.observe(frame('revisit', 10, image_query)).evidence.trace_id,
@@ -93,6 +99,12 @@ class AppearanceRecognitionTests(unittest.TestCase):
         self.assertEqual(result.status, 'ambiguous')
         self.assertIsNone(result.evidence)
         self.assertIsNone(recognizer.observe(frame('other-lens', 32, image, calibration='other')).evidence)
+        long_gap = PlaceRecognizer(epoch=9, minimum_separation_ns=20_000_000_000)
+        long_gap.observe(frame('first', 0, image))
+        self.assertEqual(long_gap.observe(frame('co-visible', 10, image)).status, 'lost')
+        later = long_gap.observe(frame('long-gap', 20, image, receipt=20_050_000_000))
+        self.assertEqual(later.status, 'projective', later.reason)
+        self.assertEqual(later.evidence.first_frame, 'first')
 
     def test_metric_transform_and_disagreement(self):
         image = corner_scene(26)
