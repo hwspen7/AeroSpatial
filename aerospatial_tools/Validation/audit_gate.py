@@ -67,6 +67,11 @@ def main(argv=None):
         command.add_argument("legacy_probe_dir", type=Path)
         command.add_argument("--old", required=True, nargs=4)
         command.add_argument("--new", required=True, nargs=4)
+    windows = commands.add_parser("clean-windows-loader", help="Run the SDK loaders in a fresh Windows Server Core image")
+    windows.add_argument("sdk_artifact", type=Path)
+    windows.add_argument("--legacy-revision", required=True)
+    windows.add_argument("--current-revision", required=True)
+    windows.add_argument("--output", type=Path, required=True)
     languages = commands.add_parser("distributed-language-matrix", help="Check all native distributed language reports")
     languages.add_argument("evidence", type=Path)
     languages.add_argument("--legacy-revision", required=True)
@@ -143,6 +148,31 @@ def main(argv=None):
                     ])
         except (ValueError, RuntimeError, KeyError, OSError, TypeError, subprocess.SubprocessError, tarfile.TarError) as error:
             parser.exit(1, f"SDK native contract failed: {error}\n")
+        print(json.dumps(receipt, sort_keys=True))
+        return 0
+    if args.command == "clean-windows-loader":
+        if platform.system() != "Windows":
+            parser.exit(1, "Windows SDK qualification needs a native Windows host and container daemon\n")
+        if args.output.exists():
+            parser.exit(1, "Windows SDK qualification requires a new output file\n")
+        try:
+            result = subprocess.run(
+                ["pwsh", "-NoProfile", "-NonInteractive", "-File",
+                 str(checkout / "Examples/WindowsLoader/servercore-evidence.ps1"),
+                 "-ArtifactDir", str(args.sdk_artifact.resolve(strict=True)), "-Revision", args.current_revision,
+                 "-LegacyRevision", args.legacy_revision, "-Output", str(args.output.resolve())],
+                capture_output=True, text=True, timeout=1400,
+            )
+            if result.returncode:
+                parser.exit(1, f"Windows SDK qualification did not pass: {result.stderr.strip()}\n{result.stdout.strip()}\n")
+            receipt = json.loads(args.output.read_text(encoding="utf-8-sig"))
+            if (receipt.get("schema") != "aerospatial.windows-servercore-loader/1"
+                    or len(receipt.get("sdk", [])) != 2
+                    or not all(row["native"]["mode"] == "no-devtools-or-vc-redist"
+                               and row["native"]["status"] == "passed" for row in receipt["sdk"])):
+                raise ValueError("Windows SDK loader output lacks clean native evidence")
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+            parser.exit(1, f"Windows SDK qualification failed: {error}\n")
         print(json.dumps(receipt, sort_keys=True))
         return 0
     if args.command == "distributed-language-matrix":

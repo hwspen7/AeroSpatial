@@ -58,3 +58,13 @@ To rerun the current consumer matrix from one extracted, reviewed archive:
 ```text
 python Scripts/qualify-sdk-abi.py --pinned-install-tree 6 SDK_SHA256 SDK_PREFIX --legacy-probe-dir LEGACY_PROBE_DIRECTORY --installed-languages
 ```
+
+For a hosted native test, dispatch **SDK release assets** without public
+release inputs. Its separate clean Windows Server Core job consumes the
+same-run packaging artifact, mounts only the standalone probe and
+independently hash-checked DLLs read-only, and requires the real Windows
+container loader output. It records the Server Core registry digest, OS
+build, verifier digest and both exact archive and DLL hashes. An
+unavailable Windows Docker daemon or incompatible container host produces
+a failed job and no clean-host pass. The container test covers Windows
+Server Core, not a separate Windows desktop installation.
