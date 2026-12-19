@@ -225,6 +225,15 @@ The supported desktop macOS SDK line is **macOS Golden Gate 27 on Apple silicon*
 
 **On supported macOS or Linux, with Swift 5.9+, CMake 3.16+, a C++17 compiler and Python 3.10+:**
 
+SDK qualification and packaging also require the security backport for
+[tarfile extraction filters](https://docs.python.org/3.10/library/tarfile.html#extraction-filters):
+use the latest Python 3.10 patch release (at least CPython 3.10.12), or a
+supported newer minor with that security update. This does not change the
+Python package's Python 3.10 minimum. Run the release-tool compatibility
+check from the repository root with
+`python -m unittest ToolkitTests.Storage.test_release_python_floor -v`.
+
+
 ```bash
 ./Scripts/run-checks.sh
 ```
