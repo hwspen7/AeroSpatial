@@ -38,3 +38,7 @@ the bound applies while the host itself is running and scheduled.
 staging, stopped native execution, blocked cleanup, and rejection
 controls. It checks successful exact-image retries through real ONNX and
 retained resource ownership during cancellation.
+
+Use a high-resolution monotonic performance clock in admission and translate only
+the remaining duration to the native transport clock. Older Windows Python's
+transport timer alone cannot reject sub-tick deadlines without beginning I/O.

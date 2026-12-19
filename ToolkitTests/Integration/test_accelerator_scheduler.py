@@ -67,6 +67,18 @@ class AcceleratorSchedulerTests(unittest.TestCase):
             runner.infer(self.data)
         self.assertIsNone(runner.last_dispatch)
 
+    def test_sub_tick_deadline_does_not_start_io_with_coarse_worker_clock(self):
+        from unittest.mock import patch
+        from aerospatial_tools import accelerator_scheduler as scheduler
+        runner = self.runner(preference=("cpu",), deadline_ms=.001)
+        with patch.object(scheduler, "monotonic_ns", return_value=0), \
+                patch.object(scheduler, "perf_counter_ns", side_effect=(0, 10_000), create=True), \
+                patch.object(scheduler, "Thread") as admission:
+            with self.assertRaisesRegex(TimeoutError, "observed deadline"):
+                runner.infer(self.data)
+            admission.assert_not_called()
+        self.assertIsNone(runner.last_dispatch)
+
     def test_distinct_profiles_and_preferences_are_rejected(self):
         from aerospatial_tools.accelerator_scheduler import require_provider_profile
         with self.assertRaises(ValueError):

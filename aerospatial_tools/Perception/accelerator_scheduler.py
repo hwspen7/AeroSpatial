@@ -7,7 +7,7 @@ from math import isfinite
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event, Lock, Thread
-from time import monotonic_ns, sleep
+from time import monotonic_ns, perf_counter_ns, sleep
 from uuid import uuid4
 
 from aerospatial_tools.onnx_inference import VerifiedONNXRunner
@@ -128,7 +128,7 @@ class ScheduledONNXRunner:
         return self._submit(image,decoded=True)
 
     def _remaining(self,started):
-        ns=self._deadline-(monotonic_ns()-started)
+        ns=self._deadline-(perf_counter_ns()-started)
         if ns<=0:
             raise TimeoutError('scheduled ONNX work exceeded its observed deadline')
         return ns
@@ -263,7 +263,7 @@ class ScheduledONNXRunner:
         return self._submit(image,decoded=False)
 
     def _submit(self,image,*,decoded):
-        started=monotonic_ns()
+        started=perf_counter_ns()
         submission=_Submission()
         with self._lock:
             if self._active is not None:
@@ -297,7 +297,7 @@ class ScheduledONNXRunner:
                 if submission.error is not None:
                     raise submission.error
                 result,summary,receipt=submission.value
-                elapsed=monotonic_ns()-started
+                elapsed=perf_counter_ns()-started
                 report=replace(summary,elapsed_ns=elapsed)
                 dispatch=replace(receipt,elapsed_ns=elapsed)
                 self._remaining(started)
@@ -404,13 +404,15 @@ class ScheduledONNXRunner:
                      authority=authority)
         self._remaining(started)
         payload=json.dumps(request,separators=(',',':'),allow_nan=False).encode()
-        # One absolute monotonic domain for the caller and pipe/process
-        # waits. Leave a reap opportunity strictly inside the caller's wall
-        # cutoff. Successful cleanup is verified, not inferred from time.
+        # Leave a reap opportunity strictly inside the public wall cutoff.
+        # Older Windows Python exposes a quantized monotonic clock; use the
+        # high-resolution performance clock for the public checks and
+        # translate only the remaining duration to the transport stopwatch.
         reap_ns=int(WORKER_CLEANUP_GRACE_SECONDS*1e9)+_PROCESS_WAIT_POLL_NS
-        deadline=started+self._deadline-min(self._deadline//5,reap_ns)
-        if deadline<=monotonic_ns():
+        remaining=self._remaining(started)-min(self._deadline//5,reap_ns)
+        if remaining<=0:
             raise TimeoutError('scheduled ONNX work exceeded its observed deadline')
+        deadline=monotonic_ns()+remaining
         try:
             with ContainedWorker('onnx',root) as worker:
                 response=worker.request(payload,deadline)
@@ -511,7 +513,7 @@ class ScheduledONNXRunner:
             self._remaining(started)
             check_host_budgets(None,self._resources)
             self._remaining(started)
-            elapsed=monotonic_ns()-started
+            elapsed=perf_counter_ns()-started
             self._last=DispatchReceipt(kind,provider,tuple(unavailable),count,elapsed)
             return result,replace(summary,elapsed_ns=elapsed)
         raise RuntimeError(f'no compatible admitted backend: {", ".join(unavailable)}')
