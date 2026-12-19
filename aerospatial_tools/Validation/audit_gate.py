@@ -17,6 +17,7 @@ _CONTRACTS = {
         "ToolkitTests.Spatial.test_incremental_camera",
         "ToolkitTests.Integration.test_production_capture_sync",
     ),
+    "map-revision-rollback": ("ToolkitTests.Storage.test_online_relocalization_and_merge",),
     "documented-python-support": ("ToolkitTests.Packaging.test_release_python_floor",),
     "imu-clock-contract": (
         "ToolkitTests.Integration.test_production_capture_sync.ProductionCaptureSyncTests.test_inertial_clock_contract_corrects_offset_drift_and_rejects_before_commit",

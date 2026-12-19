@@ -15,6 +15,7 @@ import numpy as np
 
 from aerospatial_tools.landmark_search import MAX_REFERENCE, unique_matching
 from aerospatial_tools.metric_slam import _fit
+from aerospatial_tools.map_rollback import _save_revision
 from aerospatial_tools.submap_alignment import _estimate, _snapshot
 from aerospatial_tools.submap_catalog import (
     AmbiguousSubmap, SubmapCatalog, _CELLS, _LANDMARKS, _WINDOW_LANDMARKS,
@@ -197,6 +198,7 @@ def merge_sessions(catalog,source,target,registration,*,expected_source_snapshot
                     registration_digest BLOB NOT NULL UNIQUE CHECK(length(registration_digest)=32),
                     CHECK(source!=target))''')
         db.execute('INSERT INTO map_merge VALUES(?,?,?,?,?,?)',(source,target,expected_a,expected_b,output,proof_hash))
+        rollback_revision=_save_revision(db,source,target,expected_b)
         changed=db.execute('''UPDATE map_session SET landmarks=?,window_count=?,work=?,payload=?,digest=?
                               WHERE id=? AND digest=?''',(count,windows,work,payload,output,target,expected_b))
         if changed.rowcount!=1:
@@ -204,7 +206,8 @@ def merge_sessions(catalog,source,target,registration,*,expected_source_snapshot
         _deadline(deadline_ns)
     return dict(status='merged',source=source,target=target,target_frame=ft,source_snapshot=actual_a,
                 prior_target_snapshot=actual_b,target_snapshot=output.hex(),registration_sha256=proof_hash.hex(),
-                new_landmarks=added,common_landmarks=len(pairs),tracking_updated=False)
+                new_landmarks=added,common_landmarks=len(pairs),tracking_updated=False,
+                rollback_revision=rollback_revision)
 
 
 def main():
