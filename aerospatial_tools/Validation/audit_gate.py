@@ -74,6 +74,34 @@ def _test_contract(names, *, expected_count=None):
     return 0 if accepted else 1
 
 
+def _app_retention():
+    import os
+    from tempfile import TemporaryDirectory
+
+    with TemporaryDirectory(prefix="app-retention-") as temporary:
+        try:
+            result = subprocess.run(
+                ["swift", "test", "--scratch-path", str(Path(temporary) / "build"), "--jobs", "2",
+                 "--filter", "AppRetentionTests"], capture_output=True, text=True, timeout=360,
+                env=dict(os.environ, CLANG_MODULE_CACHE_PATH=str(Path(temporary) / "module-cache"),
+                         XDG_CACHE_HOME=str(Path(temporary) / "cache")),
+            )
+        except (OSError, subprocess.SubprocessError) as error:
+            print(error, file=sys.stderr)
+            return 1
+    sys.stderr.write(result.stderr + result.stdout)
+    names = sorted(set(re.findall(r"Test Case 'AppRetentionTests\.(\w+)' passed", result.stdout)))
+    expected = {
+        "testPreviewExcludesActiveAndRequiresUnchangedPlan",
+        "testDiskFullAndInterruptedPublicationLeaveSourceAndRestartCanRetry",
+        "testCorruptOrUnwritableBackupDoesNotRetireSource",
+        "testSeparateBackupRoundTripAndUnsafeDestinationFailsClosed",
+    }
+    passed = result.returncode == 0 and set(names) == expected
+    print(json.dumps(dict(passed=passed, tests=names), sort_keys=True))
+    return 0 if passed else 1
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -145,6 +173,7 @@ def main(argv=None):
         commands.add_parser(contract)
     commands.add_parser("core-only-package", help="Run isolated portable Swift SDK host")
     commands.add_parser("governance-inventory")
+    commands.add_parser("app-retention", help="Verify app recording retention and recovery")
     args = parser.parse_args(argv)
     checkout = Path.cwd()
     if not (checkout / "ToolkitTests").is_dir() or not (checkout / "Kernel" / "CMakeLists.txt").is_file():
@@ -156,6 +185,8 @@ def main(argv=None):
         print(json.dumps(receipt, sort_keys=True))
         return 0 if receipt["passed"] else 1
 
+    if args.command == "app-retention":
+        return _app_retention()
     if args.command == "benchmark-regression":
         from aerospatial_tools.Performance.benchmark_regression import qualify
 
