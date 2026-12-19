@@ -8,6 +8,9 @@ struct JoinPort {
     uint32_t stream{}, domain{};
     PortSchema schema{};
     JoinPolicy policy = JoinPolicy::nearest_once;
+    // Zero: preserve strict monotonic admission for this source. Nonzero:
+    // permit one nominal sample period of mapped event-time reordering.
+    uint32_t nominal_rate_hz{};
 };
 struct JoinLimits {
     uint32_t capacity_per_port = 16;
@@ -15,7 +18,7 @@ struct JoinLimits {
     uint64_t window_ns = 20'000'000;
     uint64_t max_age_ns = 200'000'000;
 };
-enum class JoinOffer { accepted, invalid, late, regression, full, discontinuity };
+enum class JoinOffer { accepted, invalid, late, regression, full, discontinuity, duplicate };
 enum class JoinNext { joined, empty, invalid_watermark };
 struct JoinInterpolation {
     // The corresponding observations[] entry is the unmodified lower endpoint.
@@ -30,9 +33,15 @@ struct JoinBatch {
     std::array<Observation, 16> observations{};
     std::array<std::optional<JoinInterpolation>, 16> interpolated{};
 };
+struct JoinPortReorderStats {
+    uint32_t stream{};
+    uint64_t duplicates{}, late{};
+};
 struct JoinStats {
     uint64_t accepted{}, invalid{}, late{}, regressions{}, full{}, joined{}, dropped_anchors{}, expired{};
     size_t queued{}, high_water{};
+    uint64_t duplicates{};
+    std::array<JoinPortReorderStats, 16> reorder_ports{};
 };
 
 // Bounded alignment before a processing graph. Default is one-to-one.
@@ -44,6 +53,9 @@ struct JoinStats {
 // specified reference clock. push() and next() serialize on one local mutex.
 // The producer must advance the watermark only after delivering all eligible
 // data through that time: later observations at/below it are rejected.
+// With an opted-in port, next() instead receives a monotonic event-time
+// frontier; the closed watermark reported in a batch trails it by the
+// longest configured reorder period. Stalled frontiers do not imply closure.
 class TemporalJoin {
 public:
     explicit TemporalJoin(std::vector<JoinPort>, JoinLimits limits = {}, ASResourceGovernor* shared = nullptr);
@@ -67,7 +79,7 @@ private:
 // event time. A calibrated mapper, not the receipt time, supplies event time
 // in the chosen reference clock. The decoder cannot replace that identity.
 struct MappedBusClock { uint32_t reference_clock_id; uint64_t mapped_ns, uncertainty_ns; };
-enum class BusIngressResult { accepted, empty, full, closed, invalid, discontinuity, late, regression };
+enum class BusIngressResult { accepted, empty, full, closed, invalid, discontinuity, late, regression, duplicate };
 class TemporalBusIngress {
 public:
     using ClockMap = std::function<std::optional<MappedBusClock>(const ASBusHeader&)>;

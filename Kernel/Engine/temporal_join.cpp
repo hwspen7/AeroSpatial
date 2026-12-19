@@ -35,6 +35,11 @@ struct TemporalJoin::State {
         JoinPort contract{};
         std::vector<Observation> queue;
         uint64_t sequence{}, source_ns{}, mapped_ns{};
+        uint64_t reorder_period{};
+        Stamp retired{};
+        void retire(const Stamp& stamp) {
+            if (reorder_period && stamp.mapped_ns>retired.mapped_ns) retired=stamp;
+        }
     };
     JoinLimits limits;
     std::vector<Port> ports;
@@ -42,11 +47,13 @@ struct TemporalJoin::State {
         nullptr,as_resource_permit_release};
     mutable std::mutex mutex;
     uint64_t watermark{}, continuity{};
+    uint64_t reorder_delay{}, frontier{};
     JoinStats report{};
 
     explicit State(JoinLimits options):limits(options) {}
     void removePrefix(Port& port, size_t count, bool expired) {
         if (!count) return;
+        port.retire(port.queue[count-1].stamp);
         port.queue.erase(port.queue.begin(), port.queue.begin()+static_cast<ptrdiff_t>(count));
         report.queued -= count;
         if (expired) report.expired += count;
@@ -85,7 +92,14 @@ TemporalJoin::TemporalJoin(std::vector<JoinPort> schema,JoinLimits limits,ASReso
             !def.stream || !clocks.contains(def.domain) || !validPort(def.schema) ||
             std::any_of(s.ports.begin(),s.ports.end(),[&](const State::Port& p){return p.contract.stream==def.stream;}))
             throw std::invalid_argument("invalid or duplicate temporal join port");
+        const uint64_t period=def.nominal_rate_hz?
+            (1'000'000'000ULL+def.nominal_rate_hz-1)/def.nominal_rate_hz:0;
+        if (period && (period>limits.max_age_ns || limits.capacity_per_port<2))
+            throw std::invalid_argument("invalid temporal reorder period or capacity");
+        s.report.reorder_ports[s.ports.size()].stream=def.stream;
         s.ports.push_back({def,{}});
+        s.ports.back().reorder_period=period;
+        s.reorder_delay=std::max(s.reorder_delay,period);
     }
     if (shared) {
         s.permit.reset(as_resource_permit_acquire(shared,AS_RESOURCE_WORK,
@@ -116,13 +130,47 @@ JoinOffer TemporalJoin::pushImpl(const Observation& observation,const PortSchema
         !samePort(schema,it->contract.schema) || !matchesPort(schema,observation.sample)) {
         ++s.report.invalid; return JoinOffer::invalid;
     }
-    if (stamp.mapped_ns<=s.watermark) { ++s.report.late; return JoinOffer::late; }
-    if (stamp.sequence<=it->sequence || stamp.source_ns<=it->source_ns || stamp.mapped_ns<=it->mapped_ns) {
-        ++s.report.regressions; return JoinOffer::regression;
+    const auto regress=[&] { ++s.report.regressions; return JoinOffer::regression; };
+    const auto late=[&] {
+        ++s.report.late;
+        if (it->reorder_period)
+            ++s.report.reorder_ports[static_cast<size_t>(it-s.ports.begin())].late;
+        return JoinOffer::late;
+    };
+    if (!it->reorder_period) {
+        if (stamp.mapped_ns<=s.watermark) return late();
+        if (stamp.sequence<=it->sequence || stamp.source_ns<=it->source_ns || stamp.mapped_ns<=it->mapped_ns)
+            return regress();
+        if (it->queue.size()>=s.limits.capacity_per_port) { ++s.report.full; return JoinOffer::full; }
+        it->queue.push_back(observation);
+        it->sequence=stamp.sequence; it->source_ns=stamp.source_ns; it->mapped_ns=stamp.mapped_ns;
+    } else {
+        const auto order=[](const Observation& o,uint64_t t){return o.stamp.mapped_ns<t;};
+        const auto pos=std::lower_bound(it->queue.begin(),it->queue.end(),stamp.mapped_ns,order);
+        if (pos!=it->queue.end() && pos->stamp.mapped_ns==stamp.mapped_ns &&
+            pos->stamp.sequence==stamp.sequence && pos->stamp.source_ns==stamp.source_ns &&
+            pos->stamp.uncertainty_ns==stamp.uncertainty_ns &&
+            std::equal(pos->sample.values.begin(),pos->sample.values.begin()+observation.sample.size,
+                       observation.sample.values.begin())) {
+            ++s.report.duplicates;
+            ++s.report.reorder_ports[static_cast<size_t>(it-s.ports.begin())].duplicates;
+            return JoinOffer::duplicate;
+        }
+        if (stamp.mapped_ns<=s.watermark ||
+            (stamp.mapped_ns<it->mapped_ns && it->mapped_ns-stamp.mapped_ns>it->reorder_period))
+            return late();
+        const auto precedes=[](const Stamp& a,const Stamp& b) {
+            return a.mapped_ns<b.mapped_ns && a.source_ns<b.source_ns && a.sequence<b.sequence;
+        };
+        const auto& prior=pos==it->queue.begin()?it->retired:(pos-1)->stamp;
+        if ((prior.mapped_ns && !precedes(prior,stamp)) ||
+            (pos!=it->queue.end() && !precedes(stamp,pos->stamp))) return regress();
+        if (it->queue.size()>=s.limits.capacity_per_port) { ++s.report.full; return JoinOffer::full; }
+        it->queue.insert(pos,observation);
+        if (stamp.mapped_ns>it->mapped_ns) {
+            it->sequence=stamp.sequence; it->source_ns=stamp.source_ns; it->mapped_ns=stamp.mapped_ns;
+        }
     }
-    if (it->queue.size()>=s.limits.capacity_per_port) { ++s.report.full; return JoinOffer::full; }
-    it->queue.push_back(observation);
-    it->sequence=stamp.sequence; it->source_ns=stamp.source_ns; it->mapped_ns=stamp.mapped_ns;
     ++s.report.accepted; ++s.report.queued;
     s.report.high_water=std::max(s.report.high_water,s.report.queued);
     return JoinOffer::accepted;
@@ -132,7 +180,13 @@ JoinNext TemporalJoin::next(uint64_t watermark, JoinBatch& out) {
     auto& s=*state_;
     std::lock_guard<std::mutex> guard(s.mutex);
     out={};
-    if (!watermark || watermark<s.watermark) return JoinNext::invalid_watermark;
+    if (!watermark) return JoinNext::invalid_watermark;
+    if (s.reorder_delay) {
+        if (watermark<s.frontier) return JoinNext::invalid_watermark;
+        s.frontier=watermark;
+        const auto closed=watermark>s.reorder_delay?watermark-s.reorder_delay:0;
+        watermark=std::max(s.watermark,closed);
+    } else if (watermark<s.watermark) return JoinNext::invalid_watermark;
     s.watermark=watermark;
     auto& primary=s.ports.front();
     while (!primary.queue.empty()) {
@@ -209,6 +263,7 @@ JoinNext TemporalJoin::next(uint64_t watermark, JoinBatch& out) {
                 const auto next=port.queue.begin()+static_cast<ptrdiff_t>(chosen[i]);
                 out.observations[i]=*next;
                 if (port.contract.policy==JoinPolicy::nearest_once) {
+                    port.retire(next->stamp);
                     port.queue.erase(next);
                     --s.report.queued;
                 }
@@ -294,7 +349,9 @@ BusIngressResult TemporalBusIngress::poll(uint64_t arrival) {
     switch(result) {
         case JoinOffer::accepted: return BusIngressResult::accepted;
         case JoinOffer::discontinuity: return BusIngressResult::discontinuity;
-        case JoinOffer::late: return bad(BusIngressResult::late);
+        case JoinOffer::late:
+            return port_.nominal_rate_hz?BusIngressResult::late:bad(BusIngressResult::late);
+        case JoinOffer::duplicate: return BusIngressResult::duplicate;
         case JoinOffer::regression: return bad(BusIngressResult::regression);
         default: return bad(BusIngressResult::invalid);
     }
