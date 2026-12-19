@@ -1,6 +1,7 @@
 """Host-owned access, audit and key callbacks for encrypted observation storage."""
 
 import json
+from hashlib import sha256
 import os
 from pathlib import Path
 import re
@@ -13,6 +14,48 @@ from aerospatial_tools.vault import _cipher, _MAX_PLAINTEXT
 _ID=re.compile(r'[A-Za-z0-9_-]{1,128}\Z')
 _ACTIONS=frozenset(('read','write','share','backup'))
 _ENVELOPE=b'ASPOLICY\x00'
+
+
+class PublicationSyncError(OSError):
+    """The new name is visible, but persistence could not be confirmed."""
+    published = True
+    durable = None
+    committed = None
+
+    def __init__(self, publication_id):
+        super().__init__("publication visible; durability unconfirmed; reconcile before retry")
+        self.publication_id = publication_id
+
+
+class CommittedReceiptError(OSError):
+    """Storage committed; the separate host audit sink did not confirm receipt."""
+    published = True
+    durable = True
+    committed = True
+    receipt_confirmed = False
+
+    def __init__(self, receipt):
+        super().__init__("rotation committed; host audit receipt not confirmed")
+        self.receipt = dict(receipt)
+
+
+def _directory_fd(parent):
+    return os.open(parent,os.O_RDONLY|getattr(os,'O_DIRECTORY',0)|getattr(os,'O_NOFOLLOW',0))
+
+
+def _move_write_through(source,target,replace):
+    import ctypes
+    import errno
+    from ctypes import wintypes
+    move=ctypes.WinDLL('kernel32',use_last_error=True).MoveFileExW
+    move.argtypes=(wintypes.LPCWSTR,wintypes.LPCWSTR,wintypes.DWORD)
+    move.restype=wintypes.BOOL
+    flags=0x8|(0x1 if replace else 0)  # WRITE_THROUGH and optional REPLACE_EXISTING
+    if not move(str(source.absolute()),str(target.absolute()),flags):
+        code=ctypes.get_last_error()
+        if code in (80,183):
+            raise FileExistsError(errno.EEXIST,'destination already exists',str(target))
+        raise ctypes.WinError(code)
 
 
 def _identifier(value):
@@ -102,27 +145,60 @@ class HostDataStore:
     @staticmethod
     def _publish(target,blob,*,replace=False):
         target=Path(target)
-        fd,temporary=mkstemp(prefix='.host-data-',dir=target.parent)
-        artifact=Path(temporary)
+        artifact=None
+        parent_fd=None
         try:
+            if os.name=='posix':
+                parent_fd=_directory_fd(target.parent)
+                # Refuse known directory-sync failures before changing a name.
+                os.fsync(parent_fd)
+            elif os.name!='nt':
+                raise OSError('unsupported publication durability authority')
+            fd,temporary=mkstemp(prefix='.host-data-',dir=target.parent)
+            artifact=Path(temporary)
             with os.fdopen(fd,'wb') as output:
                 output.write(blob)
                 output.flush()
                 os.fsync(output.fileno())
-            if replace:
+            if os.name=='nt':
+                _move_write_through(artifact,target,replace)
+            elif replace:
                 os.replace(artifact,target)
             else:
                 os.link(artifact,target)
+            if parent_fd is not None:
+                # A lingering temporary name contains authenticated ciphertext
+                # only. It must not prevent a successful name durability check.
+                try:
+                    artifact.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                try:
+                    os.fsync(parent_fd)
+                except OSError as error:
+                    raise PublicationSyncError(sha256(blob).hexdigest()) from error
         finally:
-            artifact.unlink(missing_ok=True)
+            if artifact is not None:
+                try:
+                    artifact.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            if parent_fd is not None:
+                try:
+                    os.close(parent_fd)
+                except OSError:
+                    pass
 
     def write(self,subject,payload):
         with self._lock:
             self._permit('write',subject)
             try:
                 blob,key_id=self._encrypt(subject,payload)
-                self._event('write',subject,'publication-approved',key_id=key_id)
+                self._event('write',subject,'publication-approved',key_id=key_id,
+                            publication_id=sha256(blob).hexdigest())
                 self._publish(self._path(subject),blob)
+            except PublicationSyncError:
+                raise
             except Exception:
                 self._event('write',subject,'failed')
                 raise
@@ -146,8 +222,11 @@ class HostDataStore:
             try:
                 blob=self._load(subject)
                 _,key_id=self._decrypt(subject,blob)
-                self._event(action,subject,'publication-approved',key_id=key_id)
+                self._event(action,subject,'publication-approved',key_id=key_id,
+                            publication_id=sha256(blob).hexdigest())
                 self._publish(target,blob)
+            except PublicationSyncError:
+                raise
             except Exception:
                 self._event(action,subject,'failed')
                 raise
@@ -161,12 +240,37 @@ class HostDataStore:
                 blob,current=self._encrypt(subject,payload)
                 if prior==current:
                     raise ValueError('rotation requires a distinct key identifier')
-                self._event('write',subject,'rotation-approved',prior_key_id=prior,key_id=current)
+                identity=sha256(blob).hexdigest()
+                self._event('write',subject,'rotation-approved',prior_key_id=prior,key_id=current,
+                            publication_id=identity)
                 self._publish(self._path(subject),blob,replace=True)
+            except PublicationSyncError:
+                raise
             except Exception:
                 self._event('write',subject,'failed')
                 raise
-            self._event('write',subject,'rotated',prior_key_id=prior,key_id=current)
+            receipt=dict(action='write',subject=subject,outcome='rotated',prior_key_id=prior,
+                         key_id=current,publication_id=identity)
+            try:
+                self._audit(dict(receipt))
+            except Exception as error:
+                raise CommittedReceiptError(receipt) from error
+
+    def recover_publication(self,subject):
+        """Authenticate current storage and confirm its identity to the same host sink."""
+        with self._lock:
+            self._permit('read',subject)
+            blob=self._load(subject)
+            _,key_id=self._decrypt(subject,blob)
+            if os.name=='posix':
+                fd=_directory_fd(self._root)
+                try:
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
+            identity=sha256(blob).hexdigest()
+            self._event('read',subject,'publication-recovered',key_id=key_id,publication_id=identity)
+            return identity
 
     def restore(self,subject,encrypted_backup):
         """Restore an authenticated backup without overwriting any live record."""
@@ -176,8 +280,11 @@ class HostDataStore:
                 if type(encrypted_backup) is not bytes or len(encrypted_backup)>=_MAX_PLAINTEXT+512:
                     raise ValueError('invalid backup size')
                 _,key_id=self._decrypt(subject,encrypted_backup)
-                self._event('write',subject,'restore-approved',key_id=key_id)
+                self._event('write',subject,'restore-approved',key_id=key_id,
+                            publication_id=sha256(encrypted_backup).hexdigest())
                 self._publish(self._path(subject),encrypted_backup)
+            except PublicationSyncError:
+                raise
             except Exception:
                 self._event('write',subject,'failed')
                 raise
