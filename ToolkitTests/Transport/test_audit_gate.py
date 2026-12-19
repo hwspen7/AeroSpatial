@@ -75,6 +75,8 @@ class AuditGateTests(unittest.TestCase):
             with self.subTest(workflow=workflow.name):
                 content = workflow.read_text(encoding="utf-8")
                 self.assertNotRegex(content, r"(?m)^\s*(?:run:\s*)?python(?:3)? -m unittest\b")
+                self.assertNotRegex(content, r"(?m)^.*\bctest\b[^\n]* -R(?: |$)")
+                self.assertNotRegex(content, r"(?m)^.*\bswift test\b[^\n]* --filter(?: |$)")
                 for line in content.splitlines():
                     if "-m aerospatial_tools.Validation.audit_gate strict-tests" in line:
                         self.assertRegex(line, r"--expected-count\s+[1-9][0-9]*\b")
