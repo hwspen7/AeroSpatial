@@ -1,3 +1,4 @@
+from dataclasses import replace
 import tempfile
 import time
 import unittest
@@ -11,10 +12,10 @@ ZERO = (0., 0., 0.)
 SIGMA = .10
 
 
-def proof(label='a', source='matcher', translation=8., stamp=11, sigma=SIGMA):
+def proof(label='a', source='matcher', translation=8., stamp=11, sigma=SIGMA, verification=None):
     return global_loop.LoopProof(
         RelativeEdge('image-0', 'image-10', (translation, 0., 0.), ZERO, sigma, sigma),
-        'surveyed', label * 64, source, stamp, 32, .8, 5.)
+        'surveyed', label * 64, source, stamp, 32, .8, 5., verification=verification)
 
 
 def append(m, scene, n, **kwargs):
@@ -23,6 +24,11 @@ def append(m, scene, n, **kwargs):
         f'image-{n-1}', name, (1., 0., 0.), ZERO, .2, .1)
     return m.append(global_loop.LoopFrame(name, n+1, {f'point-{n}': (0., 1., 0.)}),
                     edge, epoch=scene['epoch'], expected_revision=scene['revision'], **kwargs)
+
+
+def visual_evidence():
+    return global_loop.LoopVerification('d'*64, 'e'*64, 'f'*64, 'survey-pnp',
+                                        25, 20, 15, 12, .5)
 
 
 class GlobalLoopTests(unittest.TestCase):
@@ -42,7 +48,8 @@ class GlobalLoopTests(unittest.TestCase):
             path = Path(root) / 'map.sqlite'
             m, clean = self.make(path), self.make()
             baseline, clean_scene = self.route(m), self.route(clean)
-            accepted = m.accept(proof(), epoch=0, expected_revision=baseline['revision'])
+            accepted = m.accept(proof(verification=visual_evidence()), epoch=0,
+                                expected_revision=baseline['revision'])
             self.assertLess(accepted['trajectory']['image-10'][0][0], 9.)
             self.assertLess(accepted['landmarks']['point-10'][0], 9.)
             self.assertTrue(accepted['closures']['a'*64]['active'])
@@ -50,6 +57,10 @@ class GlobalLoopTests(unittest.TestCase):
             baseline_later = append(clean, clean_scene, 11)
             reopened = self.make(path)
             self.assertEqual(reopened.snapshot(), later)
+            review = later['closures']['a'*64]['proof']['verification']
+            self.assertEqual(review['association_sha256'], 'f'*64)
+            self.assertEqual(review['fit_inliers'], 20)
+            self.assertEqual(review['holdout_inliers'], 12)
             evidence = proof('b', 'survey', 10., 15, .04)
             restored = reopened.revoke('a'*64, evidence, epoch=0,
                                        expected_revision=later['revision'])
@@ -66,6 +77,15 @@ class GlobalLoopTests(unittest.TestCase):
         false = global_loop.LoopProof(proof().edge, 'surveyed', 'c'*64, 'matcher', 12, 2, .4, 15.)
         with self.assertRaises(ValueError):
             m.accept(false, epoch=0, expected_revision=baseline['revision'])
+        visual = visual_evidence()
+        for bad in (replace(visual, second_image_sha256=visual.first_image_sha256),
+                    replace(visual, association_sha256='abc'),
+                    replace(visual, reprojection_p95_px=float('nan')),
+                    replace(visual, holdout_inliers=0),
+                    replace(visual, holdout_matches=5000)):
+            with self.assertRaises(ValueError):
+                m.accept(proof(verification=bad), epoch=0, expected_revision=baseline['revision'])
+            self.assertEqual(m.snapshot(), baseline)
         self.assertEqual(m.snapshot(), baseline)
         accepted = m.accept(proof(), epoch=0, expected_revision=baseline['revision'])
         for contradiction in (proof('a', 'survey', 10., 20), proof('b', 'matcher', 10., 20),
