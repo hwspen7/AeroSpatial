@@ -341,3 +341,39 @@ center separation. Propagate it over the extrapolation horizon in
 quadrature with the fitted uncertainty. Existing fixed and jitter cases
 must preserve their acceptance contract. A uniform slow-drift fixture must
 also fall inside the already declared 95% interval at the reported epoch.
+
+## Aerial frontend admission and observability
+
+The new CPU frontend inherits the 4096 × 2160 decoded pixel envelope, 500 ms
+consumer callback freshness ceiling, and the prior calibrated monocular
+ORB ceiling of 1200 features, minimum 25 inliers and 1 px geometric
+reprojection tolerance (`consumer_camera.py` and `visual_geometry.py`).
+Use the stereo sparse-track spatial reserve's existing 6 × 4 grid, .02 minimum
+relative corner strength, 6 px seed separation and .7 px forward/backward
+error ceiling (`camera_replay.py`). Allocate no more than 50 seeds per
+cell (1200 / 24), including descriptor recovery. This reuses existing limits
+rather than increasing working memory for harder scenes. Descriptor recovery
+uses the old .72 ratio and additionally requires reciprocal agreement.
+Expose both detected counts and geometry inlier counts.
+
+A common rigid scene must explain strictly more than half the valid tracks;
+a solution backed by a minority is ambiguous with the moving foreground.
+Require at least six occupied cells (at least one quarter of the 24-cell
+grid, spanning at least two columns and two rows) in both frames. This
+rejects concentrated support without requiring texture everywhere. Pure
+rotation is eligible only if its predicted rays pass the same 1 px
+reprojection limit with distributed majority support. A planar model that
+accounts for at least 90% of essential inlier support leaves fewer than
+one in ten independent nonplanar constraints; report that ambiguity without
+a certified plane. For translation require at least 2 px of median
+rotation-compensated ray parallax, or twice the existing reprojection
+tolerance. Check the parallax on the actual cheirality-qualified inliers.
+Do not substitute the magnitude of uncorrected image flow for this check.
+
+The track budget and deadline are resource controls; deadline passage is
+checked before and after each non-interruptible OpenCV stage. Rejected,
+invalid, stale, and interrupted observations do not create metric results.
+The [OpenCV calibrated geometry reference](https://docs.opencv.org/4.x/d9/d0c/group__calib3d.html)
+defines the essential-matrix conventions; translation from essential
+geometry remains unitless. A registered ground constraint is an independent
+metric admission path with its own limits below, not a waiver of uncertainty.
