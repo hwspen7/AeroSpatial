@@ -265,9 +265,17 @@ int main(int argc, char **argv) {
                    "\"state\":\"disconnected\"") != NULL, "passive source epoch did not invalidate");
     aero_visual_close(session);
 
-    qsort(latency, COUNT, sizeof(*latency), compare);
-    const double p95 = latency[(95*COUNT + 99)/100 - 1], max = latency[COUNT-1];
-    require(p95 <= 150 && max <= 1000, "warm C host pose latency exceeded the frozen budget");
+    double sorted_latency[COUNT];
+    memcpy(sorted_latency, latency, sizeof(sorted_latency));
+    qsort(sorted_latency, COUNT, sizeof(*sorted_latency), compare);
+    const double p95 = sorted_latency[(95*COUNT + 99)/100 - 1], max = sorted_latency[COUNT-1];
+    if (p95 > 150 || max > 1000) {
+        fprintf(stderr, "RGB-D warm C pose p95 %.6f ms/max %.6f ms exceeded the frozen budget; "
+                "whole-frontier samples in receipt order:", p95, max);
+        for (unsigned i = 0; i < COUNT; ++i) fprintf(stderr, " %u:%.6f", i, latency[i]);
+        fputc('\n', stderr);
+        exit(2);
+    }
     printf("{\"passed\":true,\"frames\":%d,\"pose_p95_ms\":%.6f,\"pose_max_ms\":%.6f,"
            "\"point_count\":%u,\"negative_controls\":"
            "[\"timeout\",\"disconnect\",\"capacity\",\"stale\",\"nonfinite\",\"truncated\",\"oversized\"],"
