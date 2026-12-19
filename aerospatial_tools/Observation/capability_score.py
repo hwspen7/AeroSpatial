@@ -53,6 +53,21 @@ MUTATIONS = {
     "rolling-residual-budget": ("rolling_shutter", "if not math.isfinite(bound) or bound > max_residual_px:",
                                 "if not math.isfinite(bound):",
                                 "ToolkitTests.Observation.test_rolling_shutter.RollingShutterTests.test_translation_bound_and_budget_refusal"),
+    "loop-repetitive-appearance": (
+        "VisualFrontend.place_recognition", "if first.repetitive or second.repetitive:", "if False:",
+        "ToolkitTests.LoopClosure.test_place_recognition.AppearanceRecognitionTests.test_farmland_water_and_roof_aliases_have_no_false_accepts"),
+    "loop-permuted-geometry": (
+        "VisualFrontend.place_recognition",
+        "            err = _epipolar_errors(a[train], b[train], a, b, first.intrinsics)",
+        "            err = np.zeros(len(a), dtype=np.float64)",
+        "ToolkitTests.LoopClosure.test_place_recognition.AppearanceRecognitionTests.test_independent_holdout_rejects_incoherent_permutation"),
+    "loop-counterfeit-proof": (
+        "Tracking.global_loop", "if not LoopClosureValidator().accept(measured, probe):", "if False:",
+        "ToolkitTests.LoopClosure.test_global_loop.GlobalLoopTests.test_fake_and_replayed_geometry_do_not_commit"),
+    "loop-retained-revocation": (
+        "Tracking.global_loop", "row.update(active=False, contradiction=evidence,",
+        "row.update(active=True, contradiction=evidence,",
+        "ToolkitTests.LoopClosure.test_global_loop.GlobalLoopTests.test_accepted_loop_moves_trajectory_and_map_then_revokes_exactly_after_reopen"),
 }
 ROW = re.compile(r"\| ([a-z][a-z-]+) \| `audit-gate ([^`]+)` \| ([^|]+) \|")
 SUCCESS = re.compile(r"exit 0; passed=true; run=([1-9][0-9]*); skipped=0")
@@ -179,7 +194,8 @@ def mutate(root, name):
         # Only the source packages needed by the exact assertion are copied.
         for folder in ("aerospatial_tools", "ToolkitTests", "Kernel", "Fixtures"):
             shutil.copytree(root/folder, clone/folder, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
-        file = clone/"aerospatial_tools"/"Observation"/(module+".py")
+        package, dot, filename = module.partition(".")
+        file = clone/"aerospatial_tools"/(package if dot else "Observation")/((filename if dot else package)+".py")
         source = file.read_text(encoding="utf-8")
         if source.count(original) != 1:
             return {**evidence, "error": "fault no longer selects exactly one statement"}

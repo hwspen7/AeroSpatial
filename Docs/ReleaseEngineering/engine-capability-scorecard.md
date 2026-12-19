@@ -39,6 +39,10 @@ Run `audit-gate capability-score` from the root of the repository in its publish
 | aerial-coded-motion-matrix | `audit-gate aerial-video-robustness` | exit 0; passed=true; run=13; skipped=0 |
 | aerial-geometric-observability | `audit-gate strict-tests --expected-count 4 ToolkitTests.Observation.test_aerial_frontend` | exit 0; passed=true; run=4; skipped=0 |
 | coded-fixture-provenance | `audit-gate strict-tests --expected-count 6 ToolkitTests.Observation.test_aerial_replay` | exit 0; passed=true; run=6; skipped=0 |
+| visual-place-retrieval | `audit-gate strict-tests --expected-count 6 ToolkitTests.LoopClosure.test_place_recognition` | exit 0; passed=true; run=6; skipped=0 |
+| public-revisit-truth-isolation | `audit-gate strict-tests --expected-count 3 ToolkitTests.LoopClosure.test_public_revisit_relevance` | exit 0; passed=true; run=3; skipped=0 |
+| loop-repetitive-appearance | `audit-gate capability-mutation loop-repetitive-appearance` | exit 0; baseline_passed=true; mutant_red=true; failures>=1 |
+| loop-permuted-geometry | `audit-gate capability-mutation loop-permuted-geometry` | exit 0; baseline_passed=true; mutant_red=true; failures>=1 |
 
 ## Backend optimization and loop closure (15)
 
@@ -50,6 +54,10 @@ Run `audit-gate capability-score` from the root of the repository in its publish
 | loop-baseline-preservation | `audit-gate strict-tests --expected-count 1 ToolkitTests.Spatial.test_surface.RefinementTests.test_no_revisit_for_continuous_visibility_and_no_silent_truncation` | exit 0; passed=true; run=1; skipped=0 |
 | optimizer-stale-results | `audit-gate strict-tests --expected-count 1 ToolkitTests.Spatial.test_surface.RefinementTests.test_worker_does_not_lock_writer_and_stale_revision_is_discarded` | exit 0; passed=true; run=1; skipped=0 |
 | map-transaction-rollback | `audit-gate map-revision-rollback` | exit 0; passed=true; run=13; skipped=0 |
+| durable-loop-and-revocation | `audit-gate strict-tests --expected-count 4 ToolkitTests.LoopClosure.test_global_loop` | exit 0; passed=true; run=4; skipped=0 |
+| fixed-origin-long-route-drift | `audit-gate strict-tests --expected-count 1 ToolkitTests.LoopClosure.test_long_route_closure` | exit 0; passed=true; run=1; skipped=0 |
+| loop-counterfeit-proof | `audit-gate capability-mutation loop-counterfeit-proof` | exit 0; baseline_passed=true; mutant_red=true; failures>=1 |
+| loop-retained-revocation | `audit-gate capability-mutation loop-retained-revocation` | exit 0; baseline_passed=true; mutant_red=true; failures>=1 |
 
 ## Mapping and geospatial alignment (15)
 
@@ -63,6 +71,7 @@ Run `audit-gate capability-score` from the root of the repository in its publish
 | map-registration-holdout | `audit-gate strict-tests --expected-count 1 ToolkitTests.DeveloperContracts.test_submap_alignment.SessionAlignmentTests.test_good_training_fit_does_not_overrule_failed_holdout` | exit 0; passed=true; run=1; skipped=0 |
 | certified-low-parallax-ground-scale | `audit-gate strict-tests --expected-count 8 ToolkitTests.Observation.test_ground_scale` | exit 0; passed=true; run=8; skipped=0 |
 | uncertified-plane-fault | `audit-gate capability-mutation ground-reference-certification` | exit 0; baseline_passed=true; mutant_red=true; failures>=1 |
+| passive-and-embedded-closure-session | `audit-gate strict-tests --expected-count 4 ToolkitTests.LoopClosure.test_loop_session` | exit 0; passed=true; run=4; skipped=0 |
 
 ## Calibration and time offset (10)
 
@@ -117,3 +126,16 @@ separate metric displacement acceptance. In new source-fault checks,
 remove the surveyed-plane certification, remove the reverse scan sign,
 or discard the rolling-shutter residual cap. Each corresponding named
 negative assertion must fail rather than skip.
+
+
+## Reversible loop additions
+
+Earlier commands and weights remain unchanged. The causal long-route
+gate compares the same independent metric odometry with and without
+admitted closures in one fixed start gauge. Embedded recognition,
+trajectory and map recomputation, durable evidence, reference isolation
+and fault behavior each have an exact verification command. Source
+faults remove the repetitive-image guard, replace epipolar residuals
+with zeros, admit a counterfeit metric proof, or retain a revoked edge.
+Only an explicit failure of the targeted negative assertion earns
+mutation credit.
