@@ -35,6 +35,10 @@ sudo -n ip -n "$source_name" address add 198.18.0.1/30 dev "$source_link"
 sudo -n ip -n "$observer_name" address add 198.18.0.2/30 dev "$observer_link"
 sudo -n ip -n "$source_name" link set "$source_link" up
 sudo -n ip -n "$observer_name" link set "$observer_link" up
+# The observer enters via its local relay; its own unicast address is routed
+# through loopback even when the relay then forwards over the virtual cable.
+sudo -n ip -n "$observer_name" link set lo up
+sudo -n ip -n "$observer_name" route get 198.18.0.2
 sudo -n ip -n "$source_name" route get 198.18.0.2
 sudo -n ip -n "$observer_name" route get 198.18.0.1
 sudo -n ip netns exec "$observer_name" env "PYTHONPATH=$PWD" PYTHONDONTWRITEBYTECODE=1 \
