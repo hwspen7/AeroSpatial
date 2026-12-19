@@ -188,6 +188,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("capability-score", help="Score the frozen engine capability gates")
+    commands.add_parser("installed-visual-sdk", help="Run the extracted visual SDK and C host without system Python")
     commands.add_parser("aerial-video-robustness", help="Qualify real compressed video against independent synthetic pose truth")
     mutation = commands.add_parser("capability-mutation", help="Run one frozen source fault control")
     mutation.add_argument("name")
@@ -290,6 +291,9 @@ def main(argv=None):
     if not (checkout / "ToolkitTests").is_dir() or not (checkout / "Kernel" / "CMakeLists.txt").is_file():
         parser.error("run the gate from the root of a source checkout")
     sys.path.insert(0, str(checkout))
+    if args.command == "installed-visual-sdk":
+        from aerospatial_tools.Validation.visual_sdk_gate import installed
+        return installed(checkout)
     if args.command == "aerial-video-robustness":
         from aerospatial_tools.VisualQualification.aerial_replay import ReplayError, qualification
         import cv2

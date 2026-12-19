@@ -227,6 +227,43 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  visual-sdk:
+    name: Qualify the isolated Linux visual SDK package
+    if: ${{ inputs.old_tag == '' && inputs.new_tag == '' }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    env:
+      CANDIDATE_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ env.CANDIDATE_REVISION }}
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - name: Build and validate the exact unsigned visual archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_REVISION"
+          output="$RUNNER_TEMP/aerospatial-visual-sdk"
+          mkdir "$output"
+          python Scripts/Distribution/build-visual-sdk.py "$output/aerospatial-visual-sdk.tar.gz"
+          if unshare --user --map-root-user --net true; then
+            set --
+          else
+            set -- --sudo-isolation
+          fi
+          python Scripts/Distribution/qualify-visual-sdk.py "$output/aerospatial-visual-sdk.tar.gz" \
+            --expected-revision "$CANDIDATE_REVISION" "$@" | tee "$output/visual-sdk-receipt.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: visual-sdk-linux-${{ env.CANDIDATE_REVISION }}
+          path: ${{ runner.temp }}/aerospatial-visual-sdk
+          if-no-files-found: error
+          retention-days: 14
+
   support-contract:
     name: Verify packaged architecture support
     if: ${{ inputs.old_tag == '' && inputs.new_tag == '' }}

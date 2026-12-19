@@ -144,6 +144,16 @@ jobs:
           AEROSPATIAL_QOS_PROBE: ${{ github.workspace }}/build-native/aerospatial-qos-probe
           NUMBA_ENABLE_CUDASIM: '1'
         run: python Scripts/Validation/run-regression-suite.py all
+      - name: Build the relocatable visual SDK archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          artifact="$RUNNER_TEMP/aerospatial-visual-sdk.tar.gz"
+          python Scripts/Distribution/build-visual-sdk.py "$artifact"
+          printf 'AEROSPATIAL_VISUAL_SDK_BUNDLE=%s\n' "$artifact" >> "$GITHUB_ENV"
+          if ! unshare --user --map-root-user --net true; then
+            printf 'AEROSPATIAL_VISUAL_SDK_SUDO_ISOLATION=1\n' >> "$GITHUB_ENV"
+          fi
       - name: Score the frozen engine capability card
         env:
           PYTHONPATH: .

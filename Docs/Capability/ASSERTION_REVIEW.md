@@ -20,6 +20,7 @@ trajectory counterpart. No test command or expected result was weakened.
 | sealed-site-host-recording | Replays a sealed encoded capture; undefined datum or raw profile must not publish. |
 | supported-platform-boundary | Closed adapter matrix plus executable substitution and degradation probes; no physical qualifier is credited. |
 | fused-data-provenance-fault | Turning off the matrix comparison incorrectly accepts a fused GPS row relabelled as raw. |
+| isolated-installed-visual-sdk | A relocated archive runs behind a C client in a root with no system Python; metric pose, map, relocalization, joint solve and measured latency must pass. |
 
 ## Fusion and telemetry observations
 
@@ -50,6 +51,7 @@ trajectory counterpart. No test command or expected result was weakened.
 | public-revisit-truth-isolation | Independent pose labels never enter the retrieval/verification stage; ambiguous and absent truth stay unscored. |
 | loop-repetitive-appearance | Dropping the repetitive-image guard produces false acceptance in deliberately repetitive scenes. |
 | loop-permuted-geometry | Zero residual on disordered holdout geometry produces a false loop. |
+| ordered-visual-worker-fault | Removing the worker receipt frontier admits or misclassifies a stale frame rather than preserving the exact accepted state. |
 
 ## Backend optimization and loop closure
 

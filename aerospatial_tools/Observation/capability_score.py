@@ -29,6 +29,11 @@ MUTATION_FILES = {
     ),
 }
 MUTATIONS = {
+    "worker-stale-receipt": (
+        "HostIO.visual_worker", "if self.last_stamp is not None and stamp <= self.last_stamp:",
+        "if False:",
+        "ToolkitTests.EngineHost.test_visual_sdk.VisualSDKTests.test_stale_admission_is_distinct_and_keeps_last_pose"),
+
     "platform-fused-as-raw": (
         "Governance.platform_claims", "if table != expected:", "if False:",
         "ToolkitTests.Governance.test_platform_claims.PlatformClaimsTests.test_a_fused_gps_value_cannot_be_claimed_as_raw_gnss"),
@@ -141,7 +146,7 @@ def load_card(path):
                 (len(argv) != 4 or argv[1:3] != ("--expected-count", str(count))
                  or not re.fullmatch(r"ToolkitTests(?:\.[A-Za-z_][A-Za-z0-9_]*)+", argv[3]))):
                 raise ValueError("invalid strict suite invocation")
-            named = (*_CONTRACTS, "aerial-video-robustness")
+            named = (*_CONTRACTS, "aerial-video-robustness", "installed-visual-sdk")
             if argv[0] != "strict-tests" and (len(argv) != 1 or argv[0] not in named):
                 raise ValueError("capability command is outside the allowed test runners")
             gate = Gate(name, argv, False, count)
@@ -231,7 +236,8 @@ def score(root):
                 outcome = mutate(root, gate.command[1])
                 passed = outcome["baseline_passed"] and outcome["mutant_red"]
             else:
-                status, outcome, error = _run(root, gate.command)
+                status, outcome, error = _run(root, gate.command,
+                                               timeout=420 if gate.command == ("installed-visual-sdk",) else 180)
                 passed = _passes(status, outcome, gate.count)
                 outcome = dict(exit_code=status, result=outcome, error=error or None)
             gates.append(dict(gate=gate.name, status=int(passed), evidence=outcome))

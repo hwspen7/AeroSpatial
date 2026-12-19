@@ -18,6 +18,7 @@ Run `audit-gate capability-score` from the root of the repository in its publish
 | sealed-site-host-recording | `audit-gate strict-tests --expected-count 6 ToolkitTests.EngineHost.test_site_recording` | exit 0; passed=true; run=6; skipped=0 |
 | supported-platform-boundary | `audit-gate platform-boundary` | exit 0; passed=true; run=19; skipped=0 |
 | fused-data-provenance-fault | `audit-gate capability-mutation platform-fused-as-raw` | exit 0; baseline_passed=true; mutant_red=true; failures>=1 |
+| isolated-installed-visual-sdk | `audit-gate installed-visual-sdk` | exit 0; passed=true; run=1; skipped=0 |
 
 
 ## Fusion and telemetry observations (20)
@@ -50,6 +51,7 @@ Run `audit-gate capability-score` from the root of the repository in its publish
 | public-revisit-truth-isolation | `audit-gate strict-tests --expected-count 3 ToolkitTests.LoopClosure.test_public_revisit_relevance` | exit 0; passed=true; run=3; skipped=0 |
 | loop-repetitive-appearance | `audit-gate capability-mutation loop-repetitive-appearance` | exit 0; baseline_passed=true; mutant_red=true; failures>=1 |
 | loop-permuted-geometry | `audit-gate capability-mutation loop-permuted-geometry` | exit 0; baseline_passed=true; mutant_red=true; failures>=1 |
+| ordered-visual-worker-fault | `audit-gate capability-mutation worker-stale-receipt` | exit 0; baseline_passed=true; mutant_red=true; failures>=1 |
 
 ## Backend optimization and loop closure (15)
 
@@ -168,3 +170,15 @@ The platform contract reruns the actual consumer callback, raw-input,
 exposure, gimbal, and degradation probes. Its source fault disables the
 closed claim matrix comparison: a documentation row relabeling fused
 position as raw GNSS must cause the named mismatch assertion to fail.
+
+
+## Distributed online visual SDK addition
+
+The Linux x86-64 acceptance builds the SDK package (or uses the
+same-source CI package named by `AEROSPATIAL_VISUAL_SDK_BUNDLE`), then
+compiles a C host against only the extracted SDK header and client library.
+The host sends images, reads poses and maps, and exercises stale, damaged,
+nonfinite, capacity, timeout and disconnect controls within a networkless
+empty root that has no system Python. Removal of the receipt-boundary test
+must change the distinct stale-frame assertion to red. This is an online
+software workload, not a test of physical flight accuracy or another OS.
