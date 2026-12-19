@@ -34,6 +34,8 @@ class OriginInventoryTests(unittest.TestCase):
             'sudo apt-get install -y ffmpeg',
             'brew install ffmpeg@8',
             'choco install ffmpeg --version=7.1.1 --yes --no-progress',
+            'python Scripts/Distribution/build-visual-sdk.py "$archive"',
+            'python Scripts/Distribution/qualify-visual-sdk.py "$archive" --expected-revision "$sha"',
         ]
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

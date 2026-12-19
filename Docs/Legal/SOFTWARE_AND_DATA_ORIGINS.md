@@ -16,7 +16,7 @@ third-party dependency tree, or customer deployment.
 | iPhone arm64 | Source application built separately, not a desktop SDK archive | Device/Apple frameworks; opt-in CocoaPods lane fetches the pinned DJI Mobile SDK separately. A successful compile does not authorize redistribution of an app with that binary embedded |
 
 Optional Python extras, inference backends, vendor SDKs, CUDA driver/runtime
-and external model weights are not in the desktop SDK install. Merely
+and external model weights are not in the base desktop SDK install. Merely
 listing a version or digest does not authorize redistribution. Operator data
 from EuRoC ASL, other supplied model files and real device/reference evidence
 is not included; follow the upstream terms, require a distinct authorization
@@ -31,7 +31,7 @@ Run the source inventory check from the repository root:
 
 ```sh
 python Scripts/Distribution/check-software-and-data-manifest.py
-python -m aerospatial_tools.Validation.audit_gate strict-tests --expected-count 6 ToolkitTests.Provenance.test_software_and_data_manifest
+python -m aerospatial_tools.Validation.audit_gate strict-tests --expected-count 7 ToolkitTests.Provenance.test_software_and_data_manifest
 # The Linux job also requires actual GCC and readelf:
 python -m aerospatial_tools.Validation.audit_gate strict-tests --expected-count 1 ToolkitTests.Provenance.software_origin_elf_probe
 ```
@@ -62,3 +62,22 @@ When adding or updating an input, review the supplier and resolved payload,
 update the corresponding evidence record and workflow-input inventory, and
 review intended distribution separately. Do not convert an unverified vendor
 license or raw data provenance into a project license.
+
+
+## Linux visual companion archive
+
+The process-backed companion is a separate payload from the desktop ABI
+archives above. It includes the exact pinned
+[CPython standalone distribution](https://github.com/astral-sh/python-build-standalone),
+plus the hash-locked builds of
+[NumPy](https://github.com/numpy/numpy/blob/main/LICENSE.txt),
+[SciPy](https://github.com/scipy/scipy/blob/main/LICENSE.txt),
+[OpenCV headless](https://github.com/opencv/opencv-python/blob/4.x/README.md#licensing),
+and [psutil](https://github.com/giampaolo/psutil/blob/master/LICENSE).
+The archived interpreter notices and installed distribution license files,
+including the wheel vendors' third-party notices, remain with the payload.
+The downloadable bytes and exact source revision are identified in the
+visual artifact receipt; the separate SDK archive signing workflow does
+not silently attest this companion. No recorded EuRoC or DJI data, models,
+inference backends, or vendor device SDKs are copied into the companion.
+The qualification imports no system Python and lists the host ELF closure.

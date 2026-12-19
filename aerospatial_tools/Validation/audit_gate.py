@@ -292,7 +292,7 @@ def main(argv=None):
         parser.error("run the gate from the root of a source checkout")
     sys.path.insert(0, str(checkout))
     if args.command == "installed-visual-sdk":
-        from aerospatial_tools.Validation.visual_sdk_gate import installed
+        from aerospatial_tools.Distribution.visual_sdk_gate import installed
         return installed(checkout)
     if args.command == "aerial-video-robustness":
         from aerospatial_tools.VisualQualification.aerial_replay import ReplayError, qualification
