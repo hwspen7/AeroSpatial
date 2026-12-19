@@ -148,12 +148,12 @@ class ConsumerFusion:
             return ObservationResult("invalid", pose)
         if sample.epoch != self._epoch:
             return ObservationResult("wrong-epoch", pose)
-        if sample.sequence <= self._sequence or (self._receipt is not None and sample.receipt_ns < self._receipt):
-            return ObservationResult("duplicate-or-reordered", pose)
         m = self.model
         effective_ns = sample.receipt_ns - round(m.delay_s * SECOND)
         if effective_ns <= 0 or at_ns - effective_ns > MAX_AGE_NS:
             return ObservationResult("stale", pose)
+        if sample.sequence <= self._sequence or (self._receipt is not None and sample.receipt_ns < self._receipt):
+            return ObservationResult("duplicate-or-reordered", pose)
         try:
             groups = []
             if sample.horizontal_m is not None:
