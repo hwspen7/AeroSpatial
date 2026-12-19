@@ -401,7 +401,7 @@ jobs:
           chmod 0755 "$stage"
           cd "$stage"
           for run in 1 2 3; do
-            sudo -n env "PATH=$PATH" "PYTHONPATH=$PWD" PYTHONDONTWRITEBYTECODE=1 \
+            sudo -n env "PATH=$PATH" "PYTHONPATH=$PWD" PYTHONDONTWRITEBYTECODE=1 AEROSPATIAL_MINIMUM_DEVICE_TIMINGS=1 \
               "$interpreter" -m aerospatial_tools.Validation.audit_gate minimum-device-workload
           done
 
