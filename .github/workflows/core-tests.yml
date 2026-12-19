@@ -301,12 +301,23 @@ jobs:
           github.event.pull_request.head.ref == 'refactor/organized-source-layout'
         timeout-minutes: 3
         shell: bash
+        env:
+          WORKLOAD_REVISION: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
+          [[ "$WORKLOAD_REVISION" =~ ^[a-f0-9]{40}$ ]]
           interpreter="$(command -v python)"
+          git fetch --no-tags --depth=1 origin "$WORKLOAD_REVISION"
+          stage="$(mktemp -d /tmp/aero-workload.XXXXXX)"
+          trap 'rm -rf -- "$stage"' EXIT
+          # User-namespace root has no DAC override on the runner-owned home.
+          # The isolated worker reads an exact source archive from /tmp instead.
+          git archive "$WORKLOAD_REVISION" | tar -x -C "$stage"
+          chmod 0755 "$stage"
+          cd "$stage"
           for run in 1 2 3; do
-            sudo -n env "PATH=$PATH" "PYTHONPATH=$PWD" "$interpreter" \
-              -m aerospatial_tools.Validation.audit_gate minimum-device-workload
+            sudo -n env "PATH=$PATH" "PYTHONPATH=$PWD" PYTHONDONTWRITEBYTECODE=1 \
+              "$interpreter" -m aerospatial_tools.Validation.audit_gate minimum-device-workload
           done
 
       - name: Test durable pose recovery across worker process failures
