@@ -52,3 +52,16 @@ class DependencyLockTests(unittest.TestCase):
         for unpinned in (workflow.replace('@' + digest, ''), workflow.replace(commit, 'v4')):
             with self.assertRaises(ValueError):
                 verify({'ci.yml': unpinned}, lock, actions)
+
+    def test_receipt_rejects_duplicate_and_unexpected_installed_metadata(self):
+        verify = runpy.run_path(str(MODULE))['verify_installed_inventory']
+        pinned = {'setuptools': {'version': '84.2.1'}, 'wheel': {'version': '0.48.0'}}
+        rows = [['pip', '26.1'], ['setuptools', '84.2.1'], ['wheel', '0.48.0']]
+        self.assertEqual(verify(rows, pinned)['setuptools'], '84.2.1')
+        for extra in (['SETUPTOOLS', '65.5.0'], ['setuptools', '84.2.1'], ['other', '1']):
+            with self.assertRaisesRegex(ValueError, extra[0].lower()):
+                verify(rows + [extra], pinned)
+        with self.assertRaisesRegex(ValueError, 'wheel'):
+            verify(rows[:-1], pinned)
+        with self.assertRaisesRegex(ValueError, 'wheel'):
+            verify(rows[:-1] + [['wheel', '1']], pinned)

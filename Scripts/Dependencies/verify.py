@@ -97,6 +97,23 @@ def run(command,cwd=ROOT):
     return result.stdout
 
 
+def verify_installed_inventory(rows, components):
+    actual = {}
+    for raw_name, version in rows:
+        name = normalize(raw_name)
+        if name in actual:
+            raise ValueError(f'duplicate installed distribution: {name}')
+        actual[name] = version
+    expected = {name: item['version'] for name, item in components.items()}
+    actual_lock = {name: version for name, version in actual.items() if name != 'pip'}
+    mismatched = sorted(name for name in set(actual_lock) | set(expected)
+                        if actual_lock.get(name) != expected.get(name))
+    if mismatched or 'pip' not in actual:
+        names = mismatched if 'pip' in actual else mismatched + ['pip']
+        raise ValueError(f'environment has extra, missing or substituted distributions: {", ".join(names)}')
+    return actual
+
+
 def receipt(profile):
     if profile=='cuda' and (platform.system(),platform.machine().lower())!=('Linux','x86_64'):
         raise ValueError('CUDA simulator lock requires Linux x86_64')
@@ -115,7 +132,10 @@ def receipt(profile):
         python=root/'env'/('Scripts/python.exe' if sys.platform=='win32' else 'bin/python')
         pip=[str(python),'-I','-m','pip','--isolated','--disable-pip-version-check']
         report=root/'report.json'
-        run([*pip,'install','--no-cache-dir','--ignore-installed','--require-hashes',
+        # Python 3.10 and 3.11 ensurepip can seed setuptools. Remove that
+        # copy explicitly so the hash-only install leaves exactly one record.
+        run([*pip, 'uninstall', '--yes', 'setuptools'], cwd=root)
+        run([*pip,'install','--no-cache-dir','--require-hashes',
              '--only-binary=:all:','--index-url','https://pypi.org/simple','-r',str(lock),'--report',str(report)])
         resolved=json.loads(report.read_text(encoding='utf-8'))['install']
         components={}
@@ -132,10 +152,11 @@ def receipt(profile):
             required.update(('numba-cuda','cuda-bindings','nvidia-cuda-runtime-cu12'))
         if not required<=components.keys():
             raise ValueError('resolved component receipt incomplete')
-        installed=json.loads(run([*pip,'list','--format=json']))
-        actual={normalize(item['name']):item['version'] for item in installed}
-        if {k:v for k,v in actual.items() if k!='pip'}!={k:v['version'] for k,v in components.items()}:
-            raise ValueError('environment has extra, missing or substituted distributions')
+        installed=json.loads(run([str(python), '-I', '-c',
+            'import importlib.metadata as m, json; '
+            'print(json.dumps([(d.metadata["Name"], d.version) for d in m.distributions()]))'],
+            cwd=root))
+        actual=verify_installed_inventory(installed, components)
         run([*pip,'check'])
         wheel_dir=root/'wheel'
         isolated=root/'source'
