@@ -830,3 +830,30 @@ violate the existing layout contract; relocating legacy modules to make room
 would risk import-identity regressions. The new modules moved before release.
 Existing canonical and flat compatibility imports for established modules
 remain unchanged.
+
+## Checked platform capability and evidence boundary
+
+**Problem.** Optional consumer SDK callbacks, independently instrumented
+inputs, and software replay have different observability and evidence.
+README or a device matrix can accidentally turn a substitute into a hardware
+claim, or imply that all DJI models or all native hosts provide a feature.
+
+**Alternatives.** A prose-only review is readable, but cannot fail CI when a
+callback changes. A documentation generator driven by a single unchecked
+manifest prevents formatting drift but would repeat false claims. A
+fail-closed contract with a closed, reviewed row vocabulary, source probes at
+producer/consumer boundaries, and executed observation tests prevents both
+classes of drift while leaving explanatory prose readable.
+
+**Decision.** Use the third option. Match the public capability matrix and
+README positioning to an explicit contract. Check the shipping DJI callback
+bindings and neutral engine interfaces, then execute existing independent
+behavioral probes. Keep physical acceptance separate: the existing device-kit
+evidence commands, not compile status or replay, decide hardware claims.
+Allow the deliberately separate propeller-removed bench gimbal integration
+only as an explicitly scoped app behavior, never as an engine feature.
+
+**Verification.** Fail closed on missing, duplicate, reworded and unexpected
+rows, mutated source boundaries, false hardware statements, and behavioral
+evidence failures. Check in a clean checkout using the public audit command.
+No new sensor limit or timing threshold is introduced.
