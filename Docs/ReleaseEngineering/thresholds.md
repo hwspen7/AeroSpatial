@@ -682,3 +682,12 @@ the existing 5-degree absolute attitude allocation for every edge; no yaw
 fault is injected. Evidence declares one independent projected support set
 at the same station. Its verified all-match ratio is one, and clock error
 is zero because the fixture knows the exact acquisition instant.
+
+The recorded-source revisit control repeats the entire same camera frontier
+after one full minimum elapsed revisit gap. This deliberate splice guarantees
+observable reference positives without assigning truth to a new flight. The
+second observation uses the existing aerial photometric fixture transform
+(round and clamp the original grayscale image after multiplication by 0.66
+and addition of 41 levels). The held-out pass retains the same place labels
+and does not alter original single-pass measurements. A detected repeat is
+evaluated as projective overlap, with no inferred metric displacement.
