@@ -84,6 +84,6 @@ still exits 1 even when the software evidence is consistent.
 Existing real process-kill/checkpoint recovery rehearsal (not a physical run):
 
 ```sh
-audit-gate strict-tests ToolkitTests.Spatial.test_camera_checkpoint
-audit-gate strict-tests ToolkitTests.Devices.test_power_loss_restart
+audit-gate strict-tests --expected-count 19 ToolkitTests.Spatial.test_camera_checkpoint
+audit-gate strict-tests --expected-count 4 ToolkitTests.Devices.test_power_loss_restart
 ```
