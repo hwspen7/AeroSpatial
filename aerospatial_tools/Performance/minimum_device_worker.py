@@ -16,7 +16,7 @@ from zipfile import ZipFile
 
 from aerospatial_tools.minimum_device_workload import (
     ADDRESS_SPACE_BYTES, FIXTURE_PAIRS, FIXTURE_WATTS, IMU_PERIOD_NS,
-    NATIVE_PAIRS, PERIOD_NS, PackageTelemetry, installed_memory,
+    NATIVE_PAIRS, PERIOD_NS, PackageTelemetry, installed_memory, prefetched_frames,
 )
 
 STEREO_WIDTH, STEREO_HEIGHT = 752, 480
@@ -154,29 +154,25 @@ def run_workload(inputs, expected, cpu, native):
             db.commit()
             sensor = PackageTelemetry(Path("/sys"), cpu) if native else None
             start = perf_counter_ns()
-            for index in range(expected):
-                ready = start + index * PERIOD_NS
-                wait = ready - perf_counter_ns()
-                if wait > 0:
-                    sleep(wait/1e9)
-                incoming = frame(index+1)
-                lo = max(0, np.searchsorted(imu_ns, anchor.exposure_ns, side="right")-1)
-                hi = np.searchsorted(imu_ns, incoming.exposure_ns, side="left")+1
-                try:
-                    poses, _ = worker.advance([incoming], imu_ns[lo:hi], imu[lo:hi])
-                except VisualTrackingLost:
-                    completion.append(None)
-                else:
-                    matrix = np.asarray(poses[0], dtype="<f8")
-                    if matrix.shape != (4,4) or not np.isfinite(matrix).all():
-                        raise ValueError("invalid metric pose")
-                    with db:
-                        db.execute("INSERT INTO pose VALUES (?, ?, ?)",
-                                   (index, incoming.exposure_ns, matrix.tobytes()))
-                    completion.append(perf_counter_ns()-start)
-                    anchor = incoming
-                if sensor is not None:
-                    sensor.update()
+            with prefetched_frames(frame, expected, start) as frames:
+                for index, incoming in enumerate(frames):
+                    lo = max(0, np.searchsorted(imu_ns, anchor.exposure_ns, side="right")-1)
+                    hi = np.searchsorted(imu_ns, incoming.exposure_ns, side="left")+1
+                    try:
+                        poses, _ = worker.advance([incoming], imu_ns[lo:hi], imu[lo:hi])
+                    except VisualTrackingLost:
+                        completion.append(None)
+                    else:
+                        matrix = np.asarray(poses[0], dtype="<f8")
+                        if matrix.shape != (4,4) or not np.isfinite(matrix).all():
+                            raise ValueError("invalid metric pose")
+                        with db:
+                            db.execute("INSERT INTO pose VALUES (?, ?, ?)",
+                                       (index, incoming.exposure_ns, matrix.tobytes()))
+                        completion.append(perf_counter_ns()-start)
+                        anchor = incoming
+                    if sensor is not None:
+                        sensor.update()
             wait = start + expected * PERIOD_NS - perf_counter_ns()
             if wait > 0:
                 sleep(wait/1e9)

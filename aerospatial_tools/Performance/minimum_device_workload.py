@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 import json
 import math
 import os
@@ -12,6 +14,7 @@ import shutil
 import subprocess
 import struct
 import sys
+from time import perf_counter_ns, sleep
 
 PERIOD_NS = 50_000_000
 IMU_PERIOD_NS = PERIOD_NS // 10
@@ -150,6 +153,27 @@ class PackageTelemetry:
         self.total_energy += (energy-self.last_energy) % self.modulus
         self.total_events += count-self.last_count
         self.last_energy, self.last_count = energy, count
+
+
+@contextmanager
+def prefetched_frames(decode, expected, start):
+    """Decode at producer ingress cadence with one pending frame, never earlier."""
+    def at_ingress(index):
+        wait = start + (index-1)*PERIOD_NS - perf_counter_ns()
+        if wait > 0:
+            sleep(wait/1e9)
+        return decode(index)
+
+    def observations(executor):
+        pending = executor.submit(at_ingress, 1)
+        for index in range(1, expected+1):
+            incoming = pending.result()
+            if index < expected:
+                pending = executor.submit(at_ingress, index+1)
+            yield incoming
+
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="stereo-ingress") as executor:
+        yield observations(executor)
 
 
 def run_child(command, *, timeout, env=None):

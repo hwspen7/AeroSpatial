@@ -86,8 +86,8 @@ def feature_depth(left, right, pixels, *, fx, baseline_m, max_disparity=96):
         return output
     x, y = np.rint(points[ids]).astype(int).T
 
-    def match(source, other, center, direction):
-        patches = source[y[:, None]+dy, center[:, None]+dx].astype(np.float32)
+    def match(source, other, center, row_y, direction):
+        patches = source[row_y[:, None]+dy, center[:, None]+dx].astype(np.float32)
         patches -= patches.mean(axis=1, keepdims=True)
         centers = center[:, None] + direction*d[None, :]
         valid = (centers >= radius) & (centers < width-radius)
@@ -97,7 +97,7 @@ def feature_depth(left, right, pixels, *, fx, baseline_m, max_disparity=96):
         # keeps the same row-major samples and float32 reductions as the
         # direct per-pixel gather, without two additional index tensors.
         tile = np.lib.stride_tricks.sliding_window_view(other, (side, side))
-        candidates = tile[y[:, None]-radius, sample_x-radius].reshape(len(center),len(d),-1).astype(np.float32)
+        candidates = tile[row_y[:, None]-radius, sample_x-radius].reshape(len(center),len(d),-1).astype(np.float32)
         candidates -= candidates.mean(axis=2, keepdims=True)
         np.subtract(candidates, patches[:, None, :], out=candidates)
         np.abs(candidates, out=candidates)
@@ -121,11 +121,17 @@ def feature_depth(left, right, pixels, *, fx, baseline_m, max_disparity=96):
         sub[idx] += np.clip(.5*(prev[idx]-following[idx])/curvature[strong], -.5, .5)
         return index, sub, usable
 
-    discrete, disparity, good = match(left, right, x, -1)
-    centers = np.clip(x-discrete, radius, width-radius-1)
-    reverse_idx, reverse, back = match(right, left, centers, 1)
+    discrete, disparity, good = match(left, right, x, y, -1)
     depth = fx*baseline_m/np.maximum(disparity, 1e-6)
-    trustworthy = (good & back & (discrete == reverse_idx) & (np.abs(disparity-reverse) <= 1)
-                   & (depth >= .05) & (depth <= 100))
-    output[ids[trustworthy]] = depth[trustworthy]
+    # A reverse candidate cannot rescue a rejected forward or out-of-range
+    # measurement. Compact only those already-proven rows, preserving their
+    # order when assigning the same independent consistency checks.
+    review = good & (depth >= .05) & (depth <= 100)
+    if not review.any():
+        return output
+    rows, disparity, discrete = ids[review], disparity[review], discrete[review]
+    centers = np.clip(x[review]-discrete, radius, width-radius-1)
+    reverse_idx, reverse, back = match(right, left, centers, y[review], 1)
+    trustworthy = back & (discrete == reverse_idx) & (np.abs(disparity-reverse) <= 1)
+    output[rows[trustworthy]] = depth[review][trustworthy]
     return output
