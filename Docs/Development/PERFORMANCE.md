@@ -31,7 +31,20 @@ cmake --build build-native --parallel
 PYTHONPATH=. python3 -m aerospatial_tools benchmark --count 100000 --iterations 5
 ```
 
-Report compiler, CPU, OS, sample count, warm-up, repetitions and distribution of runtimes before comparing revisions. The examples currently report a wall-time rate, not a measured hardware latency or speedup against a matched baseline. No universal samples/second threshold is enforced in CI because runner hardware varies. CI verifies correctness and runs benchmark smoke tests.
+Report compiler, CPU, OS, sample count, warm-up, repetitions and distribution of runtimes before comparing revisions. The examples currently report a wall-time rate, not a measured hardware latency or speedup against a matched baseline. The Foundation Linux runner additionally enforces the native smoke card:
+
+```bash
+audit-gate benchmark-regression
+```
+
+Run it from a full Git source checkout containing the pinned baseline commit,
+with Linux CPU affinity, `RLIMIT_AS`, CMake and a C++ compiler. The command
+builds the same native workload harness against two independent Release builds
+and prints per-round throughput, p95/p99 latency, peak resident memory and
+payload bytes, plus the relative verdict and real slowdown controls.
+See the [fixed resource and comparison policy](../ReleaseEngineering/thresholds.md#native-performance-regression-card).
+Other targets retain their existing smoke and correctness tests; this Linux
+card does not qualify device-specific performance.
 
 ## Safety and accuracy caveats
 
