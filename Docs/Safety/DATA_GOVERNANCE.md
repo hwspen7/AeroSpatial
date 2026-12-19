@@ -1,19 +1,43 @@
 # Data governance and privacy
 
-AeroSpatial does not upload recordings by itself. **However, local files can contain highly sensitive aircraft and pilot locations, operating times, and personal notes.** Local storage alone is not encryption and the application does not currently provide at-rest encryption beyond what the host operating system supplies.
+AeroSpatial supports an **optional passive DJI encoded-video callback** when
+the iOS build includes the compatible DJI SDK and the operator enables
+the source. Its fragments use **receipt time, not exposure proof**. A
+supported decoder can derive local frames. A build without DJI support
+does not install that callback. No microphone recording is provided.
+There is **no automatic remote upload** of recordings. Sensitive files
+can contain coordinates, route geometry, viewing direction, timestamps,
+identifiers and visual details; local storage alone is not encryption.
 
-- Session logs are JSONL and include raw telemetry when the operator enables recording. Camera-position markers identify the **aircraft**, not a photographed target.
-- `Toolkit` stores spatial observations and optional frame-level perception evidence only in opt-in local SQLite files. It has no cloud sync. Frame observations store metadata, not image pixels.
-- `.gitignore` excludes ordinary JSONL recordings and SQLite databases. Developers must still review manually staged files and archives before sharing.
-- `sanitize INPUT OUTPUT` writes a **new** recording, refusing to overwrite its original or an existing output. It replaces original session IDs, rebases wall-clock time and uptime, drops notes and unlisted fields, and replaces unknown event and source classifications with the fixed category `other`. Both default bindings retain only yaw, pitch, roll, gimbal pitch, battery percent, and target pitch, plus bounded relative head timing for command-age diagnostics. Session identifiers are freshly generated, not derived from original text. Swift hosts may deliberately opt into their own named field schema; the fixed classification policy remains in force. Review even allowed numeric values before public release.
-- `digest` checks accidental corruption but does not authenticate data. Raw logs, sanitized outputs, and digest files should be given appropriate file-system access controls.
-- Current code neither records microphone audio nor ingests live drone camera video. Adding either capability requires explicit consent, retention limits and data-minimization review.
+| Boundary | Data and destination | Responsibility |
+| --- | --- | --- |
+| iOS device observations | DJI encoded fragments and passive telemetry, optional head pose/location, and local decoded video pixels; not flight control | operator opt-in, device OS permissions, and deployment host authorization |
+| In-process observation | Receipt clocks, head/aircraft/phone observations, decoding and local model inputs; temporary memory and bus | Host selects inputs and downstream subscribers; preserve timestamps and restrict access |
+| App local recording | Segment recorder, explicitly enabled luma capture and endurance logs are separate local destinations | Keep recording off unless authorized, review app-container access and retention |
+| External/offline intake | Calibrated camera/IMU batches, file replay, device-kit import, and installed host adapters | Host reviews provenance and permission; replay is not a physical verification |
+| Local storage | Observations, optional perception metadata, maps, SQLite, logs and authorized snapshots | Host manages storage security, retention, deletion and authorized backups |
+| Local export | Sanitized JSONL, luma evidence, scenes/PLY, diagnostic bundles and archive/export commands | Host authorization before preparing an export; review file contents and scope before disclosure |
+| Distribution and sharing | Studio serving, transport subscribers, device evidence movement and manual sharing | Destination operator owns authorization, platform permissions, consent and onward disclosure; transport permissions do not grant broader entitlement |
 
-Example:
+The [source inventory](governance-inventory.json) maps each discovered
+capture/record/transport/export entrypoint to a flow and identifies who
+owns the authorization. Run `audit-gate governance-inventory` from a
+source checkout after changing those surfaces. The scanner reconciles
+declarations and platform bindings; it does not perform legal review or
+certify OS consent. A host must review data captured through arbitrary
+user-provided plugins separately.
 
-```bash
-PYTHONPATH=. python3 -m aerospatial_tools sanitize raw.jsonl public.jsonl
-PYTHONPATH=. python3 -m aerospatial_tools validate public.jsonl
-```
-
-Always inspect `public.jsonl` before publishing. The sanitizer is a conservative convenience layer, not a guarantee of de-identification.
+Optional regional policy hooks enforce a host-provided decision matrix,
+not law. See [host integration](regional-policy.md).
+`sanitize INPUT OUTPUT` writes a new recording without overwriting input or
+output. Swift and Python default to named fields and fixed classification
+allowlists; unknown event and source labels become `other`. Sessions
+receive new random identifiers, wall time and uptime are rebased, and
+notes and unlisted fields are dropped. Default numeric fields are yaw,
+pitch, roll, gimbal pitch, battery percent and target pitch, with bounded
+relative head timing for command-age diagnostics. Swift hosts may opt in
+to a different named field schema; the classification policy still applies.
+Review even allowed values before sharing. Session logs and SQLite stores
+are excluded by repository ignore rules where configured, but manual
+archives and staging require review. A digest checks accidental corruption;
+use authorized file access controls and encryption where required.
