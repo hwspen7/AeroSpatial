@@ -236,3 +236,12 @@ AES-256-GCM key, nonce and tag sizes. A host key identifier is limited to
 one authenticated record can reference exactly one active key identifier.
 The engine makes no independent offline grant or timeout: the trusted host
 authorizes each action and expires or denies requests using its own policy.
+
+### Desktop durable writer admission bound
+
+The pending writer queue has at most three records, derived from the existing
+150 ms p99 deadline divided by the 50 ms input period. A blocked writer applies
+backpressure at that bound. Queued records get no additional time allowance;
+an estimate is timed at the original exposure, and only a completed FULL
+SQLite transaction can end that clock. Native workload, telemetry, drop,
+latency, affinity, and memory thresholds are unchanged.

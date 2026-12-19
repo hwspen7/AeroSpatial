@@ -210,3 +210,22 @@ virtual link, report distinct kernel namespace identities and nonloopback
 endpoint addresses, replay the same pinned capture in order, and require
 the same loss, latency, disconnect, corruption and stale-sample controls.
 Same-namespace inputs, invalid routing, and absent host privileges fail closed.
+
+## Ordered desktop workload commit lane
+
+Hosted diagnostics isolated a serial bottleneck: one synchronous write can
+stall the following estimation and decode, so queue age grows even though each
+estimate finishes below one frame period. Keep the same SQLite WAL and FULL
+synchronous contract. Moving to relaxed synchronization or recording estimates
+before the commit would falsely improve the trace. A writer per frame would
+compete for the same SQLite transaction lock and desynchronize record order.
+
+Use one owned writer and a bounded queue. Drain immediately when idle; if
+additional estimates arrive while a transaction is already in progress, commit
+the pending ordered rows in one FULL transaction. There is no batching timer.
+Only the successfully committed rows have completion observations, each timestamped
+after the transaction returns. A write failure invalidates the qualification;
+read-only reopen still reconciles the row count. Verify ordered real SQLite
+commit, bounded backlog, atomic rollback, end-to-end deadlines, and that actual
+late commits still fail the existing gate. Storage stalls themselves remain
+observable and are not exempted.
