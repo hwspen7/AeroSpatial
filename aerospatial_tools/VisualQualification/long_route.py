@@ -24,7 +24,7 @@ def _error(estimate, truth):
 
 def qualify():
     """Run two identical mapping jobs; only verified loop admission differs."""
-    from aerospatial_tools.Mapping.global_loop import GlobalLoopMap, LoopFrame, LoopProof
+    from aerospatial_tools.Tracking.global_loop import GlobalLoopMap, LoopFrame, LoopProof
     from aerospatial_tools.Mapping.pose_graph import RelativeEdge
 
     poses = _route()

@@ -114,7 +114,7 @@ class EmbeddedLoopSessionTests(TestCase):
     def test_image_geometric_loop_is_durable_and_independently_reversible(self):
         from pathlib import Path
         import tempfile
-        from ToolkitTests.Mapping.test_place_recognition import corner_scene, frame, moved
+        from ToolkitTests.LoopClosure.test_place_recognition import corner_scene, frame, moved
         from aerospatial_tools.Tracking.loop_session import LoopMappingSession
         from aerospatial_tools.Tracking.global_loop import LoopFrame, LoopProof
         from aerospatial_tools.Mapping.pose_graph import RelativeEdge
