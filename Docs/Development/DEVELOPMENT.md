@@ -97,3 +97,22 @@ PYTHONPATH=. python3 -m aerospatial_tools gate /tmp/python-sim.jsonl \
 ```
 
 The additional CLI arguments after the Swift output path specify seconds, seed and the optional dropout-start second. Neither executable connects to actual aircraft hardware.
+
+
+### Python import compatibility
+
+The original flat module name (for example, `aerospatial_tools.graph_sdk`)
+is canonical for each implementation. Its owning subsystem path
+(`aerospatial_tools.Integration.graph_sdk`) returns the same module object,
+including its classes, exceptions and patched globals. This permits old
+pickles and both ordinary import spellings without executing the module
+twice. Both the flat and grouped command paths support `python -m`.
+
+Keep flat basenames unique when adding implementations. The legacy
+`Data.audit_rules` compatibility wrapper remains the flat owner of
+`audit_rules`; it re-exports the actual rule classes from the separate
+observation implementation.
+
+`audit-gate installed-import-identity` builds one wheel offline and checks
+both import orders, exception handling, reload, pickle compatibility,
+patched globals and command entry points in a fresh isolated environment.

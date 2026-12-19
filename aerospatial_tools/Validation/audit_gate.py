@@ -13,6 +13,7 @@ import tarfile
 import unittest
 
 _CONTRACTS = {
+    "installed-import-identity": ("ToolkitTests.Packaging.test_installed_import_identity",),
     "host-data-policy": ("ToolkitTests.ExternalHost.test_host_data_policy",),
     "regional-policy": ("ToolkitTests.Governance.test_regional",),
     "studio-external-source": ("ToolkitTests.StudioContracts.test_external_sources", "Studio.host_live_check"),
