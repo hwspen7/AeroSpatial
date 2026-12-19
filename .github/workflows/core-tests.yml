@@ -513,6 +513,7 @@ jobs:
           PYTHONPATH=. python Studio/device_live_check.py -v
           PYTHONPATH=. python -m aerospatial_tools.Validation.audit_gate studio-diagnostic-history
           PYTHONPATH=. python -m aerospatial_tools.Validation.audit_gate studio-external-source
+          PYTHONPATH=. python -m aerospatial_tools.Validation.audit_gate studio-host-replay-frontier
 
   ros2-local:
     name: ROS 2 reliable local pose delivery

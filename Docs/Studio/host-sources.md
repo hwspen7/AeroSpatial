@@ -24,10 +24,35 @@ at each publication; the current snapshot may be polled repeatedly.
 A reconnect advances the generation and timestamp and starts a new sequence.
 Within one generation the minimum 5 ms between accepted snapshots follows
 the existing 200 Hz inertial input ceiling; publish aggregates, not raw samples.
-An old generation or conflicting sequence is rejected for that source
-only while the Studio server runs. On server restart, enroll only a trusted
-producer's current snapshots. Absent/private-file failures, corruption, rate
-violations, stale data and explicit disconnect each have distinct states.
+An old generation or conflicting sequence is rejected for that source.
+The compatibility enrollment above stores the frontier in process memory.
+After restart, enroll only trusted producers' current snapshots in that mode.
+Absent/private-file failures, corruption, rate violations, stale data and
+explicit disconnect each have distinct states.
+
+To enforce the same policy across service restarts, create one private
+directory per source on a local POSIX filesystem with directory fsync and
+advisory locking. Initialize the frontier once when the source is first
+enrolled, then launch Studio with both bindings:
+
+```sh
+mkdir -m 700 /operator-private/rig-frontier
+python Studio/serve.py --host-source rig=/private/rig.json \
+  --host-frontier rig=/operator-private/rig-frontier/current.json --initialize-host-frontier
+python Studio/serve.py --host-source rig=/private/rig.json \
+  --host-frontier rig=/operator-private/rig-frontier/current.json
+```
+
+Initialization refuses to replace an existing frontier. A missing,
+unwritable, corrupt, wrongly bound, or untrusted file fails closed for that
+source; Studio never silently falls back to memory. Identical latest bytes
+remain pollable while fresh, and older/conflicting snapshots remain rejected.
+State is atomically replaced under a cross-process lock and file and directory
+sync. Enroll a stable snapshot location and keep the frontier directory
+under control of the Studio operator, not the snapshot producer. Protect state
+against deletion and rollback; the integrity check detects storage corruption,
+not an authorized operator restoring an old valid state file. This option is
+explicitly unavailable on Windows. Verify with `audit-gate studio-host-replay-frontier`.
 
 An optional `map` field contains the standard Studio map with frame
 `first-sensor-meters` and keys `schema`, `frame`, `points`, and

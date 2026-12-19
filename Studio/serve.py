@@ -193,7 +193,7 @@ def _committed_camera(path, checkpoint, key):
 
 def listen(path, *, graph_log=None, device_log=None, device_session=None,
            device_history_clock=None, checkpoint=None, checkpoint_key=None,
-           host_sources=(), port=8765, stale_after=3.):
+           host_sources=(), host_frontiers=(), port=8765, stale_after=3.):
     if not math.isfinite(stale_after) or not .25<=stale_after<=60:
         raise ValueError('stale interval must be between .25 and 60 seconds')
     path=Path(path) if path is not None else None
@@ -213,7 +213,7 @@ def listen(path, *, graph_log=None, device_log=None, device_session=None,
     if (checkpoint is not None and path is None or
             checkpoint_key is not None and checkpoint is None):
         raise ValueError('checkpoint verification requires a camera log and matching options')
-    hosts=HostSources(host_sources)
+    hosts=HostSources(host_sources,frontier_paths=host_frontiers)
     assets={route:(WEB_ROOT/name).read_bytes() for route,name in
             (('/', 'index.html'),('/index.html','index.html'),('/graph.html','graph.html'))}
 
@@ -298,22 +298,37 @@ def main():
     parser.add_argument('--checkpoint-key-file',type=Path,help='private key for the selected encrypted checkpoint')
     parser.add_argument('--host-source',action='append',default=[],metavar='ID=PATH',
                         help='repeat to enroll independent private host snapshots')
+    parser.add_argument('--host-frontier',action='append',default=[],metavar='ID=PATH',
+                        help='repeat to bind explicitly initialized private durable state to enrolled sources')
+    parser.add_argument('--initialize-host-frontier',action='store_true',
+                        help='initialize one enrolled host frontier, refuse replacement, and exit')
     parser.add_argument('--port',type=int,default=8765)
     parser.add_argument('--stale-after',type=float,default=3.)
     args=parser.parse_args()
     if args.camera_log is None and args.graph_log is None and args.device_log is None and not args.host_source:
         parser.error('provide a camera, graph, or target device diagnostics log')
     try:
-        source_paths=[value.split('=',1) for value in args.host_source]
-        if any(len(fields)!=2 or not fields[1] for fields in source_paths):
-            raise ValueError('host source must be ID=PATH')
+        def bindings(values, option):
+            rows = [value.split('=',1) for value in values]
+            if any(len(fields)!=2 or not fields[0] or not fields[1] for fields in rows):
+                raise ValueError(option + ' must be ID=PATH')
+            return rows
+
+        source_paths=bindings(args.host_source,'host source')
+        frontier_paths=bindings(args.host_frontier,'host frontier')
+        if args.initialize_host_frontier:
+            if len(source_paths)!=1 or len(frontier_paths)!=1 or source_paths[0][0]!=frontier_paths[0][0]:
+                raise ValueError('initialization needs one host source and one frontier with the same ID')
+            HostSources.initialize_frontier(source_paths[0][0],source_paths[0][1],frontier_paths[0][1])
+            return
         key=None
         if args.checkpoint_key_file is not None:
             from aerospatial_tools.checkpoint_crypto import read_key_file
             key=read_key_file(args.checkpoint_key_file)
         with listen(args.camera_log,graph_log=args.graph_log,device_log=args.device_log,device_session=args.device_session,
                     device_history_clock=args.device_history_clock,checkpoint=args.checkpoint,
-                    checkpoint_key=key,host_sources=source_paths,port=args.port,stale_after=args.stale_after) as server:
+                    checkpoint_key=key,host_sources=source_paths,host_frontiers=frontier_paths,
+                    port=args.port,stale_after=args.stale_after) as server:
             print(f'http://127.0.0.1:{server.server_port}/',flush=True)
             server.serve_forever()
     except KeyboardInterrupt:
