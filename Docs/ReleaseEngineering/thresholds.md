@@ -691,3 +691,13 @@ second observation uses the existing aerial photometric fixture transform
 and addition of 41 levels). The held-out pass retains the same place labels
 and does not alter original single-pass measurements. A detected repeat is
 evaluated as projective overlap, with no inferred metric displacement.
+
+### Stereo reserve after visual rejection
+
+A visual-only layout or reprojection rejection may spend the existing
+spatial reserve once on the same immutable stereo and inertial batch.
+Reuse the original 24-cell corner allocation, the configured feature cap,
+the full estimator admission thresholds and the caller's deadline. No
+additional time, feature, body-motion or residual tolerance is allocated.
+An invalid inertial measurement, numerical failure or expired budget
+terminates the transaction rather than trying alternative image support.
