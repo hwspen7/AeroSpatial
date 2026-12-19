@@ -695,6 +695,30 @@
     ],
     [
       ".github/workflows/core-tests.yml",
+      "python -m pip --no-cache-dir install --require-hashes --only-binary=:all: -r Scripts/Dependencies/runtime.lock"
+    ],
+    [
+      ".github/workflows/core-tests.yml",
+      "python -m pip --no-cache-dir install --require-hashes --only-binary=:all: -r Scripts/Dependencies/runtime.lock"
+    ],
+    [
+      ".github/workflows/core-tests.yml",
+      "python -m pip --no-cache-dir install --require-hashes --only-binary=:all: -r Scripts/Dependencies/runtime.lock"
+    ],
+    [
+      ".github/workflows/core-tests.yml",
+      "python -m pip install --no-deps --no-build-isolation -e ."
+    ],
+    [
+      ".github/workflows/core-tests.yml",
+      "python -m pip install --no-deps --no-build-isolation -e ."
+    ],
+    [
+      ".github/workflows/core-tests.yml",
+      "python -m pip install --no-deps --no-build-isolation -e ."
+    ],
+    [
+      ".github/workflows/core-tests.yml",
       "python -m pip install --no-deps --no-build-isolation -e ."
     ],
     [
@@ -824,6 +848,10 @@
     [
       ".github/workflows/core-tests.yml",
       "runs-on: windows-latest"
+    ],
+    [
+      ".github/workflows/core-tests.yml",
+      "swift Scripts/Dependencies/fetch-runtime.swift \"$url\" \"$folder/python.tar.gz\""
     ],
     [
       ".github/workflows/core-tests.yml",

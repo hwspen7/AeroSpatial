@@ -26,6 +26,20 @@ class OriginInventoryTests(unittest.TestCase):
         spec.loader.exec_module(gate)
         return gate, gate.load_manifest(ROOT)
 
+    def test_workflow_inputs_include_hash_only_install_and_toolchain_fetch(self):
+        gate, _ = self.load()
+        commands = [
+            "python -m pip --no-cache-dir install --require-hashes -r runtime.lock",
+            'swift Scripts/Dependencies/fetch-runtime.swift "$url" "$archive"',
+        ]
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            relative = ".github/workflows/test.yml"
+            file = root / relative
+            file.parent.mkdir(parents=True)
+            file.write_text("\n".join(commands), encoding="utf-8")
+            self.assertEqual(gate.sources(root, [relative]), [[relative, item] for item in sorted(commands)])
+
     def test_release_floor_reads_dependency_arrays_without_treating_authors_as_dependencies(self):
         gate, inventory = self.load()
         gate.tomllib = None
