@@ -522,6 +522,12 @@
       "sha256": "9bd2599b498aa92f5b783e0a1c572c918402c87a84befc4aacf1d826f461c29d",
       "source": "Fixtures/algorithms.json"
     },
+    "Fixtures/export-schema.jsonl": {
+      "license": "MIT",
+      "redistribution": "repository-only",
+      "sha256": "3df4b7dde076113e45496269f1db5e5ecfff2aa14d18594891dafa0ab5c4a2ca",
+      "source": "Fixtures/export-schema.jsonl"
+    },
     "Fixtures/field-track-evidence-template.json": {
       "license": "MIT",
       "redistribution": "repository-only",
