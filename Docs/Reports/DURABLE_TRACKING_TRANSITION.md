@@ -46,6 +46,6 @@ returns to the new segment's local frame. The physical acquisition and
 measurement system still needs acceptance using an actual instrument.
 
 ```sh
-PYTHONPATH=. OPENBLAS_NUM_THREADS=1 python -m unittest \
-  ToolkitTests.Storage.test_durable_tracking_transition -v
+PYTHONPATH=. OPENBLAS_NUM_THREADS=1 python -m aerospatial_tools.Validation.audit_gate strict-tests --expected-count 3 \
+  ToolkitTests.Integration.test_durable_tracking_transition
 ```

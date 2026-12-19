@@ -119,5 +119,5 @@ Run the same worker with a deterministic exposure/delivery jitter source and
 real RGB-D and stereo tracking:
 
 ```sh
-PYTHONPATH=. OPENBLAS_NUM_THREADS=1 python -m unittest ToolkitTests.Integration.test_production_capture_sync -v
+PYTHONPATH=. OPENBLAS_NUM_THREADS=1 python -m aerospatial_tools.Validation.audit_gate strict-tests --expected-count 7 ToolkitTests.Integration.test_production_capture_sync
 ```

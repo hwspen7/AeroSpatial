@@ -37,8 +37,8 @@ target frame. Failures before commit preserve both original sessions.
 Verify the dependency-installed implementation with:
 
 ```sh
-PYTHONPATH=. OPENBLAS_NUM_THREADS=1 python -m unittest \
-  ToolkitTests.Storage.test_online_relocalization_and_merge -v
+PYTHONPATH=. OPENBLAS_NUM_THREADS=1 python -m aerospatial_tools.Validation.audit_gate strict-tests --expected-count 13 \
+  ToolkitTests.Storage.test_online_relocalization_and_merge
 ```
 
 ## Reusing a map with another calibrated sensor

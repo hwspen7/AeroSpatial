@@ -29,16 +29,7 @@ export AEROSPATIAL_WIRE_PROBE="$PWD/build-native/aerospatial-wire-probe"
 export AEROSPATIAL_QOS_PROBE="$PWD/build-native/aerospatial-qos-probe"
 # This is software parity. No physical accelerator qualification is implied.
 export NUMBA_ENABLE_CUDASIM="${NUMBA_ENABLE_CUDASIM:-1}"
-python3 - <<'PYTEST'
-import sys
-import unittest
-
-tests = unittest.defaultTestLoader.discover("ToolkitTests")
-result = unittest.TextTestRunner(verbosity=2).run(tests)
-if result.skipped:
-    print(f"Required regression skipped {len(result.skipped)} tests", file=sys.stderr)
-raise SystemExit(0 if result.wasSuccessful() and not result.skipped else 1)
-PYTEST
+python3 Scripts/Validation/run-regression-suite.py all
 python3 -m aerospatial_tools validate Fixtures/session.jsonl
 python3 -m aerospatial_tools validate "$SCENARIO"
 python3 -m aerospatial_tools audit "$SCENARIO"

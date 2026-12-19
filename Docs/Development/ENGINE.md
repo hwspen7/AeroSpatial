@@ -178,7 +178,7 @@ Voxel aggregation, registration, meshing and graph optimization use the CPU.
 The following commands require physical CUDA execution and reject simulation.
 
 ```sh
-AEROSPATIAL_TEST_CUDA=1 python -m unittest ToolkitTests.Spatial.test_surface.CudaParity -v
+AEROSPATIAL_TEST_CUDA=1 python -m aerospatial_tools.Validation.audit_gate strict-tests --expected-count 1 ToolkitTests.Spatial.test_surface.CudaParity
 python -m aerospatial_tools.geometry_bench --backend cuda --repeats 100
 ```
 
