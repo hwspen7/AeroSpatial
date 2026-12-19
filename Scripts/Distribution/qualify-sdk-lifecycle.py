@@ -19,7 +19,10 @@ def require(value,message):
 
 def gate(old,new,probe,old_pins,new_pins):
     with tempfile.TemporaryDirectory(prefix="sdk-lifecycle-") as tmp:
-        sandbox=Path(tmp)
+        # Darwin exposes its temporary root through /var -> /private/var.
+        # The installed SDK probe returns an absolute canonical library path.
+        # Compare against the same filesystem identity before enforcing containment.
+        sandbox=Path(tmp).resolve(strict=True)
         root=sandbox/"managed sdk"
         outside=sandbox/"application-data"
         outside.mkdir()
