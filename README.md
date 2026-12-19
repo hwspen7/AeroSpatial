@@ -30,6 +30,9 @@ The C++ runtime provides the native bus, synchronization, and numerical
 primitives behind a C interface. Swift provides the iOS reference app and
 device adapters. The Python toolkit provides visual reconstruction and
 replay, diagnostics, and mapping services. The
+[Linux visual SDK companion](Docs/VisualSDK/README.md) exposes online poses
+and maps to C applications without a system Python installation. The separate
+worker bundles its runtime; the native SDK interface stays compatible. The
 [platform capability boundary](Docs/Platform/PLATFORM_BOUNDARY.md) lists
 what each input can establish and what requires independent evidence.
 

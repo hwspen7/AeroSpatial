@@ -1,5 +1,6 @@
 """Score one executable acceptance of the exact Linux visual SDK archive."""
 from contextlib import ExitStack
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -33,15 +34,24 @@ def installed(root):
             qualification = subprocess.run(program, cwd=root, capture_output=True,
                                            text=True, timeout=90, check=False)
             sys.stderr.write(qualification.stderr)
-            report = json.loads(qualification.stdout.strip().splitlines()[-1])
-            if (not isinstance(report, dict) or qualification.returncode != 0
+            if qualification.returncode != 0:
+                raise ValueError(qualification.stderr.strip() or
+                                 f"installed visual SDK rejected with exit {qualification.returncode}")
+            report = json.loads(qualification.stdout)
+            if (not isinstance(report, dict)
                     or report.get("passed") is not True or report.get("source") != revision
                     or report.get("no_system_python") is not True
                     or report.get("isolation") != "networkless-empty-chroot"):
                 raise ValueError("visual SDK package could not establish the exact-source acceptance")
             if not re.fullmatch(r"[0-9a-f]{64}", str(report.get("archive_sha256", ""))):
                 raise ValueError("visual SDK package receipt is missing its content digest")
-    except (OSError, ValueError, subprocess.SubprocessError, IndexError) as error:
+            with archive.open("rb") as payload:
+                digest = sha256()
+                for block in iter(lambda: payload.read(1 << 20), b""):
+                    digest.update(block)
+                if digest.hexdigest() != report["archive_sha256"]:
+                    raise ValueError("visual SDK archive changed after the isolated runtime check")
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
         failure = str(error)
     if not isinstance(report, dict):
         report = {}
