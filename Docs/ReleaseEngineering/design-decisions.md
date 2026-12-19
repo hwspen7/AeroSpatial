@@ -772,3 +772,29 @@ so the measurement parent does not retain the archive/reference readers.
 Reopening also compares the endpoint error of the estimated pose axes
 applied to three one-metre basis vectors against the same known-geometry
 position tolerance.
+
+## Passive pose and map interchange
+
+A pose consumer needs distinct time semantics and a validated uncertainty,
+rather than treating callback time as exposure time or a yaw as full
+attitude. A mapping consumer needs a snapshot that identifies the exact map
+frame and revision. Changing existing camera and SDK records would break
+clients and force new metadata onto legacy paths. Streaming unstructured
+quality and cached state would be easy to add but would allow stale or
+corrupt poses through, make cross-language clock fields ambiguous, and let
+the output buffer grow without limit. Use an opt-in bounded SDK session
+over the existing passive engine and a separate canonical map interchange
+format over one durable snapshot. Clients may read one record or drain a
+bounded queue; observations do not commit under backpressure. Distinguish
+fused estimate time, modeled per-channel telemetry time, frame arrival,
+and publication explicitly. Delegate no confidence or attitude values to
+the exporter that were not produced by the engine. Explicit live host
+clock injection also makes exact replay deterministic without claiming
+hardware exposure. Maps use JSON with named metric coordinates and
+rotation vectors; a declared rigid ENU alignment projects all positions
+and orientations consistently from the same map generation. Export is an
+atomic create without overwrite, and read, capacity, timing and integrity
+checks fail closed. The cost is keeping the old API and two explicit,
+validated interchange shapes. Exercise real accepted observations, stale
+and disconnect paths, deadline and resource limits, corruption, and a
+durable map projected through a known rigid control.

@@ -1,0 +1,69 @@
+"""Real durable maps cross a bounded, version-independent export boundary."""
+
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+import numpy as np
+
+from aerospatial_tools.Mapping.map_exchange import (
+    export_metric_map, load_metric_map, map_snapshot_record,
+)
+from aerospatial_tools.Tracking.global_loop import GlobalLoopMap, LoopFrame
+
+
+class MapExchangeTests(unittest.TestCase):
+    def test_real_snapshot_roundtrip_and_optional_site_alignment(self):
+        with TemporaryDirectory() as d, GlobalLoopMap(Path(d, "map.db"), "rig") as store:
+            store.append(LoopFrame("camera", 1, {"sample": (1, 2, 3)}), epoch=0, expected_revision=0)
+            site = np.array([[0., -1., 0., 4.], [1., 0., 0., 5.], [0., 0., 1., 6.], [0., 0., 0., 1.]])
+            target = Path(d, "map.json")
+            record = export_metric_map(store, target, frame_id="survey-enu", source_frame_id="camera-map", site_from_map=site)
+            self.assertEqual(record, load_metric_map(target))
+            self.assertEqual(record["revision"], "1")
+            self.assertEqual(record["coordinates"]["kind"], "site-enu")
+            self.assertEqual(record["landmarks"]["sample"], [2., 6., 9.])
+            self.assertEqual(record["trajectory"]["camera"]["position_m"], [4., 5., 6.])
+            self.assertAlmostEqual(record["trajectory"]["camera"]["rotation_vector_rad"][2], np.pi / 2)
+            self.assertEqual(record, map_snapshot_record(store, frame_id="survey-enu", source_frame_id="camera-map", site_from_map=site))
+            self.assertEqual(store.snapshot()["landmarks"]["sample"], (1., 2., 3.))
+
+    def test_expired_damaged_duplicate_and_overwrite_fail_closed(self):
+        with TemporaryDirectory() as d, GlobalLoopMap(Path(d, "map.db"), "rig") as store:
+            store.append(LoopFrame("camera", 1, {}), epoch=0, expected_revision=0)
+            target = Path(d, "map.json")
+            with self.assertRaises(TimeoutError):
+                export_metric_map(store, target, frame_id="local", deadline_ns=0)
+            self.assertFalse(target.exists())
+            export_metric_map(store, target, frame_id="local")
+            original = target.read_bytes()
+            with self.assertRaises(FileExistsError):
+                export_metric_map(store, target, frame_id="local")
+            self.assertEqual(target.read_bytes(), original)
+            target.write_bytes(original.replace(b'"revision":"1"', b'"revision":"2"'))
+            with self.assertRaises(ValueError):
+                load_metric_map(target)
+            target.write_bytes(b'{"payload":{},"payload":{},"sha256":"damaged"}')
+            with self.assertRaises(ValueError):
+                load_metric_map(target)
+
+    def test_invalid_transform_or_corrupt_store_cannot_export(self):
+        with TemporaryDirectory() as d, GlobalLoopMap(Path(d, "map.db"), "rig") as store:
+            target = Path(d, "map.json")
+            scaled = np.diag([2., 2., 2., 1.])
+            with self.assertRaises(ValueError):
+                export_metric_map(store, target, frame_id="survey", source_frame_id="map", site_from_map=scaled)
+            store.db.execute("UPDATE loop_graph_state SET digest='damaged'")
+            with self.assertRaises(ValueError):
+                export_metric_map(store, target, frame_id="survey")
+            self.assertFalse(target.exists())
+
+    def test_over_budget_file_is_refused_before_parsing(self):
+        from aerospatial_tools.Mapping.map_exchange import MAX_MAP_BYTES
+        with TemporaryDirectory() as d:
+            target = Path(d, "oversize.json")
+            with target.open("wb") as stream:
+                stream.truncate(MAX_MAP_BYTES + 1)
+            with self.assertRaisesRegex(ValueError, "byte budget"):
+                load_metric_map(target)
