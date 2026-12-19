@@ -377,3 +377,122 @@ The [OpenCV calibrated geometry reference](https://docs.opencv.org/4.x/d9/d0c/gr
 defines the essential-matrix conventions; translation from essential
 geometry remains unitless. A registered ground constraint is an independent
 metric admission path with its own limits below, not a waiver of uncertainty.
+
+## Ground-plane metric motion
+
+The estimator is a gated camera-center displacement measurement above a
+certified static horizontal plane. Rectified pinhole geometry follows the
+[OpenCV projection model](https://docs.opencv.org/4.x/d9/d0c/group__calib3d.html).
+For ray \(r=RK^{-1}[u,v,1]^T\), the horizontal offset from the camera is
+\(-h r_{xy}/r_z\), where \(h\) is positive height above that plane. Differences
+of offsets estimate horizontal motion; the independently measured height
+difference supplies vertical motion.
+
+- Require an optical axis within 30 degrees of down and each accepted ray
+  within 45 degrees of down. This limits the tangent gain to two per radian
+  and height-to-horizontal error gain to one. Exclude rays closer to the
+  horizon rather than amplify their error.
+- Require 24 tracks and 75 percent consensus, justified by a six-tracks-per-
+  quadrant minimum synthetic support budget and a requirement to tolerate
+  up to one quarter foreground or corrupted tracks. Require consensus in
+  all four quadrants of both camera-normalized images and a span of at least
+  0.30 normalized units (about 17 degrees) on both axes. Track budget is
+  4,096, bounding each temporary numeric buffer by 128 KiB.
+- Require 3 undistorted pixel-equivalents of rotation-compensated mismatch
+  from both views, and exceed twice the admitted attitude/pixel noise
+  envelope. A one-pixel tracking budget per image implies a two-pixel
+  bounded pair contribution; an additional one pixel separates near-zero
+  motion from that contribution. Reject motion whose horizontal baseline
+  is within the propagated error envelope. A ceiling of 0.1 degree for
+  per-frame attitude error limits angular error to under one pixel at a
+  focal length of 500 pixels. The explicit bound must include mount,
+  calibration and timestamp effects.
+- Limit each three-sigma height uncertainty to five percent of the
+  measurement; scale is linear in height, so this limits its fractional
+  contribution on a single observation. Height evidence is valid within
+  0.020 s of its video observation, less than half the interval at the
+  20 Hz reference cadence; callers must already include any residual timing
+  uncertainty in the declared height and attitude bounds. Frame pairs are
+  limited to 1 s so unsupported temporal gaps are not bridged.
+- Use the sum of both endpoint horizontal error envelopes, each combining
+  height uncertainty and the maximum tangent gain applied to pixel and
+  angular uncertainty. Use the sum of the three-sigma height uncertainties
+  on the vertical axis; do not assume independence or divide shared errors
+  by the number of tracks. Do not claim a physical bound when the input
+  camera, tracking, plane, pose or timestamp assumptions are unverified.
+- The synthetic qualification uses 1,000 px focal length, a 120 m height,
+  a 1.2 m baseline and a 0.05 degree attitude bound; geometry predicts
+  approximately 10 px of lateral motion before rotation and camera-model
+  perturbations. Require less than 0.15 m horizontal error (one projected
+  reference-image pixel at 120 m plus 0.03 m) and exact vertical displacement
+  for exact heights. At the same height, 0.15 m of motion yields only 1.25 px
+  and must never authorize meter output.
+
+## Rolling-shutter observation budget
+
+Use a configured first-to-last exposure-center duration divided by image
+height minus one; do not infer it from frame cadence. [Oth et al., rolling-shutter
+camera calibration](https://openaccess.thecvf.com/content_cvpr_2013/papers/Oth_Rolling_Shutter_Camera_2013_CVPR_paper.pdf)
+derive this line-delay model. No readout time, scan direction, timestamp
+error, pose interpolation error, angular speed, translation speed, scene
+depth, or sample cadence defaults to a value for any device.
+
+One independent synthetic fixture uses 720 rows, 600 px focal length,
+20 ms end-to-end readout, 100 Hz camera orientation and a rotation of 2
+rad/s. The chosen scan is shorter than a 30 Hz frame period; the resulting
+edge shift is approximately 12 px in the small-angle limit. Require at least
+3 px uncorrected RMS to establish fixture excitation and at most 0.05 px
+corrected RMS, below one tenth of a pixel and comfortably above floating-point
+and synthetic fixed-point iteration error. The fixture compares independently
+projected static scene points; a separate injected translating scene must
+remain inside the reported worst-point error bound.
+
+For a unit compensated ray `r`, let `delta` be the sum of the relative
+orientation angle error and translation displacement divided by the minimum
+distance along the observed ray. Bound the angle error by twice the sum of
+the certified absolute interpolation error and angular speed times the
+certified timestamp error; bound displacement by maximum speed times the
+absolute row offset plus twice that timestamp error. For `r.z > delta`,
+the pixel displacement is bounded by
+`norm(K[0:2,0:2],2) * (1 + norm(r.xy)/r.z) * delta / (r.z-delta)`.
+This follows by directly subtracting the two perspective divisions and
+applying the triangle inequality; otherwise the projection is unbounded.
+Require the upper bound to be no greater than the configured pixel budget.
+For integration, the existing 1.5 px reprojection gate allows a 0.5 px
+per-frame allocation, leaving at least 0.5 px of a two-image budget for
+other residuals. Inputs outside the bracket/age envelopes are graded,
+not extrapolated.
+
+Resource limits reuse the visual feature frontend's 5,000 upper feature
+budget and the existing consumer histories' 160-sample bounded workspace.
+No production age or bracket duration is invented: both are configured
+from the source cadence and measured freshness, respectively.
+
+## Passive aerial video replay acceptance
+
+The reproducible scene uses a 640 by 360 pinhole sensor with focal lengths of
+420 pixels and a 20 Hz acquisition clock. Four libx264 modes cross 150 and
+600 kbit/s targets with fixed keyframe intervals of 5 and 20 frames. These
+span roughly one quarter to one second of prediction and a fourfold bitrate
+budget. Actual measured bitrate and keyframe indices are reported; the target
+does not assert a realized bitrate. Compression is verified by stream probing
+and decoding, not by a pixel-noise approximation. Delivery is modeled as
+80 ms plus deterministic bounded 12 ms jitter. Since the 50 ms nominal frame
+period exceeds the 24 ms peak-to-peak jitter, receipt order is preserved.
+
+Use an independent analytic position and attitude for every frame. For normal
+compression, lighting change and moving foreground, at least 75% of successive
+pairs must yield a valid geometric estimate: one short disruption in four is
+the maximum continuity budget. For rapid motion the baseline is 50% because
+one rejected pair may be isolated by a reliable pair; for sparse texture it is
+25% while requiring a reason on every rejection, because lower observability
+is expected and recovery must still occur. These are synthetic qualification
+requirements, not estimates of field-device performance. Position error is
+the unit-baseline relative displacement chord, with median at most 0.52 and
+95th percentile at most 1.00 (30 and 60 degrees of translation direction).
+This rejects reversed directions and avoids assigning a metre scale to
+monocular tracking. Attitude error is the geodesic rotation distance, at most
+3 degrees median and 6 degrees at the 95th percentile; the median limit
+corresponds to a roughly 22 pixel rotation displacement near the optical
+axis in this fixture. Rejected pairs are counted in coverage, never treated
+as zero-error pairs.

@@ -346,3 +346,84 @@ refusal, invalid calibration, low support and degraded geometry. Compare
 orientation and relative translation to an independent reference; provide
 separate survey-scale fixture errors in meters. Preserve raw stereo/IMU
 regressions and published cross-platform clean checks.
+
+## Ground-plane scale from independent height and orientation
+
+**Problem.** Downward monocular imagery can have weak parallax and a
+dominant plane. A flight callback's altitude alone does not identify the
+plane or certify height above it.
+
+**Alternatives.** Apply takeoff-relative altitude to monocular translation,
+or decompose a free homography and select its solution by reprojection
+error. The former can scale motion against an unrelated surface; the latter
+has a scale gauge and may admit multiple physically plausible solutions.
+Either can yield crisp but incorrect meter output.
+
+**Decision.** Accept a contemporaneous camera-center height pair for a
+named, explicitly certified static horizontal plane and calibrated,
+independent, bounded camera-to-world rotations. Intersect individual
+undistorted rays with that plane. Require coverage and agreement across
+both views, check rotation-compensated parallax and propagate bounded
+measurement uncertainty before returning a metric camera-center delta.
+Always keep a machine-readable relative or rejection reason without
+meter translation. The interface applies to generic passive cameras.
+
+**Tradeoff.** Favor rejecting motion over assigning false scale where
+height, camera alignment, a shared static plane or parallax is unverified.
+Plane agreement can reject inconsistent depth, but cannot discover datum
+truth: a moving planar foreground or another parallel plane can be
+indistinguishable from ground in two views. The upstream plane certification
+must establish that the matched scene is the reference surface.
+
+**Verification.** Project surveyed points from independently specified
+poses for known truth; include changing height and orientation, high
+altitude and short baseline, mixed ground points and off-plane points,
+concentrated tracks, unavailable or mismatched datum, invalid numerical
+input, stale height, resource exhaustion and deadlines.
+
+## Calibrated rolling-shutter observations
+
+**Question.** How should passive mapping consume scanline exposure
+geometry when precise camera exposure timestamps and per-feature depths
+may be absent?
+
+**Decision.** Use an additive sparse observation correction, supporting
+both scan directions. Bracket the entire timing-error-expanded readout
+in the current common-clock epoch using independently observed camera
+orientations with certified interpolation error. Rotate unprojected
+feature rays into the middle-of-readout camera and propagate an explicit
+worst-point perspective error bound for timestamp, attitude, and
+unmodeled translation. A host supplies validated camera-coordinate
+rotations, calibrated timing, motion envelopes, and a minimum static
+surface depth; callback receipt by itself is insufficient. Refuse
+correction and report its quality state when any input cannot support the
+declared pixel budget. No corrected metric constraint is issued by this
+standalone observation model.
+
+**Alternatives.** Dense optical-flow dewarping introduces texture,
+foreground motion, and interpolation dependencies in the decoder path.
+Joint continuous-time pose and depth estimation can model translation but
+needs a sufficiently informative scene, calibration, and more supporting
+observations than the consumer callback contract ensures. Treating all
+rows as simultaneous saves computation but introduces unaccounted reprojection
+bias. Sparse correction preserves feature identity and avoids dense copies
+while exposing cases that require one of those richer models.
+
+**Verification.** Independently render a row-scanned scene and report
+uncorrected and corrected RMS against ideal mid-readout projections in
+both scan directions. Verify the stated bound with injected translation,
+and force stale, missing, future, malformed, and disconnected observations,
+capacity exhaustion, and excessive residuals to reject atomically.
+
+### Independent test for nonplanar evidence
+
+The planar regression reproduced a model-selection error: one-pixel
+homography inlier counts can be smaller than essential inlier counts, as
+the homography predicts two pixel coordinates and the epipolar model
+constrains one. Retain the one-pixel fit tolerance. Compare essential
+inliers against **independent, separable** evidence: after refinement on
+the homography consensus, require the already declared ten percent
+independent support outside the existing two-pixel separability floor
+before preferring unconstrained translation. This preserves the original
+fit, support, and parallax tolerances without comparing unlike errors at
+their inlier count alone.
