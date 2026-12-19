@@ -63,17 +63,50 @@ p{font-size:12px;line-height:1.6}label{display:flex;align-items:center;gap:8px;m
 <ol id="live-history" aria-label="Device diagnostic timeline" style="max-height:12rem;overflow:auto"></ol>
 <button id="commit-check" type="button">Verify camera commit</button>
 <p id="commit-status" aria-live="polite">Not checked · Verifies storage, not live tracking accuracy.</p></div>
-<p id="error" role="alert"></p><p>Coordinates use the first sensor frame in meters. Replay shows the final landmark estimates from their first observation onward. Edits affect the exported copy only.</p></aside></main>
+<p id="error" role="alert"></p><p id="coordinate-frame">Coordinates use the first sensor frame in meters.</p><p>Replay shows the final landmark estimates from their first observation onward. Edits affect the exported copy only.</p></aside></main>
 <script>
 'use strict';
 const $=id=>document.getElementById(id), canvas=$('view'), ctx=canvas.getContext('2d');
 let scene, center, extent, selected, projected=[], yaw, pitch, zoom, timer, drag;
-let mapDigest=null,mapLoad=0,reviewData,reviewLoad=0,linked=false;
+let mapDigest=null,mapLoad=0,reviewData,reviewLoad=0,linked=false,hostScene=null;
 const vec=v=>Array.isArray(v)&&v.length===3&&v.every(x=>Number.isFinite(x)&&Math.abs(x)<=1e7);
 const stamp=v=>typeof v==='string'&&/^[1-9][0-9]{0,18}$/.test(v);
+const hostUnits=Object.freeze({m:1,cm:.01,mm:.001});
+const hostFrameId=s=>typeof s==='string'&&/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/.test(s);
+function hostCoordinates(c){
+  if(!c||Object.keys(c).sort().join(',')!=='rotation,source_frame,target_frame,translation_m,unit'||
+     !hostFrameId(c.source_frame)||!hostFrameId(c.target_frame)||c.source_frame===c.target_frame||
+     typeof c.unit!=='string'||!Object.hasOwn(hostUnits,c.unit))throw Error('Unknown unit or invalid host frame declaration.');
+  const r=c.rotation,t=c.translation_m,scale=hostUnits[c.unit],eps=1e-6;
+  const dot=(u,v)=>u.reduce((total,x,i)=>total+x*v[i],0);
+  if(!vec(t)||!Array.isArray(r)||r.length!==3||
+     !r.every(row=>Array.isArray(row)&&row.length===3&&row.every(x=>Number.isFinite(x)&&Math.abs(x)<=1+eps)))
+    throw Error('Invalid host rigid transform.');
+  for(let i=0;i<3;i++)for(let j=0;j<3;j++){
+    if(Math.abs(dot(r[i],r[j])-(i===j?1:0))>eps)throw Error('Host rotation must be orthonormal.');
+  }
+  const [a,b]=r,cross=[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+  if(Math.abs(dot(cross,r[2])-1)>eps)throw Error('Host transform must preserve handedness.');
+  return function position(xyz){
+    if(!vec(xyz))throw Error('Invalid host coordinates or capacity exceeded.');
+    const converted=r.map((row,i)=>t[i]+dot(row,xyz)*scale);
+    if(!vec(converted))throw Error('Converted host coordinates exceed capacity.');
+    return converted;
+  };
+}
 function load(data,name,digest=null){
-  if(data?.schema!==1||data.frame!=='first-sensor-meters'||!Array.isArray(data.points)||!Array.isArray(data.trajectory)||
+  if(data?.schema!==1||!['first-sensor-meters','host-coordinates'].includes(data.frame)||!Array.isArray(data.points)||!Array.isArray(data.trajectory)||
      !data.points.length||data.points.length>100000||!data.trajectory.length||data.trajectory.length>10000)throw Error('Unsupported map or capacity exceeded.');
+  const importSource=data.frame==='host-coordinates'?data:null;
+  if(importSource){
+    const position=hostCoordinates(data.coordinates),scale=hostUnits[data.coordinates.unit];
+    data={...data,frame:'first-sensor-meters',
+      points:data.points.map(p=>({...p,xyz:position(p?.xyz)})),
+      trajectory:data.trajectory.map(p=>{
+        if(!Number.isFinite(p?.rms)||p.rms<0)throw Error('Invalid trajectory residual.');
+        return {...p,xyz:position(p.xyz),rms:p.rms*scale};
+      })};
+  }
   const ids=new Set();
   for(const p of data.points){
     if(!vec(p.xyz)||!stamp(p.first)||!stamp(p.last)||BigInt(p.last)<BigInt(p.first)||!Number.isInteger(p.hits)||p.hits<1||
@@ -90,7 +123,10 @@ function load(data,name,digest=null){
   const lo=[Infinity,Infinity,Infinity],hi=lo.map(x=>-x);
   for(const item of [...data.points,...data.trajectory])item.xyz.forEach((v,i)=>{lo[i]=Math.min(lo[i],v);hi[i]=Math.max(hi[i],v)});
   center=lo.map((v,i)=>(hi[i]+v)/2); extent=Math.max(.01,...hi.map((v,i)=>v-lo[i]));
-  pause(); scene=data; mapDigest=digest; $('source').textContent=name; $('step').max=data.trajectory.length-1; $('step').value=$('step').max;
+  pause(); scene=data; hostScene=importSource; mapDigest=digest; $('source').textContent=name;
+  $('coordinate-frame').textContent=hostScene?
+    'Coordinates: '+hostScene.coordinates.source_frame+' ('+hostScene.coordinates.unit+') → '+hostScene.coordinates.target_frame+' (m).':
+    'Coordinates use the first sensor frame in meters.'; $('step').max=data.trajectory.length-1; $('step').value=$('step').max;
   $('error').textContent=''; choose(null); fit(); syncLink(); renderDeviceHistory();
 }
 function fit(){yaw=.48;pitch=.52;zoom=1;draw()}
@@ -163,7 +199,9 @@ $('file').onchange=async e=>{
   }catch(err){if(request===mapLoad)$('error').textContent=err.message}
 };
 $('save').onclick=()=>{
-  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(scene)],{type:'application/json'}));
+  const output=hostScene?{...hostScene,points:hostScene.points.map((p,i)=>
+    scene.points[i].label===undefined?p:{...p,label:scene.points[i].label})}:scene;
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(output)],{type:'application/json'}));
   a.download='scene.annotated.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
 };
 const reviewTime=v=>stamp(v)&&BigInt(v)<(1n<<63n);
@@ -209,6 +247,7 @@ function reviewReport(d){
 }
 function syncLink(){
   linked=Boolean(mapDigest&&reviewData?.mapDigest===mapDigest&&scene.synthetic!==true&&
+      (!hostScene||reviewData.frame===hostScene.coordinates.target_frame)&&
       reviewData.rows.length===scene.trajectory.length&&
       reviewData.rows.every((row,index)=>row.time===scene.trajectory[index].time));
   $('review-link').textContent=linked?'Linked · exact map export': 'Not linked · Import a review bound to the exact map export.';

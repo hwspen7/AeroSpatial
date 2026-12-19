@@ -460,6 +460,7 @@ jobs:
           AEROSPATIAL_SDK: ${{ github.workspace }}/build-studio-native/libaerospatial_sdk.so
         run: |
           PYTHONPATH=. python Studio/check.py
+          PYTHONPATH=. python -m aerospatial_tools.Validation.audit_gate studio-host-coordinate-import
           PYTHONPATH=. python Studio/graph_check.py
           PYTHONPATH=. python Studio/live_check.py -v
           PYTHONPATH=. python Studio/device_live_check.py -v
