@@ -98,7 +98,12 @@ jobs:
         with:
           python-version: '3.10'
       - name: Exercise release tools using the minimum Python minor
-        run: python -m unittest ToolkitTests.Packaging.test_release_python_floor -v
+        run: python -m aerospatial_tools.Validation.audit_gate documented-python-support
+      - name: Exercise the Ubuntu baseline system interpreter
+        if: runner.os == 'Linux'
+        run: |
+          /usr/bin/python3 --version
+          /usr/bin/python3 -m aerospatial_tools.Validation.audit_gate documented-python-support
       - name: Build SDK assets and test the exact release bundles
         env:
           GH_TOKEN: ${{ github.token }}
@@ -248,12 +253,16 @@ jobs:
           python -m aerospatial_tools.Validation.audit_gate software-and-data-manifest --evidence evidence \
             --legacy-revision "$BASELINE_REVISION" --current-revision "$CANDIDATE_REVISION" \
             | tee software-and-data-receipt.json
+          python -m aerospatial_tools.Validation.audit_gate distributed-language-matrix evidence \
+            --legacy-revision "$BASELINE_REVISION" --current-revision "$CANDIDATE_REVISION" \
+            | tee local-language-matrix-receipt.json
       - uses: actions/upload-artifact@v4
         with:
           name: sdk-target-support-${{ env.CANDIDATE_REVISION }}
           path: |
             target-support-receipt.json
             software-and-data-receipt.json
+            local-language-matrix-receipt.json
           if-no-files-found: error
 
   sign-evidence:
