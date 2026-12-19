@@ -2124,3 +2124,16 @@ The exact loss/retry probe still passed. Neither comparison changes
 the frozen gate or its full-coverage result. The separately qualified
 Medium capture remains the complete independent EuRoC benchmark;
 Easy's coded translation and strict revisit rows are unchanged.
+
+### Scoped acceptance for Easy
+
+| Acceptance scope | State | Evidence |
+| --- | ---: | --- |
+| Easy raw-Vicon verified interval | 1 | Original exposures 0–2894 all have independent optical matches and sealed estimates. Position RMSE 0.205953 m, attitude RMSE 3.430066 deg, relative position p95 0.046947 m, and relative attitude p95 1.165167 deg all satisfy the unchanged error limits. |
+| Easy original full-frontier independent coverage | 0 | Estimates exist for all 2,912 exposures. The final 17 lack independent Vicon measurements, and are not included in the interval claim. |
+
+The scoped pass records the owner's interpretation of the measured interval.
+It does not replace the frozen full-frontier contract, define a per-frame
+zero-error requirement, or change the separate strict revisit and coded
+translation results. Medium remains the EuRoC full-frontier acceptance
+benchmark with 1,710 independently scored exposures.
