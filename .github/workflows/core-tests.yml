@@ -35,6 +35,11 @@ jobs:
           PYTHON
       - name: Run the external portable-only Swift host
         run: python3 -m aerospatial_tools.Validation.audit_gate core-only-package
+      - name: Prove exact named Swift acceptance coverage
+        run: |
+          python3 -m aerospatial_tools.Validation.audit_gate strict-swift --expected-count 2 --filter CompactHeadTests
+          python3 -m aerospatial_tools.Validation.audit_gate strict-swift --expected-count 1 --filter StudioDeviceDiagnosticTests
+          python3 -m aerospatial_tools.Validation.audit_gate strict-swift --expected-count 2 --filter PassiveCaptureClockTests
       - name: Replay legacy fixture
         run: swift run aerospatial-replay Docs/sample-session.jsonl
       - name: Replay schema v1 fixture
@@ -249,7 +254,7 @@ jobs:
           AEROSPATIAL_SOAK_EVENTS: 150000
         run: |
           ./build-soak/aerospatial-soak 200000
-          ctest --test-dir build-soak --output-on-failure -R "native_(bus_soak|resource_governor)"
+          python3 -m aerospatial_tools.Validation.audit_gate strict-native --expected-count 2 --build-dir build-soak --filter "^native_(bus_soak|resource_governor)$"
 
   offline-vision-privacy:
     name: Offline vision and encrypted export
@@ -265,9 +270,9 @@ jobs:
         env:
           PYTHONPATH: .
         run: |
-          python -m unittest discover -s ToolkitTests -p 'test_video_vision.py' -v
-          python -m unittest discover -s ToolkitTests -p 'test_vault.py' -v
-          python -m unittest discover -s ToolkitTests -p 'test_worker.py' -v
+          python -m aerospatial_tools.Validation.audit_gate strict-tests --expected-count 3 ToolkitTests.Algorithms.test_video_vision
+          python -m aerospatial_tools.Validation.audit_gate strict-tests --expected-count 2 ToolkitTests.Data.test_vault
+          python -m aerospatial_tools.Validation.audit_gate strict-tests --expected-count 4 ToolkitTests.Runtime.test_worker
 
   spatial-estimation:
     name: Spatial geometry, optimization and reproducibility
@@ -324,67 +329,67 @@ jobs:
         env:
           PYTHONPATH: .
           OPENBLAS_NUM_THREADS: '1'
-        run: python -m unittest ToolkitTests.Spatial.test_camera_checkpoint -v
+        run: python -m aerospatial_tools.Validation.audit_gate strict-tests --expected-count 19 ToolkitTests.Spatial.test_camera_checkpoint
 
       - name: Test authenticated camera checkpoint storage and recovery
         env:
           PYTHONPATH: .
           OPENBLAS_NUM_THREADS: '1'
-        run: python -m unittest ToolkitTests.DeveloperContracts.test_checkpoint_crypto -v
+        run: python -m aerospatial_tools.Validation.audit_gate strict-tests --expected-count 6 ToolkitTests.DeveloperContracts.test_checkpoint_crypto
 
       - name: Test non-destructive camera session retention preview
         env:
           PYTHONPATH: .
           OPENBLAS_NUM_THREADS: '1'
-        run: python -m aerospatial_tools.Validation.audit_gate strict-tests ToolkitTests.DeveloperContracts.test_camera_retention
+        run: python -m aerospatial_tools.Validation.audit_gate strict-tests --expected-count 7 ToolkitTests.DeveloperContracts.test_camera_retention
 
       - name: Test rollback-safe camera checkpoint migration and offline backup recovery
         env:
           PYTHONPATH: .
           OPENBLAS_NUM_THREADS: '1'
-        run: python -m aerospatial_tools.Validation.audit_gate strict-tests ToolkitTests.Storage.test_camera_transfer
+        run: python -m aerospatial_tools.Validation.audit_gate strict-tests --expected-count 6 ToolkitTests.Storage.test_camera_transfer
 
       - name: Test actual resident-memory admission and reversible pressure handling
         env:
           PYTHONPATH: .
           OPENBLAS_NUM_THREADS: '1'
-        run: python -m aerospatial_tools.Validation.audit_gate strict-tests ToolkitTests.Storage.test_process_memory_budget
+        run: python -m aerospatial_tools.Validation.audit_gate strict-tests --expected-count 15 ToolkitTests.Storage.test_process_memory_budget
 
       - name: Test read-only RGB-D relocalization and reject false matches
         env:
           PYTHONPATH: .
           OPENBLAS_NUM_THREADS: '1'
-        run: python -m unittest ToolkitTests.Spatial.test_relocalization -v
+        run: python -m aerospatial_tools.Validation.audit_gate strict-tests --expected-count 9 ToolkitTests.Spatial.test_relocalization
 
       - name: Test submap catalog reopening and ambiguity rejection
         env:
           PYTHONPATH: .
           OPENBLAS_NUM_THREADS: '1'
-        run: python -m unittest ToolkitTests.DeveloperContracts.test_submap_catalog -v
+        run: python -m aerospatial_tools.Validation.audit_gate strict-tests --expected-count 9 ToolkitTests.DeveloperContracts.test_submap_catalog
 
       - name: Test read-only camera relocalization candidate handoff and invalidation
         env:
           PYTHONPATH: .
           OPENBLAS_NUM_THREADS: '1'
-        run: python -m unittest ToolkitTests.Storage.test_submap_handoff -v
+        run: python -m aerospatial_tools.Validation.audit_gate strict-tests --expected-count 10 ToolkitTests.Storage.test_submap_handoff
 
       - name: Test held-out cross-session metric alignment and rejection
         env:
           PYTHONPATH: .
           OPENBLAS_NUM_THREADS: '1'
-        run: python -m unittest ToolkitTests.DeveloperContracts.test_submap_alignment -v
+        run: python -m aerospatial_tools.Validation.audit_gate strict-tests --expected-count 11 ToolkitTests.DeveloperContracts.test_submap_alignment
 
       - name: Test atomic submap refresh and stationary-frame change preview
         env:
           PYTHONPATH: .
           OPENBLAS_NUM_THREADS: '1'
-        run: python -m unittest ToolkitTests.DeveloperContracts.test_submap_refresh -v
+        run: python -m aerospatial_tools.Validation.audit_gate strict-tests --expected-count 9 ToolkitTests.DeveloperContracts.test_submap_refresh
 
       - name: Test geometry dispatch and physical CUDA qualification exclusion
         env:
           PYTHONPATH: .
           OPENBLAS_NUM_THREADS: '1'
-        run: python -m unittest ToolkitTests.Storage.test_geometry_dispatch -v
+        run: python -m aerospatial_tools.Validation.audit_gate strict-tests --expected-count 9 ToolkitTests.Storage.test_geometry_dispatch
 
       - name: Check CUDA kernels with Numba simulator against CPU reference
         env:
@@ -394,7 +399,7 @@ jobs:
           # matching bindings and runtime, without requiring a GPU driver.
           python -m pip install -e '.[cuda]' 'cuda-bindings>=12.9,<13' 'nvidia-cuda-runtime-cu12>=12.9'
           export LD_LIBRARY_PATH="$(python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')/nvidia/cuda_runtime/lib:${LD_LIBRARY_PATH:-}"
-          python -m unittest ToolkitTests.Spatial.test_surface.CudaParity -v
+          python -m aerospatial_tools.Validation.audit_gate strict-tests --expected-count 1 ToolkitTests.Spatial.test_surface.CudaParity
 
   developer-contracts:
     name: Developer contracts and replay safety
@@ -571,22 +576,22 @@ jobs:
           PYTHONPATH: .
         run: |
           python -m pip install "psutil>=5.9"
-          python -m unittest ToolkitTests.Storage.test_process_memory_budget.ResidentMemoryTests.test_peak_policy_records_released_pages_on_host -v
+          python -m aerospatial_tools.Validation.audit_gate strict-tests --expected-count 1 ToolkitTests.Storage.test_process_memory_budget.ResidentMemoryTests.test_peak_policy_records_released_pages_on_host
 
       - name: Exercise confirmed checkpoint retirement and encrypted recovery
         env:
           PYTHONPATH: .
         run: |
           python -m pip install ".[mapping,privacy]"
-          python -m unittest ToolkitTests.Storage.test_camera_retirement -v
+          python -m aerospatial_tools.Validation.audit_gate strict-tests --expected-count 6 ToolkitTests.Storage.test_camera_retirement
       - name: Verify contained inference termination and real ONNX retry
         env:
           PYTHONPATH: .
-        run: python -m unittest ToolkitTests.Runtime.test_contained_inference_worker ToolkitTests.Integration.test_accelerator_scheduler -v
+        run: python -m aerospatial_tools.Validation.audit_gate strict-tests --expected-count 20 ToolkitTests.Runtime.test_contained_inference_worker ToolkitTests.Integration.test_accelerator_scheduler
       - name: Exercise passive evidence intake, witness review, and the six device kits
         env:
           PYTHONPATH: .
-        run: python -m unittest discover -s ToolkitTests/Devices -v
+        run: python -m aerospatial_tools.Validation.audit_gate strict-tests --expected-count 21 ToolkitTests.Devices.test_iphone_endurance_trace_set ToolkitTests.Devices.test_nvidia_memory_pressure ToolkitTests.Devices.test_passive_capture_intake ToolkitTests.Devices.test_physical_attestation ToolkitTests.Devices.test_physical_device_kit
       - name: Verify a disposable workload hits the kernel memory cap
         if: >-
           matrix.runner == 'ubuntu-latest' &&

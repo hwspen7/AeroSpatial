@@ -41,19 +41,19 @@ SUITES = {
     ),
 }
 
+EXPECTED_FOCUSED_COUNTS = {'spatial': 63, 'developer': 100, 'integration': 15}
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("suite", choices=("all", *SUITES))
     args = parser.parse_args()
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-    loader = unittest.defaultTestLoader
+    from aerospatial_tools.Validation.audit_gate import run_required_suite
+
+    loader = unittest.TestLoader()
     tests = loader.discover("ToolkitTests") if args.suite == "all" else loader.loadTestsFromNames(SUITES[args.suite])
-    count = tests.countTestCases()
-    result = unittest.TextTestRunner(verbosity=2).run(tests)
-    if result.skipped:
-        print(f"Required regression skipped {len(result.skipped)} tests", file=sys.stderr)
-    return 0 if count and result.wasSuccessful() and not result.skipped else 1
+    return run_required_suite(tests, expected_count=EXPECTED_FOCUSED_COUNTS.get(args.suite))
 
 
 if __name__ == "__main__":

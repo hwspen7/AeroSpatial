@@ -68,11 +68,11 @@ authority. Non-Linux hard enforcement, NPU driver memory and actual device
 cap qualification require separate evidence.
 
 ```sh
-PYTHONPATH=. OPENBLAS_NUM_THREADS=1 python -m unittest \
+PYTHONPATH=. OPENBLAS_NUM_THREADS=1 python -m aerospatial_tools.Validation.audit_gate strict-tests --expected-count 42 \
   ToolkitTests.Storage.test_unified_resource_budget \
   ToolkitTests.Storage.test_process_memory_budget \
   ToolkitTests.Storage.test_geometry_dispatch \
-  ToolkitTests.Integration.test_accelerator_scheduler -v
+  ToolkitTests.Integration.test_accelerator_scheduler
 ```
 
 ## Linux jobs managed by an external allocator
@@ -179,7 +179,7 @@ and the [kernel DMEM controller](https://docs.kernel.org/admin-guide/cgroup-v2.h
 For an operator-provisioned physical test worker, set
 `AEROSPATIAL_TEST_DMEM_GROUP`, `AEROSPATIAL_TEST_DMEM_UUID` and
 `AEROSPATIAL_TEST_DMEM_CAP_BYTES` to the actual policy and run
-`python -m unittest ToolkitTests.Algorithms.test_device_memory_domain -v`.
+`python -m aerospatial_tools.Validation.audit_gate strict-tests --expected-count 4 ToolkitTests.Algorithms.test_device_memory_domain`.
 That mode verifies authoritative reads and exercises a real below-limit
 CUDA transform. Separately retain real CUDA allocation refusal under
 controlled physical pressure before claiming hardware qualification. An

@@ -64,6 +64,6 @@ cannot attest the raw timing instrument or physical device. Run the same
 deterministic gate without hardware using:
 
 ```sh
-swift test --filter PassiveCaptureClockTests
-PYTHONPATH=. python -m unittest ToolkitTests.Integration.test_phone_capture_bridge -v
+audit-gate strict-swift --expected-count 2 --filter PassiveCaptureClockTests
+PYTHONPATH=. python -m aerospatial_tools.Validation.audit_gate strict-tests --expected-count 2 ToolkitTests.Runtime.test_phone_capture_bridge
 ```

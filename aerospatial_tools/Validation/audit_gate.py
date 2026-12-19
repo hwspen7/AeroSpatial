@@ -47,6 +47,24 @@ _CONTRACTS = {
     "studio-session-rotation": ("ToolkitTests.Integration.test_studio_live_device",),
     "focused-test-enforcement": ("ToolkitTests.Transport.test_audit_gate",),
 }
+_CONTRACT_EXPECTED = {
+    'host-data-policy': 3,
+    'regional-policy': 4,
+    'studio-external-source': 5,
+    'cross-rig-map': 5,
+    'scheduler-wall-deadline': 24,
+    'sensor-mode-matrix': 8,
+    'sequence-truth-method': 20,
+    'exposure-clock-contract': 20,
+    'map-revision-rollback': 13,
+    'documented-python-support': 2,
+    'imu-clock-contract': 2,
+    'tracking-recovery': 8,
+    'external-host': 1,
+    'studio-diagnostic-history': 4,
+    'studio-session-rotation': 5,
+    'focused-test-enforcement': 8,
+}
 _TIMING_NATIVE_CASES = {
     "reconnect-clock-generation": ("native_temporal_join", "native_temporal_join_reconnect"),
     "temporal-reordering": ("native_temporal_reordering",),
@@ -59,7 +77,13 @@ def _test_contract(names, *, expected_count=None):
     with contextlib.redirect_stdout(sys.stderr):
         loader = unittest.TestLoader()
         suite = loader.loadTestsFromNames(names)
-        count = suite.countTestCases()
+    return run_required_suite(suite, expected_count=expected_count)
+
+
+def run_required_suite(suite, *, expected_count=None):
+    """Report actual execution and fail closed for any unmet coverage."""
+    count = suite.countTestCases()
+    with contextlib.redirect_stdout(sys.stderr):
         result = unittest.TextTestRunner(stream=sys.stderr, verbosity=2).run(suite)
     expected = count if expected_count is None else expected_count
     accepted = bool(
@@ -72,6 +96,44 @@ def _test_contract(names, *, expected_count=None):
         expected_failures=len(result.expectedFailures),
     ), sort_keys=True))
     return 0 if accepted else 1
+
+
+_XCTEST_COUNT = re.compile(r"Executed (\d+) tests?, with (?:(\d+) tests? skipped and )?(\d+) failures")
+_CTEST_COUNT = re.compile(r"100% tests passed(?:, 0 tests failed)? out of (\d+)")
+
+
+def _focused_tool(args):
+    if args.expected_count < 1:
+        raise ValueError("expected test count must be positive")
+    if args.command == "strict-swift":
+        command = ["swift", "test", "--filter", args.filter]
+        output_pattern = _XCTEST_COUNT
+    else:
+        command = ["ctest", "--test-dir", str(args.build_dir), "--output-on-failure", "-R", args.filter]
+        if args.config:
+            command.extend(("-C", args.config))
+        if args.repeat:
+            command.extend(("--repeat", args.repeat))
+        output_pattern = _CTEST_COUNT
+    try:
+        result = subprocess.run(command, text=True, capture_output=True, timeout=360)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        print(json.dumps(dict(passed=False, expected=args.expected_count, failure=str(error)), sort_keys=True))
+        return 1
+    output = result.stdout + result.stderr
+    sys.stderr.write(output)
+    matches = output_pattern.findall(output)
+    if args.command == "strict-swift":
+        total = max((int(case[0]) for case in matches), default=0)
+        clean = all(not int(case[1] or 0) and not int(case[2]) for case in matches)
+        clean &= re.search(r"Test Case [^\n]+ skipped", output) is None
+    else:
+        total = int(matches[-1]) if matches else 0
+        clean = re.search(r"(?:\*\*\*Skipped|\(Not Run\)|No tests were found)", output, re.I) is None
+    passed = bool(result.returncode == 0 and clean and total == args.expected_count)
+    print(json.dumps(dict(passed=passed, expected=args.expected_count, run=total, skips_or_failures=not clean,
+                          runner_exit=result.returncode), sort_keys=True))
+    return 0 if passed else 1
 
 
 def _app_retention():
@@ -123,6 +185,14 @@ def main(argv=None):
     strict.add_argument("--expected-count", type=int)
     strict.add_argument("modules", nargs="+")
     commands.add_parser("safe-export-schema", help="Check the shared Swift and Python export fixture")
+    swift = commands.add_parser("strict-swift", help="Require an exact XCTest count and no skips")
+    native = commands.add_parser("strict-native", help="Require an exact CTest count and no skips")
+    for suite in (swift, native):
+        suite.add_argument("--expected-count", type=int, required=True)
+        suite.add_argument("--filter", required=True)
+    native.add_argument("--build-dir", type=Path, required=True)
+    native.add_argument("--config")
+    native.add_argument("--repeat")
     clocks = commands.add_parser("host-clock-domains", help="Validate independent clocks in the native build")
     clocks.add_argument("--build-dir", type=Path, default=Path("build-native"))
     for name, cases in sorted(_TIMING_NATIVE_CASES.items()):
@@ -250,10 +320,16 @@ def main(argv=None):
         sys.stderr.write(result.stdout + result.stderr)
         combined = result.stdout + result.stderr
         if (result.returncode or "testSharedExportSchemaFixture" not in combined
-                or re.search(r"Executed [1-9]\d* tests?, with 0 failures", combined) is None):
+                or re.search(r"Executed 5 tests, with 0 failures", combined) is None
+                or re.search(r"(?:Test Case [^\n]+ skipped|[1-9]\d* tests? skipped)", combined)):
             parser.exit(1, "Swift export schema test did not pass\n")
         return _test_contract(("ToolkitTests.Governance.test_safe_export_schema",
-                               "ToolkitTests.Data.test_foundation"))
+                               "ToolkitTests.Data.test_foundation"), expected_count=7)
+    if args.command in ("strict-swift", "strict-native"):
+        try:
+            return _focused_tool(args)
+        except ValueError as error:
+            parser.error(str(error))
     if args.command == "strict-tests":
         if not all(_TEST_MODULE.fullmatch(name) for name in args.modules):
             parser.error("test names must be inside ToolkitTests")
@@ -411,7 +487,7 @@ def main(argv=None):
             parser.exit(1, f"Minimum macOS runtime check failed: {error}\n")
         print(json.dumps(dict(os_release=os_release, os_build=os_build, architecture="arm64", native=receipt, passed=True), sort_keys=True))
         return 0
-    return _test_contract(_CONTRACTS[args.command])
+    return _test_contract(_CONTRACTS[args.command], expected_count=_CONTRACT_EXPECTED[args.command])
 
 
 if __name__ == "__main__":

@@ -39,7 +39,7 @@ bounds; the original measured source stamp is never overwritten.
 ```sh
 python -m aerospatial_tools.camera_stream initial.npz inbox --checkpoint private/session.sqlite3 \
   --max-rss-mib 512 --ready-event
-python -m unittest ToolkitTests.Storage.test_process_memory_budget -v
+python -m aerospatial_tools.Validation.audit_gate strict-tests --expected-count 15 ToolkitTests.Storage.test_process_memory_budget
 ```
 
 The Python guard measures **current process resident bytes**, including

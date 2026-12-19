@@ -31,9 +31,9 @@ Run the source inventory check from the repository root:
 
 ```sh
 python Scripts/Distribution/check-software-and-data-manifest.py
-python -m unittest ToolkitTests.Provenance.test_software_and_data_manifest -v
+python -m aerospatial_tools.Validation.audit_gate strict-tests --expected-count 6 ToolkitTests.Provenance.test_software_and_data_manifest
 # The Linux job also requires actual GCC and readelf:
-python -m unittest ToolkitTests.Provenance.software_origin_elf_probe -v
+python -m aerospatial_tools.Validation.audit_gate strict-tests --expected-count 1 ToolkitTests.Provenance.software_origin_elf_probe
 ```
 
 A source-only report intentionally has an empty `binary_evidence` array. In each

@@ -31,9 +31,9 @@ proof of physical capture or of clock calibration.
 Run the actual console-format transport and Chromium acceptance:
 
 ```sh
-PYTHONPATH=. python -m unittest ToolkitTests.Integration.test_studio_live_device -v
+PYTHONPATH=. python -m aerospatial_tools.Validation.audit_gate strict-tests --expected-count 5 ToolkitTests.Integration.test_studio_live_device
 PYTHONPATH=. python Studio/device_live_check.py -v
-swift test --filter StudioDeviceDiagnosticTests
+audit-gate strict-swift --expected-count 1 --filter StudioDeviceDiagnosticTests
 ```
 
 ## Trusted session rotation for a continuously running viewer
