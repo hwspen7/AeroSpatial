@@ -2,7 +2,7 @@ import unittest
 
 import numpy as np
 
-from aerospatial_tools.VisualQualification.public_revisit import sample_frontier, score_references
+from aerospatial_tools.VisualQualification.public_revisit import observation_frontier, sample_frontier, score_references
 
 
 class PublicRevisitRelevanceTests(unittest.TestCase):
@@ -10,6 +10,13 @@ class PublicRevisitRelevanceTests(unittest.TestCase):
         stamps = np.arange(45, dtype=np.int64) * 50_000_000
         self.assertEqual(sample_frontier(stamps).tolist(), [0, 20, 40])
         self.assertEqual(sample_frontier(np.delete(stamps, 20)).tolist(), [0, 39])
+        visits = observation_frontier(stamps, sample_frontier(stamps), splice=True)
+        self.assertEqual([v[0] for v in visits], [0, 20, 40, 0, 20, 40])
+        self.assertEqual([v[1] for v in visits], [0, 20, 40, 45, 65, 85])
+        self.assertEqual([v[2] for v in visits],
+                         [0, 1_000_000_000, 2_000_000_000,
+                          22_200_000_000, 23_200_000_000, 24_200_000_000])
+        self.assertEqual([v[3] for v in visits], [False] * 3 + [True] * 3)
 
     def test_classify_after_estimation_availability_and_false_loops_separately(self):
         second = 1_000_000_000
