@@ -162,3 +162,37 @@ jobs:
           path: ${{ runner.temp }}/sdk-release-output
           if-no-files-found: error
           retention-days: 14
+
+  support-contract:
+    name: Verify packaged architecture support
+    if: ${{ inputs.old_tag == '' && inputs.new_tag == '' }}
+    needs: release-matrix
+    runs-on: ubuntu-22.04
+    timeout-minutes: 8
+    env:
+      BASELINE_REVISION: a0929f934da5e2a516437254f87556d68eeb62e2
+      CANDIDATE_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.CANDIDATE_REVISION }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: sdk-release-evidence-*
+          path: evidence
+      - name: Match runtime logs, native architecture, and exact archives
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m aerospatial_tools.Validation.audit_gate supported-targets evidence \
+            --legacy-revision "$BASELINE_REVISION" --current-revision "$CANDIDATE_REVISION" \
+            | tee target-support-receipt.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdk-target-support-${{ env.CANDIDATE_REVISION }}
+          path: target-support-receipt.json
+          if-no-files-found: error
