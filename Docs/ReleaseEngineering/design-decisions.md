@@ -704,3 +704,39 @@ identities, sample counts, and training/holdout residuals travel with the
 transform. Verify independently published ENU controls, datum mismatches,
 round trips at the dateline and high latitude, non-rigid or degenerate
 maps, and failure of conflicting holdouts without replacing the fit.
+
+## Device-neutral physical observations
+
+**Problem.** Instrumented hosts can measure a GNSS fix, atmospheric pressure,
+and independent magnetic bearing. Passing these into fused flight-controller
+fields discards reference frames, source-specific delays and cross covariance;
+a passive consumer camera has no obligation to produce these measurements.
+
+**Considered.** Converting raw input to display telemetry preserves UI
+compatibility but cannot improve estimation. Adding independent scalar updates
+for every reported component loses joint GNSS correlations. Requiring a
+second smoothing backend could preserve correlations but adds buffering,
+future-data dependencies, and incompatible publication semantics.
+
+**Decision.** Extend the existing causal kinematic estimator with additive
+typed physical observations, calibrated host-clock delays, an explicit local
+vertical pressure reference, a tilt-corrected magnetic bearing reference and
+a joint GNSS update. A consider filter carries the cross covariance of the
+pose with four fixed calibration nuisances: pressure reference, layer
+temperature, altitude datum and magnetic declination. It never re-estimates
+their means or counts a common reference error as repeatedly independent.
+The external pose shape is unchanged. GNSS lever arms and velocity
+coordinate conversion are host calibration responsibilities. Reject fused telemetry in a declared
+raw-input epoch unless the host establishes that its fused source is
+independent of the raw measurements. Existing clients which do not request
+raw inputs retain their original behavior. The DJI consumer SDK path does
+not supply raw GNSS, barometric pressure or magnetic heading. The core does
+not select or load a particular device adapter.
+
+**Verification.** Drive the existing estimator entry point with known moving
+states, independent correlated GNSS innovations, pressure calculated from a
+known local height, and magnetic bearings across north. Verify quantitative
+effects on posterior pose and covariance and exercise malformed, stale,
+reordered, disconnected, expired and over-capacity requests. Only a
+complete numerical update commits a candidate; a failed batch deadline
+does not advance its transaction.

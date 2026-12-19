@@ -797,15 +797,18 @@ the calibrated transport delay. No estimator assigns a device timestamp.
 
 Convert locally calibrated pressure using the hydrostatic ideal-gas equation
 \(z=z_0+(R_d T/g)\log(p_0/p)\). Use dry-air specific gas constant
-\(R_d=287.05\) J/(kg K) from the NOAA standard-atmosphere gas constant and
-molar mass and existing standard gravity \(g=9.80665\) m/s². The host declares
+\(R_d=287.05\) J/(kg K) from the [NOAA flux handbook](https://downloads.psl.noaa.gov/BLO/Air-Sea/wcrp_wgsf/flux_handbook/fluxhandbook_NOAA-TECH%20PSD-311v3.pdf)
+and existing standard gravity \(g=9.80665\) m/s². The host declares
 mean layer temperature, reference pressure, reference ENU height, and their
 uncertainties. First-order propagation includes pressure, reference pressure,
-temperature and datum uncertainty. This local model makes no assumption
+temperature and datum uncertainty. Per-sample pressure noise is independent;
+reference pressure, layer temperature and datum are static calibration
+uncertainties across the same enrollment. This local model makes no assumption
 about weather, sea level, or geopotential outside a calibrated layer.
 
 Magnetic observations report tilt-compensated clockwise bearing from magnetic
-north. Add east-positive declination to obtain true bearing, and convert to
+north. Add [east-positive declination](https://www.ncei.noaa.gov/products/magnetic-declination)
+to obtain true bearing, and convert to
 counterclockwise ENU yaw as \(\pi/2 - \text{bearing}\). The declared sensor and
 declination variances add when independent; delayed headings also retain
 process and declared turn-rate timing variance. Synthetic inputs invert

@@ -4,6 +4,7 @@ from itertools import islice
 import copy
 import math
 from numbers import Real
+from time import perf_counter_ns
 
 import numpy as np
 
@@ -104,10 +105,17 @@ class ConsumerFusion:
     """One source; the host enrolls the source epoch and local metric frame."""
 
     def __init__(self, time_ns, *, epoch, position_m=(0, 0, 0), velocity_mps=(0, 0, 0),
-                 heading_rad=0.0, model=None):
+                 heading_rad=0.0, model=None, raw_model=None):
         if not _clock(time_ns) or type(epoch) is not int or epoch < 0 or not _real(heading_rad):
             raise ValueError("invalid estimate clock or orientation")
         self.model = ObservationModel() if model is None else model
+        if raw_model is not None:
+            from .raw_measurements import RawObservationModel
+            if not isinstance(raw_model, RawObservationModel):
+                raise ValueError("expected calibrated physical observation model")
+        self._raw_model = raw_model
+        self._raw_order = {}
+        self._calibration_cross = None if raw_model is None else np.zeros((7, 4))
         if not isinstance(self.model, ObservationModel):
             raise ValueError("expected telemetry observation model")
         self._x = np.r_[_vector(position_m, 3), _vector(velocity_mps, 3), _wrap(heading_rad)]
@@ -126,6 +134,11 @@ class ConsumerFusion:
         """Return the active observation epoch for passive sensor admission."""
         return self._epoch
 
+    @property
+    def raw_model(self):
+        """The enrolled raw calibration; start a new estimator to replace it."""
+        return self._raw_model
+
     def _predict(self, at_ns):
         if not _clock(at_ns) or at_ns < self._time:
             raise ValueError("estimate clock regressed")
@@ -140,6 +153,13 @@ class ConsumerFusion:
             raise ValueError("nonfinite prediction")
         return x, p
 
+    def _predict_calibration_cross(self, at_ns):
+        if self._calibration_cross is None:
+            return None
+        cross = self._calibration_cross.copy()
+        cross[:3] += (at_ns - self._time)/SECOND * cross[3:6]
+        return cross
+
     def _pose(self, at_ns, x, p):
         bounded = self._last_good_receipt is not None and at_ns - self._last_good_receipt <= MAX_AGE_NS
         return ConsumerPose(at_ns, tuple(map(float, x[:3])), tuple(map(float, x[3:6])),
@@ -153,8 +173,10 @@ class ConsumerFusion:
         if type(epoch) is not int or epoch <= self._epoch:
             raise ValueError("new observation epoch required")
         self._x, self._p = self._predict(at_ns)
+        self._calibration_cross = self._predict_calibration_cross(at_ns)
         self._time, self._epoch, self._sequence = at_ns, epoch, -1
         self._receipt = self._last_good_receipt = self._last_visual_ns = None
+        self._raw_order = {}
 
     def observe_visual_heading(self, heading_rad, sigma_rad, time_ns, at_ns):
         """Apply one geometrically measured orientation; never invent metric translation."""
@@ -176,6 +198,9 @@ class ConsumerFusion:
         correction = np.eye(7)
         correction[:,6] -= gain
         p = correction@p@correction.T + np.outer(gain, gain)*variance
+        cross = self._predict_calibration_cross(at_ns)
+        if cross is not None:
+            self._calibration_cross = correction @ cross
         self._time, self._x, self._p, self._last_visual_ns = at_ns, x, (p+p.T)/2, time_ns
         return ObservationResult("accepted", self._pose(at_ns, x, self._p), ("visual-heading",), time_ns)
 
@@ -188,6 +213,104 @@ class ConsumerFusion:
         self.__dict__.update(candidate.__dict__)
         return output
 
+    @staticmethod
+    def _raw_deadline(deadline_ns):
+        if deadline_ns is not None and (type(deadline_ns) is not int or deadline_ns <= 0):
+            raise ValueError("invalid physical observation deadline")
+        return deadline_ns is not None and perf_counter_ns() >= deadline_ns
+
+    def observe_raw_many(self, observations, at_ns, *, deadline_ns=None):
+        """Apply a bounded transaction; on timeout every pending update is discarded."""
+        if type(observations) not in (list, tuple):
+            raise ValueError("physical observation batch must be finite")
+        if len(observations) > CAPACITY:
+            return "capacity"
+        if self._raw_deadline(deadline_ns):
+            return "timeout"
+        candidate = copy.copy(self)
+        output = []
+        for sample in observations:
+            receipt = candidate.observe_raw(sample, at_ns, deadline_ns=deadline_ns)
+            if receipt.reason == "timeout":
+                return "timeout"
+            output.append(receipt)
+        if self._raw_deadline(deadline_ns):
+            return "timeout"
+        self.__dict__.update(candidate.__dict__)
+        return tuple(output)
+
+    def observe_raw(self, sample, at_ns, *, deadline_ns=None):
+        """Fuse calibrated physical sensors without inventing a device timestamp."""
+        from .raw_measurements import StaleMeasurement, measurement_kind, raw_measurement_system
+
+        pose = self.snapshot(at_ns)
+        if self._raw_deadline(deadline_ns):
+            return ObservationResult("timeout", pose)
+        kind = measurement_kind(sample)
+        if (kind is None or type(sample.epoch) is not int or type(sample.sequence) is not int
+                or not 0 <= sample.sequence < 2**63 or not _clock(sample.receipt_ns) or sample.receipt_ns > at_ns):
+            return ObservationResult("invalid", pose)
+        if sample.epoch != self._epoch:
+            return ObservationResult("wrong-epoch", pose)
+        model = getattr(self._raw_model, kind, None)
+        if model is None:
+            return ObservationResult("raw-disabled", pose)
+        if at_ns - sample.receipt_ns > MAX_AGE_NS:
+            return ObservationResult("stale", pose)
+        last = self._raw_order.get(kind)
+        if last and (sample.sequence <= last[0] or sample.receipt_ns < last[1]):
+            return ObservationResult("duplicate-or-reordered", pose)
+
+        try:
+            x, p = self._predict(at_ns)
+            cross = self._predict_calibration_cross(at_ns)
+            previous_times = {} if last is None else last[2]
+            with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
+                z, h, r, shared, times = raw_measurement_system(sample, kind, model, at_ns, x, p,
+                                                         self.model.heading_rad**2)
+                if any(timestamp <= previous_times.get(name, 0) for name, timestamp in times):
+                    return ObservationResult("duplicate-or-reordered", pose)
+                residual = z - h @ x
+                if kind == "magnetometer":
+                    residual[0] = _wrap(float(residual[0]))
+                # A consider filter correlates the pose with stationary
+                # calibration uncertainty without re-estimating the calibration
+                # or treating it as new independent noise on every sample.
+                nuisance_identity = np.eye(cross.shape[1])
+                joint = np.block([[p, cross], [cross.T, nuisance_identity]])
+                jacobian = np.hstack((h, shared))
+                innovation = jacobian @ joint @ jacobian.T + r
+                if not np.isfinite(innovation).all() or not np.isfinite(residual).all():
+                    return ObservationResult("invalid", pose)
+                if np.any(np.abs(residual) > INNOVATION_SIGMA * np.sqrt(np.diag(innovation))):
+                    return ObservationResult("innovation", pose)
+                np.linalg.cholesky(innovation)
+                gain = np.linalg.solve(innovation, jacobian @ joint[:, :7]).T
+                x = x + gain @ residual
+                x[6] = _wrap(float(x[6]))
+                correction = np.eye(joint.shape[0])
+                correction[:7] -= gain @ jacobian
+                posterior = correction @ joint @ correction.T
+                p = posterior[:7, :7] + gain @ r @ gain.T
+                cross = posterior[:7, 7:].copy()
+                p = (p + p.T) / 2
+            if not (np.isfinite(x).all() and np.isfinite(p).all() and np.isfinite(cross).all()):
+                return ObservationResult("invalid", pose)
+            np.linalg.cholesky(p)
+        except StaleMeasurement:
+            return ObservationResult("stale", pose)
+        except (ValueError, TypeError, OverflowError, np.linalg.LinAlgError):
+            return ObservationResult("invalid", pose)
+        if self._raw_deadline(deadline_ns):
+            return ObservationResult("timeout", pose)
+        self._x, self._p, self._time = x, p, at_ns
+        self._calibration_cross = cross
+        new_times = previous_times | dict(times)
+        self._raw_order = self._raw_order | {kind: (sample.sequence, sample.receipt_ns, new_times)}
+        self._last_good_receipt = max(sample.receipt_ns, self._last_good_receipt or 0)
+        return ObservationResult("accepted", self._pose(at_ns, x, p), tuple(n for n, _ in times),
+                                 min(t for _, t in times), times)
+
     def observe(self, sample, at_ns):
         pose = self.snapshot(at_ns)
         if (not isinstance(sample, Telemetry) or type(sample.epoch) is not int
@@ -196,6 +319,8 @@ class ConsumerFusion:
             return ObservationResult("invalid", pose)
         if sample.epoch != self._epoch:
             return ObservationResult("wrong-epoch", pose)
+        if self.raw_model is not None and not self.raw_model.fused_inputs_independent:
+            return ObservationResult("fused-source-not-independent", pose)
         m = self.model
         effective_ns = sample.receipt_ns - round(m.delay_s * SECOND)
         if at_ns - sample.receipt_ns > MAX_AGE_NS:
@@ -220,6 +345,7 @@ class ConsumerFusion:
             return ObservationResult("empty", pose)
 
         x, p = self._predict(at_ns)
+        cross = self._predict_calibration_cross(at_ns)
         used = []
         channel_times = []
         stale_groups = 0
@@ -253,6 +379,8 @@ class ConsumerFusion:
             x = x + k @ residual
             x[6] = _wrap(float(x[6]))
             correction = np.eye(7) - k @ h
+            if cross is not None:
+                cross = correction @ cross
             p = correction @ p @ correction.T + k @ r @ k.T
             p = (p + p.T) / 2
             if not np.isfinite(x).all() or not np.isfinite(p).all():
@@ -265,6 +393,7 @@ class ConsumerFusion:
         if not used:
             return ObservationResult("innovation", pose)
         self._x, self._p, self._time = x, p, at_ns
-        self._last_good_receipt = sample.receipt_ns
+        self._calibration_cross = cross
+        self._last_good_receipt = max(sample.receipt_ns, self._last_good_receipt or 0)
         return ObservationResult("accepted", self._pose(at_ns, x, p), tuple(used),
                                  min(t for _,t in channel_times), tuple(channel_times))
