@@ -55,7 +55,7 @@ def load_live_source(directory, inbox):
     document=json.loads(_bounded_file(directory/'source.json',8192,'live source enrollment'),
                         object_pairs_hook=_strict_pairs,parse_constant=_reject_nonfinite)
     if not isinstance(document,dict) or set(document)!={
-            'schema','capture_id','calibration','left_clock','right_clock'}:
+            'schema','capture_id','calibration','left_clock','right_clock','imu'}:
         raise ValueError('invalid live source enrollment')
     identifier=lambda value: isinstance(value,str) and re.fullmatch(r'[A-Za-z0-9_.-]{1,96}',value)
     if (document['schema']!='aerospatial.live-camera-source/1'
@@ -65,6 +65,8 @@ def load_live_source(directory, inbox):
                 not identifier(document['right_clock'])
                 or document['right_clock'] in (document['left_clock'],'host-monotonic'))):
         raise ValueError('invalid live source enrollment')
+    from aerospatial_tools.Transport.inertial_clock import prepare_inertial_clock
+    prepare_inertial_clock(document['imu'],(document['left_clock'],document['right_clock']))
     return directory,document
 
 

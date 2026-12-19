@@ -20,6 +20,8 @@ import numpy as np
 from aerospatial_tools.camera_replay import tracks
 from aerospatial_tools.capture_sync import (check_continuity, check_enrolled_capture, load_live_source,
                                              proof_for_frames, read_proven_archive)
+from aerospatial_tools.Transport.inertial_clock import (check_restored_inertial_clock, inertial_identity,
+                                                        verify_inertial_batch)
 from aerospatial_tools.process_memory import (RSS_SCOPES, ResidentMemoryGuard, budget_allocation,
                                               check_host_budgets, resident_memory_guard)
 from aerospatial_tools.incremental_vio import CalibratedFrame, IncrementalVIO, StereoObservation
@@ -32,6 +34,7 @@ BATCH_FIELDS = FRAME_FIELDS | {'calibration', 'imu_ns', 'imu'}
 STEREO_FIELDS = {'right_luma', 'right_exposure_ns', 'right_uncertainty_ns'}
 STEREO_INITIAL = (INITIAL_FIELDS - {'depth_m'}) | STEREO_FIELDS | {'stereo_baseline_m'}
 STEREO_BATCH = (BATCH_FIELDS - {'depth_m'}) | STEREO_FIELDS
+IMU_TIME_FIELDS = {'imu_source_ns','imu_uncertainty_ns'}
 MAX_ARCHIVE_BYTES = 256 * 1024**2
 MAX_LINE = 1024
 
@@ -124,7 +127,7 @@ def _open_segment(path, *, checkpoint=False, require_exposure_proof=False, proof
         if checkpoint:
             from aerospatial_tools.visual_inertial import _transform
             estimator._first_from_enu = _transform(data['first_from_enu']).copy()
-        schema, scale = ((STEREO_BATCH,), 'calibrated-sparse-stereo-m') if stereo else ((BATCH_FIELDS,), 'aligned-depth-m')
+        schema, scale = ((STEREO_BATCH,STEREO_BATCH | IMU_TIME_FIELDS), 'calibrated-sparse-stereo-m') if stereo else ((BATCH_FIELDS,BATCH_FIELDS | IMU_TIME_FIELDS), 'aligned-depth-m')
     result = estimator, schema, scale, calibration, int(first.exposure_ns)
     return (*result,measured) if require_exposure_proof else result
 
@@ -284,15 +287,17 @@ def _serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_n
     if calibrated_replay and live_proof_directory is not None:
         raise ValueError('live source and calibrated replay are mutually exclusive')
     live=live_proof_directory is not None
-    proof_directory=enrolled=None
+    proof_directory=enrolled=imu_summary=None
     if live:
         proof_directory,enrolled=load_live_source(live_proof_directory,inbox)
+        imu_summary=inertial_identity(enrolled['imu'])
         if initial.resolve().parent!=inbox.resolve():
             raise ValueError('live camera initialization must use the acquisition inbox')
     require_exposure_proof=live or calibrated_replay
-    timing = dict(mode=('verified-live-source' if live else 'calibrated-replay'
+    timing = dict(mode=('verified-live-source' if live else 'unverified-calibrated-replay'
                         if calibrated_replay else 'unverified-replay'),
-                  exposure=('calibrated-sensor-exposure' if require_exposure_proof else 'unverified-archive-time'),
+                  exposure=('calibrated-sensor-exposure' if live else 'calibrated-archive-time'
+                            if calibrated_replay else 'unverified-archive-time'),
                   hardware_attested=False)
     if type(allow_map_handoff) is not bool or allow_map_handoff and (
             relocalization_catalog is None or checkpoint is None):
@@ -353,6 +358,8 @@ def _serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_n
     del recovered
     if live:
         check_enrolled_capture(enrolled,capture_clock,calibration)
+        if last_response is not None:
+            check_restored_inertial_clock(enrolled['imu'],last_response.get('inertial_clock'))
     has_accepted_anchor = last_response is not None and last_response['status'] == 'accepted'
     worker_nonce = token_bytes(32) if relocalization_catalog is not None else None
     if check_rss is not None:
@@ -361,6 +368,8 @@ def _serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_n
         event = dict(status='ready', scale=scale, calibration=calibration, segment=segment,timing_provenance=timing)
         if capture_clock is not None:
             event['capture_clock'] = capture_clock
+        if imu_summary is not None:
+            event['inertial_clock']=imu_summary
         if tracking_context is not None:
             event['tracking_context']=tracking_context
         if checkpoint is not None:
@@ -452,6 +461,8 @@ def _serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_n
                                     tracking_context=context,timing_provenance=timing)
                         if capture_clock is not None:
                             result['capture_clock']=capture_clock
+                        if live:
+                            result['inertial_clock']=last_response['inertial_clock']
                         generation=checkpoint.commit(generation,_checkpoint(trial,calibration),result,
                                                      deadline_ns=end,**storage_checks)
                 except DatabaseError as exc:
@@ -475,6 +486,8 @@ def _serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_n
                               frame='first-sensor-meters',timing_provenance=timing)
                 if require_exposure_proof:
                     result['capture_clock'] = candidate[5]
+                if live:
+                    result['inertial_clock']=imu_summary
                 if check_rss is not None:
                     check_rss()
                 if checkpoint is not None:
@@ -489,7 +502,7 @@ def _serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_n
                 has_accepted_anchor = False
             else:
                 archive_path = _file(inbox,name)
-                measured = None
+                measured = inertial = imu_ns = None
                 if require_exposure_proof:
                     archive_path,proof = read_proven_archive(archive_path,MAX_ARCHIVE_BYTES,proof_directory=proof_directory)
                     if check_rss is not None:
@@ -508,9 +521,15 @@ def _serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_n
                             check_enrolled_capture(enrolled,measured,calibration)
                         if deadline is not None and perf_counter_ns()>deadline:
                             raise ValueError('camera exposure proof exceeded service deadline')
+                    if live:
+                        imu_ns,inertial=verify_inertial_batch(enrolled['imu'],proof[0],data,estimator._anchor,frames)
+                        if deadline is not None and perf_counter_ns()>deadline:
+                            raise ValueError('IMU clock proof exceeded service deadline')
+                    else:
+                        imu_ns=data['imu_ns']
                     trial = (estimator if checkpoint is None and check_rss is None and not require_exposure_proof
                              else copy(estimator))
-                    poses, evidence = trial.advance(frames, data['imu_ns'], data['imu'],
+                    poses, evidence = trial.advance(frames, imu_ns, data['imu'],
                                                         max_compute_ns=max_compute_ns, deadline_ns=deadline)
                 result = dict(batch=name, status='accepted', scale=scale, calibration=calibration, segment=segment,
                               frame='first-sensor-meters' if tracking_context is None else tracking_context['frame_id'],
@@ -519,6 +538,8 @@ def _serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_n
                               inliers=evidence.inliers, pixel_rms=evidence.pixel_rms,timing_provenance=timing)
                 if measured is not None:
                     result['capture_clock'] = measured
+                if live:
+                    result['inertial_clock']=inertial
                 if tracking_context is not None:
                     result['tracking_context']=tracking_context
                 if allow_map_handoff:
@@ -540,7 +561,7 @@ def _serve(initial, inbox, source, output, *, max_compute_ns=None, max_service_n
         finally:
             # Neither a rejected trial nor the previous request's image arrays
             # should stay alive while the worker awaits the next input.
-            frames = poses = evidence = trial = candidate = run_calibration = archive_path = proof = measured = None
+            frames = poses = evidence = trial = candidate = run_calibration = archive_path = proof = measured = inertial = imu_ns = None
         if 'timing_provenance' not in result:
             result['timing_provenance']=dict(mode=timing['mode'],exposure='not-an-admitted-exposure',
                                              hardware_attested=False)

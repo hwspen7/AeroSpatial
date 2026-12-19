@@ -15,7 +15,8 @@ PYTHONPATH=. python -m aerospatial_tools.camera_stream inbox/initial.npz inbox \
 The former `--require-exposure-proof` spelling remains a live-mode assertion;
 provide the new trusted directory alongside it. A co-located layout no longer
 qualifies as live. To replay co-located proofs explicitly use
-`--calibrated-replay`, which validates the evidence but never labels it live.
+`--calibrated-replay`, which validates the evidence but reports `unverified-calibrated-replay` and
+`calibrated-archive-time`, never an admitted live exposure.
 Use `--replay` (also the compatibility default) for unverified legacy files.
 A legacy or calibrated replay checkpoint cannot become a live checkpoint.
 
@@ -27,6 +28,9 @@ again against a restored checkpoint. A user-supplied archive or same-named
 sidecar in the inbox cannot enroll itself. This is a local access-control
 boundary, not hardware or cryptographic attestation. Do not let untrusted
 archive publishers write the trusted directory or launch their own worker.
+The host must route recorded captures to replay and protect the proof inbox
+from old or copied live receipts. Enrollment and continuity alone are not
+proof that an exposure is physically fresh.
 
 Submit only a basename such as `batch.npz` per stdin line. The trusted
 producer writes a regular `batch.clock.json` into its own directory,
@@ -56,6 +60,43 @@ stable `capture_id`, and positive integer `generation`. Include:
   validated skew and uncertainty remain bounded by two milliseconds.
   The calibrated worker independently requires an IMU bracket with no
   gap over 50 milliseconds.
+
+### Live inertial time proof
+
+Live fusion also enrolls the independent inertial sensor clock in the
+host-controlled `source.json` under `imu`:
+
+- `source_clock` (different from both cameras and host) and
+  `calibration_revision`; `source_anchor_ns` and `host_anchor_ns` represent
+  the independently measured offset at the anchor, in integer nanoseconds.
+- `drift_ppb` is the signed host-time correction per billion source time
+  units. For source time `s` the mapped center is `host_anchor_ns + (s -
+  source_anchor_ns) + round((s - source_anchor_ns) * drift_ppb / 1e9)`.
+  Keep the independent maximum `drift_uncertainty_ppb` and
+  `anchor_uncertainty_ns`. Calibration has finite bounds
+  `source_first_ns` and `source_last_ns`.
+- `holdout` has independent `source_ns`, `host_ns`, and `uncertainty_ns`;
+  it falls inside the validity interval and differs from the fit anchor.
+
+Each live batch's trusted camera proof binds the exact archive bytes and
+includes `inertial_clock` with the enrolled `source_clock` and
+`calibration_revision`. The archive supplies integer per-sample
+`imu_source_ns` (original inertial clock), `imu_uncertainty_ns` (independent
+timing measurement), and `imu_ns` (claimed mapped center). Admission
+recomputes and checks every mapped center against the trusted enrollment;
+it never uses host receipt to derive IMU time. The two-millisecond fusion
+budget applies to the worst combined camera and propagated IMU
+uncertainty, including bias-anchor error, drift error and rounding.
+Uncertainty intervals must preserve IMU sample ordering and safely bracket
+both camera endpoints, including the existing estimator anchor.
+
+Accepted live replies include the enrollment hash, source clock, revision,
+mapped range, sample count and maximum alignment uncertainty. A checkpoint
+refuses resumed live operation if that enrollment differs, even under
+the same revision label. Re-enroll and start a separate live session to
+change inertial hardware or calibration. Archive replay is still explicitly
+marked unverified and may use the legacy mapped IMU format. These software
+checks do not attest physical timing hardware.
 
 Mapping is by integer affine interpolation inside the anchors with the
 declared drift envelope; the checker refuses inconsistent holdouts,
