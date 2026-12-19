@@ -26,6 +26,24 @@ class CapabilityScoreTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     load_card(shadow)
 
+    def test_previously_accepted_additions_are_append_only(self):
+        from aerospatial_tools.Observation.capability_score import CARD, load_card
+
+        original = CARD.read_text(encoding="utf-8")
+        rows = ("passive-pose-interchange", "visual-place-retrieval",
+                "durable-loop-and-revocation", "bounded-durable-route-workload")
+        with tempfile.TemporaryDirectory() as directory:
+            card = Path(directory) / CARD.name
+            for name in rows:
+                row = next(line for line in original.splitlines()
+                           if line.startswith(f"| {name} |"))
+                for broken in (original.replace(row + "\n", "", 1),
+                               original.replace(row, row.replace(name, name + "-edited", 1), 1)):
+                    with self.subTest(gate=name):
+                        card.write_text(broken, encoding="utf-8")
+                        with self.assertRaisesRegex(ValueError, "frozen baseline rows changed"):
+                            load_card(card)
+
     def test_injection_requires_assertion_failure_and_baseline(self):
         from aerospatial_tools.Observation.capability_score import rejects_mutant
 

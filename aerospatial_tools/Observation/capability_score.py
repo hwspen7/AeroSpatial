@@ -17,8 +17,8 @@ CATEGORIES = (("Runtime architecture", 15), ("Fusion and telemetry observations"
               ("Visual frontend and degradation", 20), ("Backend optimization and loop closure", 15),
               ("Mapping and geospatial alignment", 15), ("Calibration and time offset", 10),
               ("Robustness and graceful degradation", 5))
-FROZEN_ROWS = (6, 6, 9, 6, 8, 8, 7)
-BASELINE_SHA256 = "ca30a774d65b6ecbd0848d2b6a1a5ab472d2df9d05260d6712ef5bf440539ace"
+FROZEN_ROWS = (8, 7, 13, 10, 12, 8, 7)
+BASELINE_SHA256 = "e8aac9d36df7f8d453faf1ef4062516080611d6c2d6f6a8ed14378f49e60d89e"
 ENTRY = ("-m", "aerospatial_tools.Validation.audit_gate")
 SUITE = "ToolkitTests.Observation.test_consumer_observations.ConsumerObservationTests."
 MUTATIONS = {
