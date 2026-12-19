@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Probe exact installed shared libraries; no build, downloads, or device claims."""
+"""Probe exact installed shared libraries with independent consumers; no downloads."""
 import argparse
 import ctypes as c
 import hashlib
@@ -8,8 +8,10 @@ import os
 from pathlib import Path
 import platform
 import re
+import shutil
 import stat
 import subprocess
+from tempfile import TemporaryDirectory
 
 from aerospatial_tools.graph_sdk import Graph, HostModule, IMUBracket, IMUEndpoint, Port, Stamp
 from aerospatial_tools.native_abi import _Info, load_sdk
@@ -118,6 +120,56 @@ def qualify(path,expected_minor):
                 platform=platform.system(),machine=platform.machine(),artifact=path.name,checks=result)
 
 
+def installed_language_contracts(prefix, library, minor, digest):
+    root=Path(prefix).resolve(strict=True)
+    include=(root/'include').resolve(strict=True)
+    header=(include/'aerospatial_runtime.h').resolve(strict=True)
+    check(include.is_relative_to(root) and header.is_relative_to(include) and header.is_file(),
+          'SDK installed headers escape the package or are missing')
+    system=platform.system()
+    cmake=shutil.which('cmake')
+    check(cmake,'CMake is required for an independent installed C SDK consumer')
+    swift=shutil.which('swiftc') if system in ('Darwin','Linux') else None
+    check(swift or system=='Windows','Swift compiler is required on this SDK platform')
+    source=Path(__file__).resolve().parents[1]/'Examples'/'SDKLanguage'
+
+    def run(command,timeout=60):
+        report=subprocess.run([str(x) for x in command],capture_output=True,text=True,timeout=timeout)
+        check(report.returncode==0,
+              f'installed SDK command failed ({Path(command[0]).name}): {(report.stderr+report.stdout)[-4096:]}')
+        return report.stdout.strip()
+
+    def probe(path,language):
+        verdict=run([path,library,minor],30)
+        check(verdict==f'installed-{language}-sdk: ABI 1.{minor} passed',
+              f'unexpected installed {language} SDK verdict')
+        return dict(status='passed',verdict=verdict)
+
+    with TemporaryDirectory(prefix='as-sdk-consumers-') as tmp:
+        work=Path(tmp)
+        build=work/'build'
+        run([cmake,'-S',source,'-B',build,'-DCMAKE_BUILD_TYPE=Release',
+             f'-DAEROSPATIAL_INSTALLED_INCLUDE={include}'])
+        run([cmake,'--build',build,'--config','Release','--target','sdk_current_c'])
+        c_client=build/'probe-bin'/('sdk_current_c.exe' if system=='Windows' else 'sdk_current_c')
+        c_result=probe(c_client,'c')
+        swift_result=dict(status='not-supported',scope='Swift FFI distribution targets Linux and macOS')
+        if swift:
+            module=work/'module'
+            module.mkdir()
+            (module/'module.modulemap').write_text('module AeroInstalledC { header "installed.h" export * }',encoding='utf-8')
+            (module/'installed.h').write_text(
+                '#include <aerospatial_runtime.h>\n#include "sdk_loader_identity.h"\n',encoding='utf-8')
+            executable=work/'sdk-swift'
+            flags=['-Xcc','-D_GNU_SOURCE'] if system=='Linux' else []
+            run([swift,'-module-cache-path',work/'cache','-I',module,'-Xcc','-I','-Xcc',include,'-Xcc','-I','-Xcc',source,
+                 *flags,source/'current_client.swift','-o',executable],120)
+            swift_result=probe(executable,'swift')
+            swift_result['compiler']=run([swift,'--version'])
+    return dict(library_path=str(library),sdk_sha256=digest,c=c_result,swift=swift_result,
+                python=dict(status='passed',verdict='Python ABI negotiation, graph, and calibrated IMU bracket'))
+
+
 def fingerprint(path):
     # These comparisons detect observable changes in a trusted qualification
     # directory. They do not make loading arbitrary libraries safe.
@@ -147,6 +199,7 @@ def main():
     parser.add_argument('--pinned-install-tree',nargs=3,metavar=('EXPECTED_MINOR','EXPECTED_SHA256','INSTALL_PREFIX'),
                         action='append',default=[])
     parser.add_argument('--legacy-probe-dir',type=Path)
+    parser.add_argument('--installed-languages',action='store_true')
     args=parser.parse_args()
     locations=([(False,minor,None,name) for minor,name in args.artifact]
               +[(True,minor,None,name) for minor,name in args.install_tree]
@@ -154,6 +207,8 @@ def main():
               +[(True,*entry) for entry in args.pinned_install_tree])
     if not locations:
         parser.error('provide at least one installed or digest-pinned artifact')
+    if args.installed_languages and (not args.pinned_install_tree or len(locations)!=len(args.pinned_install_tree)):
+        parser.error('--installed-languages requires a digest-pinned install tree')
     results=[]
     for tree,minor,expected_digest,name in locations:
         try:
@@ -164,7 +219,11 @@ def main():
             before=fingerprint(path)
             if expected_digest is not None:
                 check(before[1]==expected_digest,'SDK artifact digest mismatch before loading')
+            if args.installed_languages:
+                check(minor_number>=6,'installed language contract requires the current SDK ABI')
             result=qualify(path,minor_number)
+            if args.installed_languages:
+                result['installed_language_contracts']=installed_language_contracts(name,path,minor_number,before[1])
             if args.legacy_probe_dir is not None:
                 result['legacy_runtime_client']=legacy_client(args.legacy_probe_dir,path,minor_number)
             check(fingerprint(path)==before,'SDK artifact changed during qualification')
