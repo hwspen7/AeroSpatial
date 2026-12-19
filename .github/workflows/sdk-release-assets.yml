@@ -206,7 +206,7 @@ jobs:
               python -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1], encoding="utf-8"))["native"]))' \
                 "$out/macos-minimum-host.json" > "$out/local-matrix.json"
             else
-              python Scripts/Validation/qualify-sdk-release.py local "$out/old" "$out/new" "$client/legacy-bin" \
+              python -m aerospatial_tools.Validation.audit_gate sdk-export-allowlist "$out/old" "$out/new" "$client/legacy-bin" \
                 --old "$old_tag" "$BASELINE_REVISION" "$old_pin" 4 \
                 --new "$new_tag" "$CANDIDATE_REVISION" "$new_pin" 6 | tee "$out/local-matrix.json"
             fi

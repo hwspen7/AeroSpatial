@@ -141,10 +141,14 @@ def main(argv=None):
             else:
                 qualifier = runpy.run_path(str(checkout / "Scripts/Validation/qualify-sdk-release.py"))
                 with tempfile.TemporaryDirectory(prefix="sdk-export-allowlist-") as workspace:
-                    receipt = dict(status="passed", runs=[
-                        qualifier["verify"](folder, qualifier["expectation"](*pins),
-                                            Path(workspace) / role, args.legacy_probe_dir)
-                        for role, folder, pins in (("old", args.old_assets, args.old), ("new", args.new_assets, args.new))
+                    old, new = qualifier["expectation"](*args.old), qualifier["expectation"](*args.new)
+                    qualifier["require"](old[0] != new[0] and old[1] != new[1] and old[3] < new[3],
+                                         "invalid old/new release matrix")
+                    system, arch = qualifier["host"]()
+                    receipt = dict(status="passed", source="local-unpublished-assets",
+                                   platform=system, architecture=arch, results=[
+                        qualifier["verify"](folder, pins, Path(workspace) / role, args.legacy_probe_dir)
+                        for role, folder, pins in (("old", args.old_assets, old), ("new", args.new_assets, new))
                     ])
         except (ValueError, RuntimeError, KeyError, OSError, TypeError, subprocess.SubprocessError, tarfile.TarError) as error:
             parser.exit(1, f"SDK native contract failed: {error}\n")
@@ -221,7 +225,7 @@ def main(argv=None):
                 parser.exit(1, f"Expected macOS 27.0.x runtime, found {os_release}\n")
             os_build = subprocess.check_output(["/usr/bin/sw_vers", "-buildVersion"], text=True, timeout=10).strip()
             result = subprocess.run(
-                [sys.executable, "Scripts/Validation/qualify-sdk-release.py", "local",
+                [sys.executable, "-m", "aerospatial_tools.Validation.audit_gate", "sdk-export-allowlist",
                  str(args.old_assets), str(args.new_assets), str(args.legacy_probe_dir),
                  "--old", *args.old, "--new", *args.new],
                 check=True, capture_output=True, text=True, timeout=300,
