@@ -1,15 +1,19 @@
 """Operator-enrolled host snapshots; no request supplies a filesystem path."""
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
 import re
 import stat
+from threading import RLock
 import time
 
 if __package__:
     from .diagnostic_history import DiagnosticHistory
+    from .host_frontier import FrontierFile
 else:
     from diagnostic_history import DiagnosticHistory
+    from host_frontier import FrontierFile
 
 SCHEMA = "aerospatial.host-diagnostics/1"
 COUNTERS = ("decoded_frames", "callback_failures", "thermal_level")
@@ -142,21 +146,46 @@ def read(path):
 
 
 class HostSources:
-    def __init__(self, sources=()):
+    @staticmethod
+    def initialize_frontier(source, snapshot, state):
+        snapshot = Path(snapshot)
+        frontier = FrontierFile(state, source, snapshot)
+        if not SOURCE.fullmatch(source) or frontier.parent / frontier.name == snapshot.resolve():
+            raise ValueError("invalid durable host frontier enrollment")
+        with frontier.locked() as fd:
+            frontier.write(fd, None, initialize=True)
+
+    def __init__(self, sources=(), *, frontier_paths=()):
         rows = [(name, Path(path)) for name, path in sources]
+        snapshots = {path.resolve() for _, path in rows}
         if (len(rows) > 16 or len(set(name for name, _ in rows)) != len(rows)
                 or not all(SOURCE.fullmatch(name) for name, _ in rows)
-                or len(set(path.resolve() for _, path in rows)) != len(rows)):
+                or len(snapshots) != len(rows)):
             raise ValueError("invalid or duplicate host source enrollment")
         self.paths = dict(rows)
+        self.durable = {}
+        used = set(snapshots)
+        for source, state in frontier_paths:
+            if source not in self.paths or source in self.durable:
+                raise ValueError("invalid or duplicate durable frontier enrollment")
+            frontier = FrontierFile(state, source, self.paths[source])
+            canonical = frontier.parent / frontier.name
+            if canonical in used:
+                raise ValueError("durable state files must be separate")
+            used.add(canonical)
+            self.durable[source] = frontier
         self.frontiers = {}
+        self.locks = {name: RLock() for name in self.paths}
         self.timelines = {name: DiagnosticHistory() for name in self.paths}
 
     def get(self, source, stale_after):
         path = self.paths.get(source)
         if path is None:
             return None, None
+        with self.locks[source]:
+            return self._get(source, path, stale_after)
 
+    def _get(self, source, path, stale_after):
         def result(state, scene=None, *, identity=None, **info):
             summary = dict(source=source, state=state, map_available=scene is not None, **info)
             self.timelines[source].observe(summary, identity)
@@ -177,25 +206,43 @@ class HostSources:
         except (ValueError, RecursionError):
             return result("invalid")
         stamp = record["observed_unix_ms"]
-        elapsed = time.time_ns() // 1_000_000 - stamp
-        if elapsed < 0:
+        if stamp > time.time_ns() // 1_000_000:
             return result("invalid")
         generation, seq = record["generation"], record["sequence"]
-        # Store only the per-source frontier and a compact content fingerprint.
-        from hashlib import sha256
-        fingerprint = sha256(data).digest()
-        old = self.frontiers.get(source)
-        if old is not None and (
-            (generation, seq) < old[:2]
-            or ((generation, seq) == old[:2] and fingerprint != old[3])
-            or ((generation, seq) > old[:2] and stamp <= old[2])
-        ):
-            return result("replayed")
-        if old is not None and generation == old[0] and seq > old[1] and stamp - old[2] < 5:
-            return result("rate-limited")
-        if elapsed > 1000 * stale_after:
-            return result("stale")
-        self.frontiers[source] = generation, seq, stamp, fingerprint
+        # Both comparison and durable publication happen under the same source lock.
+        observation = generation, seq, stamp, sha256(data).digest()
+        def evaluate(old):
+            if old is not None and (
+                (generation, seq) < old[:2]
+                or ((generation, seq) == old[:2] and observation[3] != old[3])
+                or ((generation, seq) > old[:2] and stamp <= old[2])
+            ):
+                return "replayed"
+            if old is not None and generation == old[0] and seq > old[1] and stamp - old[2] < 5:
+                return "rate-limited"
+            elapsed = time.time_ns() // 1_000_000 - stamp
+            if elapsed < 0:
+                return "invalid"
+            if elapsed > 1000 * stale_after:
+                return "stale"
+            return None
+
+        durable = self.durable.get(source)
+        try:
+            if durable is None:
+                state = evaluate(self.frontiers.get(source))
+                if state is None:
+                    self.frontiers[source] = observation
+            else:
+                with durable.locked() as fd:
+                    old = durable.read(fd)
+                    state = evaluate(old)
+                    if state is None and observation != old:
+                        durable.write(fd, observation)
+        except (OSError, ValueError, RecursionError):
+            return result("unavailable")
+        if state is not None:
+            return result(state)
         connected = record["connected"]
         return result("current" if connected else "disconnected", scene if connected else None,
                       identity={"stream": generation, "sequence": seq},
