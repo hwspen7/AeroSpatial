@@ -935,3 +935,51 @@ registry digest `sha256:ff9b3cd907a8ad1f2634cb194f9687eee3f78698a08c39abb66e9752
 The named `audit-gate clean-windows-loader` returned exit 0; both ABI
 generations reported `status=passed`, `mode=no-devtools-or-vc-redist`,
 and `windows_build=26100`.
+
+## Sensor timing acceptance
+
+Qualified source: `b5c8c38f6b6111ae10ec36fa9afe0f1e4379d8dc`.
+[Foundation CI](https://github.com/hwspen7/AeroSpatial/actions/runs/50419749034)
+passed 16/16 on this commit, including 44 native Release tests, 159 Swift
+tests and 513 strict Python tests with no skips. [iPhone simulator integration](https://github.com/hwspen7/AeroSpatial/actions/runs/50419748865/job/155566804495)
+ran 19/19 tests with zero failures. [DJI integration compile](https://github.com/hwspen7/AeroSpatial/actions/runs/50419748851)
+passed without a hardware claim. Naming scan: zero matches.
+
+| Gap | State | Commit and evidence |
+| --- | --- | --- |
+| Reconnect clock generation | 1 | `137917b`; original and dedicated native joins ran, incorrect generations and stale packets refused, new sequences accepted. Dedicated fixture repeated 100/100 in the unchanged combined native code. |
+| Live exposure provenance | 1 | `f568600`; the admitted live path verifies proof from the enrolled source, rejects missing proof and blocks replay-to-live checkpoint changes. Replay emits explicit unverified status. Incremental suite 12/12; combined exposure gate 19/19. |
+| Inertial timing proof | 1 | `1c4a99f`; both IMU gate cases passed, including wrong revision, clock, uncertainty and tampered time refused before commit. |
+| Same-source sample clock parity | 1 | Prior code retained; exact clean `swift test --filter CompactHeadTests` passed 2/2 for clock domain, timestamp, quality and midstream-switch refusal. |
+| Bounded out-of-order handling | 1 | Design `58d1750` in [design decisions](Docs/ReleaseEngineering/design-decisions.md) and [thresholds](Docs/ReleaseEngineering/thresholds.md) predates implementation `9cbbbdf`; the native reordering gate passed, with original strict mode retained and separate late/duplicate counters. |
+
+Actual [hosted sensor contract output](https://github.com/hwspen7/AeroSpatial/actions/runs/50419749034/job/155566805574)
+from the exact source checkout:
+
+```text
+{"contract":"reconnect-clock-generation","executed":2,"passed":true,"tests":["native_temporal_join","native_temporal_join_reconnect"]}
+{"contract":"temporal-reordering","executed":1,"passed":true,"tests":["native_temporal_reordering"]}
+exposure-clock-contract: expected=19 run=19 failures=0 errors=0 skipped=0 passed=true
+imu-clock-contract: expected=2 run=2 failures=0 errors=0 skipped=0 passed=true
+Ran 513 tests in 123.224s
+Stage naming matches: 0
+```
+
+Independent simulated capture: the camera holdout residual was 80 ns.
+The IMU fixture injected a fixed 20,000,000 ns bias and 20,000 ppb drift;
+the combined camera/IMU time uncertainty was 100,822 ns against the
+2,000,000 ns budget. Simulated pose deviation from the fixture's
+0.08 m endpoint was 0.000130589 m. The worker rejected an out-of-generation
+batch and accepted fresh input after reset. The receipt recorded
+`hardware_attested=false`.
+
+The first [Foundation run](https://github.com/hwspen7/AeroSpatial/actions/runs/50419391261)
+returned exit 8 because the selected reconnect executable was missing
+from the curated ThreadSanitizer build. The corrected
+[ThreadSanitizer run](https://github.com/hwspen7/AeroSpatial/actions/runs/50419749034/job/155566805481)
+built and executed all 12 selected cases, including the reconnect and
+bounded reorder cases, with zero failures. Independently, the optional SDK
+recheck initially failed to connect to the Windows Docker daemon before
+loading the container. The three ordinary SDK package lanes passed and
+the clean-environment job was retried; the prior release evidence remains
+identified by its own exact source commit.
