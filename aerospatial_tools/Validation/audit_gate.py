@@ -142,11 +142,18 @@ def main(argv=None):
     for contract in sorted(_CONTRACTS):
         commands.add_parser(contract)
     commands.add_parser("core-only-package", help="Run isolated portable Swift SDK host")
+    commands.add_parser("governance-inventory")
     args = parser.parse_args(argv)
     checkout = Path.cwd()
     if not (checkout / "ToolkitTests").is_dir() or not (checkout / "Kernel" / "CMakeLists.txt").is_file():
         parser.error("run the gate from the root of a source checkout")
     sys.path.insert(0, str(checkout))
+    if args.command == "governance-inventory":
+        from aerospatial_tools.Governance.inventory import verify
+        receipt = verify(checkout)
+        print(json.dumps(receipt, sort_keys=True))
+        return 0 if receipt["passed"] else 1
+
     if args.command == "benchmark-regression":
         from aerospatial_tools.Performance.benchmark_regression import qualify
 
