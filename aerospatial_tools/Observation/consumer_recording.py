@@ -199,7 +199,10 @@ def qualify(config, events, video, output, manifest):
     mount = MovingMount(epoch=epoch, body_from_mount=cfg["body_from_mount"],
                         mount_from_camera=cfg["mount_from_camera"], fixed=cfg["fixed_mount"],
                         **cfg.get("mount_model", {}))
-    engine = PassiveCameraEngine(cfg["intrinsics"], fusion, mount, cfg["world_from_camera"])
+    place_config = {name: cfg[name] for name in ("place_calibration_id", "place_keyframe_interval_ns")
+                    if name in cfg}
+    engine = PassiveCameraEngine(cfg["intrinsics"], fusion, mount, cfg["world_from_camera"],
+                                 **place_config)
     report = dict(frames=0, records=0, exposure_verified_frames=0, hardware_attested=False,
                   evidence_kind="passive-host-replay", dispositions={})
     frames = VideoFileSource(video).frames()
@@ -221,7 +224,14 @@ def qualify(config, events, video, output, manifest):
                     if not f or f.index != row["index"]:
                         raise ValueError("decoded video and callback frame receipts differ")
                     observed = engine.frame(f.image, row["receipt_ns"])
-                    out.write(_emit(asdict(observed)))
+                    record = asdict(observed)
+                    if observed.place is None:
+                        record.pop("place")
+                    else:
+                        places = report.setdefault("place_dispositions", {})
+                        place_status = observed.place["status"]
+                        places[place_status] = places.get(place_status, 0)+1
+                    out.write(_emit(record))
                     report["frames"] += 1
                     report["exposure_verified_frames"] += observed.hardware_exposure_verified
                     disposition = observed.visual

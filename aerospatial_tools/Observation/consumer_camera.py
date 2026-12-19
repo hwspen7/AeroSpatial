@@ -9,6 +9,7 @@ from aerospatial_tools.visual_geometry import _camera_matrix
 from aerospatial_tools.VisualFrontend.aerial_frontend import (
     AerialPair, GroundConstraint, ReadoutConstraint, estimate_aerial_pair,
 )
+from aerospatial_tools.VisualFrontend.place_recognition import PlaceFrame, PlaceRecognizer
 from aerospatial_tools.visual_inertial import _transform
 from .callback_alignment import OffsetReport, OffsetTracker
 from .consumer_fusion import MAX_AGE_NS, SECOND, ConsumerFusion, ConsumerPose, Telemetry, _clock, _real, _wrap
@@ -28,6 +29,7 @@ class PassiveFrameResult:
     visual_translation_m: tuple | None = None
     translation_error_bound_m: tuple | None = None
     visual_quality: dict | None = None
+    place: dict | None = None
 
 
 def _quality(relative):
@@ -45,7 +47,9 @@ class PassiveCameraEngine:
     A video receipt is never written as a hardware exposure timestamp.
     """
 
-    def __init__(self, intrinsics, fusion, mount, world_from_camera, *, documented_global_shutter=False):
+    def __init__(self, intrinsics, fusion, mount, world_from_camera, *,
+                 documented_global_shutter=False, place_calibration_id=None,
+                 place_keyframe_interval_ns=SECOND):
         if type(documented_global_shutter) is not bool:
             raise ValueError("explicit shutter declaration required")
         if not isinstance(fusion, ConsumerFusion) or not isinstance(mount, MovingMount):
@@ -55,6 +59,18 @@ class PassiveCameraEngine:
         self.fusion = fusion
         self.timing = OffsetTracker()
         self.documented_global_shutter = documented_global_shutter
+        if (place_calibration_id is not None and
+                (type(place_calibration_id) is not str or not place_calibration_id or
+                 len(place_calibration_id) > 64 or not place_calibration_id.isprintable())):
+            raise ValueError("invalid place calibration identity")
+        if type(place_keyframe_interval_ns) is not int or place_keyframe_interval_ns <= 0:
+            raise ValueError("invalid place keyframe interval")
+        self._place = (None if place_calibration_id is None
+                       else PlaceRecognizer(epoch=fusion.source_epoch))
+        self._place_calibration_id = place_calibration_id
+        self._place_interval = place_keyframe_interval_ns
+        self._place_clock = None
+        self._place_sequence = 0
         self._last_frame_pose = None
         self.enroll_visual_anchor(world_from_camera)
         self._heading = None
@@ -71,6 +87,33 @@ class PassiveCameraEngine:
         self._heading = self._frame = None
         self._last_frame_pose = None
         self._anchored = False
+        if self._place is not None:
+            self._place.reset(epoch)
+            self._place_clock = None
+            self._place_sequence = 0
+
+    def _place_frame(self, image, receipt_ns, epoch, deadline_ns):
+        if self._place is None or (self._place_clock is not None and
+                                  receipt_ns-self._place_clock < self._place_interval):
+            return None
+        frame = PlaceFrame(frame_id=f"{epoch}:{receipt_ns}", sequence=self._place_sequence,
+                           epoch=epoch, receipt_ns=receipt_ns,
+                           calibration_id=self._place_calibration_id,
+                           image=image, intrinsics=self.intrinsics)
+        result = self._place.observe(frame, now_ns=receipt_ns, deadline_ns=deadline_ns)
+        if result.status != "timeout":
+            self._place_clock = receipt_ns
+            self._place_sequence += 1
+        proof = result.evidence
+        output = {"status": result.status, "reason": result.reason,
+                  "trace_id": None if proof is None else proof.trace_id}
+        if proof is not None:
+            output.update(first_frame=proof.first_frame, second_frame=proof.second_frame,
+                          first_digest=proof.first_digest, second_digest=proof.second_digest,
+                          model=proof.model, geometric_inliers=proof.geometric_inliers,
+                          holdout_inliers=proof.holdout_inliers,
+                          reprojection_p95_px=proof.reprojection_p95_px)
+        return output
 
     def telemetry(self, value, now_ns):
         receipt = self.fusion.observe(value, now_ns)
@@ -126,7 +169,8 @@ class PassiveCameraEngine:
         if previous is None:
             self._frame = receipt_ns, stored_image, readout, ground, epoch
             self._last_frame_pose = pose
-            return PassiveFrameResult(receipt_ns, pose, "initial", alignment)
+            return PassiveFrameResult(receipt_ns, pose, "initial", alignment, place=self._place_frame(
+                stored_image, receipt_ns, epoch, deadline_ns))
         started, before, old_readout, old_ground, old_epoch = previous
         # A missing prior/present height forbids metric scale for this
         # pair, but must not stall optical tracking or re-enrollment.
@@ -145,7 +189,8 @@ class PassiveCameraEngine:
         state = dict(translation_direction=relative.translation_direction,
                      visual_translation_m=relative.translation_m,
                      scale_provenance=relative.scale_provenance if relative.translation_m is not None else "telemetry-only",
-                     translation_error_bound_m=relative.metric_error_bound_m,visual_quality=quality)
+                     translation_error_bound_m=relative.metric_error_bound_m,visual_quality=quality,
+                     place=self._place_frame(stored_image, receipt_ns, epoch, deadline_ns))
         if relative.rotation is None:
             self._anchored = False
             return PassiveFrameResult(receipt_ns, pose, relative.status, alignment, **state)

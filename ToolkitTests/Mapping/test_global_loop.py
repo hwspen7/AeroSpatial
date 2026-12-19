@@ -44,47 +44,48 @@ class GlobalLoopTests(unittest.TestCase):
         return s
 
     def test_accepted_loop_moves_trajectory_and_map_then_revokes_exactly_after_reopen(self):
-        with tempfile.TemporaryDirectory() as root:
-            path = Path(root) / 'map.sqlite'
-            m, clean = self.make(path), self.make()
-            baseline, clean_scene = self.route(m), self.route(clean)
-            accepted = m.accept(proof(verification=visual_evidence()), epoch=0,
-                                expected_revision=baseline['revision'])
-            self.assertLess(accepted['trajectory']['image-10'][0][0], 9.)
-            self.assertLess(accepted['landmarks']['point-10'][0], 9.)
-            self.assertTrue(accepted['closures']['a'*64]['active'])
-            later = append(m, accepted, 11)
-            baseline_later = append(clean, clean_scene, 11)
-            reopened = self.make(path)
-            self.assertEqual(reopened.snapshot(), later)
-            review = later['closures']['a'*64]['proof']['verification']
-            self.assertEqual(review['association_sha256'], 'f'*64)
-            self.assertEqual(review['fit_inliers'], 20)
-            self.assertEqual(review['holdout_inliers'], 12)
-            evidence = proof('b', 'survey', 10., 15, .04)
-            restored = reopened.revoke('a'*64, evidence, epoch=0,
-                                       expected_revision=later['revision'])
-            self.assertEqual(restored['trajectory'], baseline_later['trajectory'])
-            self.assertEqual(restored['landmarks'], baseline_later['landmarks'])
-            self.assertTrue(restored['closures']['a'*64]['accepted'])
-            self.assertFalse(restored['closures']['a'*64]['active'])
-            self.assertEqual(restored['closures']['a'*64]['contradiction']['source_id'], 'survey')
-            self.assertEqual(m.snapshot(), restored)
-            # Removing one false closure must reproduce the optimized
-            # counterfactual while preserving another valid constraint.
-            other = replace(proof('c', 'alternate-place', 9., 16, .05),
-                            edge=RelativeEdge('image-0', 'image-11', (9., 0., 0.), ZERO, .05, .05))
-            expected = clean.accept(other, epoch=0, expected_revision=baseline_later['revision'])
-            trial = self.make()
-            first_state = self.route(trial)
-            false_state = trial.accept(proof(), epoch=0, expected_revision=first_state['revision'])
-            full = append(trial, false_state, 11)
-            both = trial.accept(other, epoch=0, expected_revision=full['revision'])
-            solved = trial.revoke('a'*64, proof('b', 'survey', 10., 17, .04),
-                                  epoch=0, expected_revision=both['revision'])
-            self.assertTrue(solved['closures']['c'*64]['active'])
-            self.assertEqual(solved['trajectory'], expected['trajectory'])
-            self.assertEqual(solved['landmarks'], expected['landmarks'])
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        path = Path(folder.name) / 'map.sqlite'
+        m, clean = self.make(path), self.make()
+        baseline, clean_scene = self.route(m), self.route(clean)
+        accepted = m.accept(proof(verification=visual_evidence()), epoch=0,
+                            expected_revision=baseline['revision'])
+        self.assertLess(accepted['trajectory']['image-10'][0][0], 9.)
+        self.assertLess(accepted['landmarks']['point-10'][0], 9.)
+        self.assertTrue(accepted['closures']['a'*64]['active'])
+        later = append(m, accepted, 11)
+        baseline_later = append(clean, clean_scene, 11)
+        reopened = self.make(path)
+        self.assertEqual(reopened.snapshot(), later)
+        review = later['closures']['a'*64]['proof']['verification']
+        self.assertEqual(review['association_sha256'], 'f'*64)
+        self.assertEqual(review['fit_inliers'], 20)
+        self.assertEqual(review['holdout_inliers'], 12)
+        evidence = proof('b', 'survey', 10., 15, .04)
+        restored = reopened.revoke('a'*64, evidence, epoch=0,
+                                   expected_revision=later['revision'])
+        self.assertEqual(restored['trajectory'], baseline_later['trajectory'])
+        self.assertEqual(restored['landmarks'], baseline_later['landmarks'])
+        self.assertTrue(restored['closures']['a'*64]['accepted'])
+        self.assertFalse(restored['closures']['a'*64]['active'])
+        self.assertEqual(restored['closures']['a'*64]['contradiction']['source_id'], 'survey')
+        self.assertEqual(m.snapshot(), restored)
+        # Removing one false closure must reproduce the optimized
+        # counterfactual while preserving another valid constraint.
+        other = replace(proof('c', 'alternate-place', 9., 16, .05),
+                        edge=RelativeEdge('image-0', 'image-11', (9., 0., 0.), ZERO, .05, .05))
+        expected = clean.accept(other, epoch=0, expected_revision=baseline_later['revision'])
+        trial = self.make()
+        first_state = self.route(trial)
+        false_state = trial.accept(proof(), epoch=0, expected_revision=first_state['revision'])
+        full = append(trial, false_state, 11)
+        both = trial.accept(other, epoch=0, expected_revision=full['revision'])
+        solved = trial.revoke('a'*64, proof('b', 'survey', 10., 17, .04),
+                              epoch=0, expected_revision=both['revision'])
+        self.assertTrue(solved['closures']['c'*64]['active'])
+        self.assertEqual(solved['trajectory'], expected['trajectory'])
+        self.assertEqual(solved['landmarks'], expected['landmarks'])
 
     def test_fake_and_replayed_geometry_do_not_commit(self):
         m = self.make()
