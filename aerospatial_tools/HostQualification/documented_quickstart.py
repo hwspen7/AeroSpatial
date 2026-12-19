@@ -9,7 +9,7 @@ import re
 import shutil
 import tempfile
 
-from .documented_editable import clean_environment, environment, run
+from .documented_editable import clean_environment, environment, exact_block, run, run_shell
 
 LOCK = "Scripts/Dependencies/runtime.lock"
 DEMO = (("validate", "Fixtures/session.jsonl"), ("report", "Fixtures/session.jsonl"))
@@ -21,8 +21,19 @@ NATIVE = {
 }
 
 
+def shell_recipe(root, *, windows):
+    text = (Path(root)/"README.md").read_text(encoding="utf-8")
+    if "### No-extras offline demo" not in text or "### Full strict regression" not in text:
+        raise ValueError("missing README quickstart sections")
+    section = text.split("### No-extras offline demo", 1)[1].split("### Full strict regression", 1)[0]
+    language = "powershell" if windows else "sh"
+    return exact_block(section, language, ["python -m aerospatial_tools "+" ".join(args) for args in DEMO])
+
+
 def verify_document(root):
     text = (Path(root)/"README.md").read_text(encoding="utf-8")
+    shell_recipe(root, windows=False)
+    shell_recipe(root, windows=True)
     boundary = text.index("### Full strict regression")
     demo = text[text.index("### No-extras offline demo"):boundary]
     strict = text[boundary:]
@@ -42,16 +53,28 @@ def suite_count(output):
 
 def demo_gate(root, scratch, env):
     scratch.mkdir()
-    _, python = environment(root, scratch, env)
+    bin_dir, python = environment(root, scratch, env)
     absent = ("from importlib.util import find_spec;"
               "assert all(find_spec(m) is None for m in "
               "('numpy','scipy','cv2','cryptography','onnx','onnxruntime'))")
     run([python, "-I", "-c", absent], scratch, env)
-    validate, report = [json.loads(run([python, "-m", "aerospatial_tools", *args], root, env))
-                        for args in DEMO]
+    demo_env = dict(env, PATH=str(bin_dir)+os.pathsep+env.get("PATH", ""))
+    output = run_shell(shell_recipe(root, windows=os.name=="nt"), root, demo_env)
+    decoder = json.JSONDecoder()
+    validate, end = decoder.raw_decode(output.lstrip())
+    report = json.loads(output.lstrip()[end:].strip())
     if validate["issue_count"] != 0 or validate["total_records"] <= 0 or report["integrity"] != validate:
         raise ValueError("offline demo did not validate and report the same checked-in fixture")
     return validate["total_records"]
+
+
+def verify_demo(root):
+    root = Path(root).resolve()
+    verify_document(root)
+    with tempfile.TemporaryDirectory(prefix="offline-quickstart-") as scratch:
+        count = demo_gate(root, Path(scratch)/"demo", clean_environment())
+    return dict(passed=True, platform=platform.system(), demo_records=count,
+                extras_installed_in_demo=False, documented_shell="powershell" if os.name=="nt" else "sh")
 
 
 def native_environment(root, scratch, env):
@@ -98,8 +121,15 @@ def verify(root):
              "-r", LOCK], root, strict, timeout=900)
         run([python, "-m", "pip", "install", "--no-deps", "--no-build-isolation", "-e", "."],
             root, strict)
+        cli = bin_dir/("aerospatial.exe" if os.name=="nt" else "aerospatial")
+        if "usage:" not in run([cli, "spatial-demo", "--help"], scratch, strict):
+            raise ValueError("mapping demo help unavailable from the locked installation")
+        mapping = json.loads(run([cli, "spatial-demo", "--seed", "42"], scratch, strict))
+        if mapping["status"] != "passed":
+            raise ValueError("locked mapping demo failed")
         output = run([python, root/"Scripts/Validation/run-regression-suite.py", "all"],
                      root, strict, timeout=1800)
         passed = suite_count(output)
     return dict(passed=True, platform=platform.system(), demo_records=count, extras_installed_in_demo=False,
-                strict_tests=passed, strict_skips=0, strict_failures=0, lock=LOCK)
+                strict_tests=passed, strict_skips=0, strict_failures=0, lock=LOCK,
+                installed_mapping_demo_passed=True)

@@ -44,8 +44,9 @@ memory; the evidence store holds metadata rather than video pixels. The
 quality gate rejects missing evidence, insufficient matches, uncertainty
 violations, low inlier ratios and unverified metric coordinates.
 
+Use the [locked Python environment](../../README.md#full-strict-regression) for these optional tools.
+
 ```sh
-python -m pip install -e '.[vision]'
 PYTHONPATH=. python -m aerospatial_tools video-evidence \
   reference.avi observations.avi observations.sqlite3 \
   --session experiment01 --place testsite --calibration unverified

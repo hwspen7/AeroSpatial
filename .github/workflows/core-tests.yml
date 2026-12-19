@@ -556,6 +556,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+      - name: Run the documented dependency-free replay with the host shell
+        run: python -m aerospatial_tools.Validation.audit_gate documented-offline-demo
       - name: Verify documented editable installation and console help
         run: python -m aerospatial_tools.Validation.audit_gate documented-editable-install
       - name: Install both exact SDK builds and run one old client against both

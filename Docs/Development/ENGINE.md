@@ -64,7 +64,7 @@ Use the local .dylib on macOS or .dll on Windows.
 
 ## Local mapping and Studio
 
-Install the mapping dependencies with `python -m pip install -e '.[mapping]'`.
+Install the mapping dependencies using the [locked environment](../../README.md#full-strict-regression).
 Use a fresh database per coordinate frame, calibration and monotonic time base.
 
 ```python
@@ -172,7 +172,7 @@ exceeds 1,048,576 samples. Defaults cap the output at 500,000 vertices and 1,000
 ## CUDA geometry
 
 On a machine with a matching NVIDIA driver and CUDA toolkit, install
-`python -m pip install -e '.[mapping,cuda]'`. Select `--backend cuda` explicitly
+the `Scripts/Dependencies/cuda.lock` profile in the [locked setup](../../README.md#full-strict-regression). Select `--backend cuda` explicitly
 for the mesh command. CUDA accelerates backprojection and rigid XYZ batches.
 Voxel aggregation, registration, meshing and graph optimization use the CPU.
 The following commands require physical CUDA execution and reject simulation.
