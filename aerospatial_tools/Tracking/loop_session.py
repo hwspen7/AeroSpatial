@@ -70,10 +70,12 @@ class LoopMappingSession:
                                 deadline_ns=deadline_ns)
         # No expensive image operation remains after the frame is committed.
         # A timeout or failed pose generation above never populates the index.
-        self.places.commit(transaction)
+        enrolled = self.places.commit(transaction)
         evidence = result.evidence
         if evidence is None:
             return LoopObservation(scene, result, "none", result.reason)
+        if not enrolled:
+            return LoopObservation(scene, result, "refused", "appearance-index-commit-refused")
         if evidence.model != "rigid":
             return LoopObservation(scene, result, "projective-only", "no-independent-metric-geometry")
         if (evidence.second_frame != image.frame_id or evidence.epoch != image.epoch

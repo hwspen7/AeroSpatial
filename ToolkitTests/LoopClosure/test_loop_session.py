@@ -164,3 +164,26 @@ class EmbeddedLoopSessionTests(TestCase):
                 self.assertEqual(reopened.snapshot(), undone)
             finally:
                 reopened.close()
+
+            retained = LoopMappingSession(Path(work)/"posting-failure.sqlite",
+                                          "aerial-lens", "calibrated-camera")
+            try:
+                revision = 0
+                for i in range(11):
+                    key = f"frame-{i}"
+                    picture = scene if i == 0 else corner_scene(100+i)
+                    image = frame(key, i, picture, epoch=0, depth=depth)
+                    metric = LoopFrame(key, image.receipt_ns, {key: (0., 0., 4.)})
+                    edge = None if not i else RelativeEdge(f"frame-{i-1}", key,
+                                                            (.15, 0., 0.), (0., 0., 0.))
+                    revision = retained.observe(image, metric, edge, expected_revision=revision).scene["revision"]
+                image = frame("frame-11", 11, moved(scene, 12., -8.), epoch=0, depth=depth)
+                metric = LoopFrame(image.frame_id, image.receipt_ns, {})
+                edge = RelativeEdge("frame-10", image.frame_id, (.15, 0., 0.), (0., 0., 0.))
+                with patch.object(retained.places, "commit", return_value=False):
+                    refusal = retained.observe(image, metric, edge, expected_revision=revision)
+                self.assertEqual(refusal.closure_status, "refused")
+                self.assertEqual(refusal.scene["closures"], {})
+                self.assertIn(image.frame_id, refusal.scene["trajectory"])
+            finally:
+                retained.close()
