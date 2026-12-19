@@ -595,6 +595,12 @@
       "responsibility": "Operator opts in; host owns local storage, access and retention"
     },
     {
+      "source": "aerospatial_tools/Observation/consumer_recording.py::capture_manifest",
+      "type": "entrypoint",
+      "flow": "local-store",
+      "responsibility": "The authorized host retains original video and callback records locally, pins their digests, and controls destination and retention. No remote upload occurs."
+    },
+    {
       "source": "aerospatial_tools/Performance/minimum_device_worker.py::recorded_input",
       "type": "entrypoint",
       "flow": "local-store",
