@@ -745,3 +745,37 @@ observation. Keep the existing estimator delay, age and noise limits; the
 recorder does not fit clocks or synthesize sensor timestamps. The installed
 decoder and legacy recording output remain unchanged unless the host opts in
 to named site, raw sensor, or normalized pose output.
+
+### Surveyed site and external map alignment
+
+Use WGS 84 ellipsoidal latitude, longitude and height for geocentric
+conversion, followed by EPSG method 9837 for east, north and up in metres.
+Orthometric height requires an explicitly named vertical reference and
+a signed local geoid undulation; per NOAA NGS, ellipsoidal height is
+orthometric height plus that undulation. The published
+[IOGP control](https://www.iogp.org/wp-content/uploads/2019/09/373-07-02.pdf#page=99)
+and [PROJ example](https://proj.org/en/stable/operations/conversions/topocentric.html)
+round the answer to millimetres; permit at most 2 mm on those independent
+component comparisons. Internally composed round trips use the existing
+0.1 mm native/reference coordinate parity allowance.
+
+The forward elevation range retains the existing 10,000 km positive
+ceiling, and negative ellipsoid heights must lie outside the ambiguous
+deep interior. The lower height boundary is minus half the WGS 84 minor
+radius: there the normal-coordinate iteration has derivative bounded by
+0.1 because the first eccentricity squared is below 0.007 and the relevant
+normal radius denominator stays above about half an Earth radius. A
+maximum of 16 iterations reduces an initial angular interval at most pi
+to near double precision. Do not extrapolate an inverse through the
+Earth centre. Exact poles have no unique longitude; return the site's
+reference meridian when the distance to the polar axis is at or below
+one floating-point unit at Earth scale.
+
+Surveyed map alignment uses a rigid, proper transform at the input's
+declared metre scale. Three noncollinear controls fix rotation and
+translation; require at least three noncollinear, independent held-out
+controls too. Reuse the surveyed cross-rig residual ceiling of 20 mm,
+0.06 m second-axis RMS spread already used for alignment, and the
+256-point geometric work budget. Admission requires the maximum
+residual of each group inside the caller's declared budget, never wider
+than the existing 20 mm survey ceiling. No validation point is refit.
