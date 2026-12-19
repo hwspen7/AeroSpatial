@@ -137,16 +137,18 @@ def run_workload(inputs, expected, cpu, native):
     from aerospatial_tools.camera_replay import tracks
     from aerospatial_tools.incremental_vio import IncrementalVIO
     from aerospatial_tools.tracking_status import VisualTrackingLost
+    from aerospatial_tools.Performance.minimum_device_store import DurablePoseStore
 
     cv2.setNumThreads(1)
     cv2.setRNGSeed(159)
     frame, intrinsics, baseline, body, velocity, bias, imu_ns, imu = inputs
     anchor = frame(0)
     worker = IncrementalVIO(intrinsics, anchor, body, velocity, bias, tracks, stereo_baseline_m=baseline)
-    completion = []
+    completion = [None] * expected
     diagnostics = os.environ.get("AEROSPATIAL_MINIMUM_DEVICE_TIMINGS") == "1"
     timing_rows = [None] * expected if diagnostics else None
     decode_rows = [None] * expected if diagnostics else None
+    estimator_rows = [None] * expected if diagnostics else None
 
     def observed_frame(index):
         decoding = perf_counter_ns()
@@ -159,12 +161,13 @@ def run_workload(inputs, expected, cpu, native):
 
     with TemporaryDirectory(prefix="minimum-device-") as directory:
         target = Path(directory) / "poses.sqlite"
-        db = sqlite3.connect(target)
-        try:
-            db.execute("PRAGMA journal_mode=WAL")
-            db.execute("PRAGMA synchronous=FULL")
-            db.execute("CREATE TABLE pose (serial INTEGER PRIMARY KEY, exposure INTEGER NOT NULL UNIQUE, matrix BLOB NOT NULL)")
-            db.commit()
+        def committed(index, durable):
+            completion[index] = durable-start
+            if diagnostics:
+                timing_rows[index] = (start+index*PERIOD_NS, *decode_rows[index],
+                                      *estimator_rows[index], durable)
+
+        with DurablePoseStore(target, committed) as writer:
             sensor = PackageTelemetry(Path("/sys"), cpu) if native else None
             before = runtime_counters() if diagnostics else None
             start = perf_counter_ns()
@@ -176,23 +179,19 @@ def run_workload(inputs, expected, cpu, native):
                     try:
                         poses, _ = worker.advance([incoming], imu_ns[lo:hi], imu[lo:hi])
                     except VisualTrackingLost:
-                        completion.append(None)
+                        pass
                     else:
                         estimated = perf_counter_ns() if diagnostics else None
                         matrix = np.asarray(poses[0], dtype="<f8")
                         if matrix.shape != (4,4) or not np.isfinite(matrix).all():
                             raise ValueError("invalid metric pose")
-                        with db:
-                            db.execute("INSERT INTO pose VALUES (?, ?, ?)",
-                                       (index, incoming.exposure_ns, matrix.tobytes()))
-                        durable = perf_counter_ns()
-                        completion.append(durable-start)
                         if diagnostics:
-                            timing_rows[index] = (start+index*PERIOD_NS, *decode_rows[index],
-                                                  estimating, estimated, durable)
+                            estimator_rows[index] = (estimating, estimated)
+                        writer.submit((index, incoming.exposure_ns, matrix.tobytes()))
                         anchor = incoming
                     if sensor is not None:
                         sensor.update()
+            writer.flush()
             wait = start + expected * PERIOD_NS - perf_counter_ns()
             if wait > 0:
                 sleep(wait/1e9)
@@ -200,8 +199,6 @@ def run_workload(inputs, expected, cpu, native):
                 sensor.update()
             interval = perf_counter_ns()-start
             after = runtime_counters() if diagnostics else None
-        finally:
-            db.close()
         db = sqlite3.connect(target.as_uri()+"?mode=ro", uri=True)
         try:
             durable_rows, minimum_matrix_bytes = db.execute(

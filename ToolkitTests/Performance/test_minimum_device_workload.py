@@ -132,6 +132,61 @@ class MinimumDeviceWorkloadTests(unittest.TestCase):
                 next(frames)
         self.assertEqual(requested, [1, 2])
 
+    def test_writer_reports_only_committed_rows_and_drains_ready_backlog(self):
+        import sqlite3
+        from aerospatial_tools.Performance.minimum_device_store import DurablePoseStore
+
+        began, release = Event(), Event()
+        groups, finished = [], []
+        def before_commit(rows):
+            groups.append(tuple(row[0] for row in rows))
+            if rows[0][0] == 0:
+                began.set()
+                self.assertTrue(release.wait(2))
+        with TemporaryDirectory() as root:
+            target = Path(root)/"pose.db"
+            with DurablePoseStore(target, lambda index, stamp: finished.append((index, stamp)),
+                                  before_commit=before_commit) as writer:
+                writer.submit((0, 1, bytes(128)))
+                self.assertTrue(began.wait(2))
+                writer.submit((1, 2, bytes(128)))
+                writer.submit((2, 3, bytes(128)))
+                self.assertEqual(finished, [])
+                release.set()
+                writer.flush()
+                self.assertEqual([index for index, _ in finished], [0, 1, 2])
+            self.assertEqual(groups, [(0,), (1, 2)])
+            self.assertEqual([index for index, _ in finished], [0, 1, 2])
+            self.assertEqual(sorted(stamp for _, stamp in finished),
+                             [stamp for _, stamp in finished])
+            with sqlite3.connect(target) as db:
+                self.assertEqual(db.execute("SELECT serial FROM pose ORDER BY serial").fetchall(),
+                                 [(0,), (1,), (2,)])
+
+    def test_writer_aborts_failed_transaction_and_does_not_acknowledge_its_rows(self):
+        import sqlite3
+        from aerospatial_tools.Performance.minimum_device_store import DurablePoseStore
+
+        began, release = Event(), Event()
+        finished = []
+        def before_commit(rows):
+            if rows[0][0] == 0:
+                began.set()
+                self.assertTrue(release.wait(2))
+        with TemporaryDirectory() as root:
+            target = Path(root)/"pose.db"
+            with self.assertRaises(sqlite3.IntegrityError):
+                with DurablePoseStore(target, lambda index, stamp: finished.append(index),
+                                      before_commit=before_commit) as writer:
+                    writer.submit((0, 1, bytes(128)))
+                    self.assertTrue(began.wait(2))
+                    writer.submit((1, 2, bytes(128)))
+                    writer.submit((2, 2, bytes(128)))
+                    release.set()
+            self.assertEqual(finished, [0])
+            with sqlite3.connect(target) as db:
+                self.assertEqual(db.execute("SELECT serial FROM pose ORDER BY serial").fetchall(), [(0,)])
+
     def test_controlled_timeout_reaps_child(self):
         with self.assertRaises(TimeoutError):
             workload.run_child([sys.executable, "-c", "import time; time.sleep(10)"], timeout=0.1)

@@ -17,6 +17,7 @@ import sys
 from time import perf_counter_ns, sleep
 
 PERIOD_NS = 50_000_000
+MAX_POSE_LATENCY_NS = 3 * PERIOD_NS
 IMU_PERIOD_NS = PERIOD_NS // 10
 FIXTURE_PAIRS = 120
 NATIVE_PAIRS = 1200
@@ -52,7 +53,7 @@ def evaluate(trace, *, expected):
         previous = completed
         elapsed = completed - i * PERIOD_NS
         latencies.append(elapsed)
-        dropped += elapsed > 3 * PERIOD_NS
+        dropped += elapsed > MAX_POSE_LATENCY_NS
     if not latencies or _integer(trace["durable_rows"], "durable row count") != len(latencies):
         raise ValueError("committed poses do not match the timing trace")
     sorted_latencies = sorted(latencies)
@@ -67,7 +68,7 @@ def evaluate(trace, *, expected):
         raise ValueError("package telemetry sampling interval exceeded workload bound")
     power = energy * 1000 / telemetry_ns
     fps = (expected - dropped) * 1_000_000_000 / (expected * PERIOD_NS)
-    checks = dict(p95=p95 <= 2 * PERIOD_NS, p99=p99 <= 3 * PERIOD_NS,
+    checks = dict(p95=p95 <= 2 * PERIOD_NS, p99=p99 <= MAX_POSE_LATENCY_NS,
                   fps=fps >= 19.8, drops=100 * dropped <= expected,
                   rss=rss <= RSS_BYTES, power=power <= MAX_PACKAGE_WATTS, thermal=events == 0)
     return dict(passed=all(checks.values()), checks=checks, expected_pairs=expected,
