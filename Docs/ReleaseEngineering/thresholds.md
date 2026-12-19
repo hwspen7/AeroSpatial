@@ -325,3 +325,19 @@ marks it In Copyright - Non-Commercial Use Permitted. Follow the
 do not distribute the capture in an SDK. Ground truth may supply controlled
 degraded observations in a separate software fixture and may score a sealed
 result; it may not initialize the independent raw-sensor cold-start estimator.
+
+### Report epoch for a drifting offset
+
+The inferred offset describes the report epoch, not the center of its
+trailing observation window. Keep the original offset search range,
+sample cadence, motion floor, ambiguity test, and 25 ms credible half-width.
+Use the existing two-second slope history and require at least half that
+window between reference centers before scheduling a correction. Each
+center is weighted by the rate fit's Fisher information. Extrapolate from
+the latest center to the report time using the observed center-to-center
+lag rate. Two lag estimates are quantized to half a search cell each;
+a conservative slope uncertainty is one full cell divided by the observed
+center separation. Propagate it over the extrapolation horizon in
+quadrature with the fitted uncertainty. Existing fixed and jitter cases
+must preserve their acceptance contract. A uniform slow-drift fixture must
+also fall inside the already declared 95% interval at the reported epoch.
