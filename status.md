@@ -2097,3 +2097,30 @@ checked out the same source and printed `Executed 23 tests, with 0 failures
 (0 unexpected)` and `** TEST SUCCEEDED **` for iPhone 16 Pro on iOS 18.5.
 The initial and repeated macOS failures on the previous source remain
 recorded above.
+
+## Original Easy raw optical comparison
+
+The complete publisher-pinned `V1_01_easy` input was replayed at
+`ac9e4e1b92e2284df2cb7957f694d39c657d8a62`. All 2,912 original exposures
+produced estimates. Before opening either reference stream, the estimator
+sealed the timestamp and pose arrays as SHA-256
+`a2f8dfb43c6dec846c93c84768b86fb920c55b4c53b0e3671d1e2acf0847a152`.
+Both rows below use the same sealed estimate. The raw optical comparison uses
+the publisher marker calibration, the existing reference interpolation
+bound, and the existing first-paired-pose translation/yaw gauge; no scale
+fit, extrapolation, frame cropping, or ground-truth-assisted estimation
+was used. The original source frontier remains the coverage denominator.
+
+| Reference | Covered original exposures | Position RMSE | Attitude RMSE | Relative position p95 | Relative attitude p95 | Full-frontier verdict |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Raw Vicon | 2,895/2,912 | 0.205953 m | 3.430066 deg | 0.046947 m | 1.165167 deg | 0 |
+| Publisher Vicon/IMU state reference | 2,871/2,912 | 0.236717 m | 3.983424 deg | 0.079235 m | 0.976021 deg | 0 |
+
+All four diagnostic error values were inside the existing limits
+(0.25 m, 5 deg, 0.15 m, and 4 deg). The raw Vicon comparison has measurements
+for indices 0 through 2894 inclusive and none for 2895 through 2911;
+the publisher state reference brackets indices 21 through 2891.
+The exact loss/retry probe still passed. Neither comparison changes
+the frozen gate or its full-coverage result. The separately qualified
+Medium capture remains the complete independent EuRoC benchmark;
+Easy's coded translation and strict revisit rows are unchanged.
