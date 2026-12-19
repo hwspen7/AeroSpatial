@@ -107,3 +107,24 @@ class AuditGateTests(unittest.TestCase):
                 args = Namespace(command=command, expected_count=expected, filter="^example$",
                                  build_dir=Path("build"), config=None, repeat=None)
                 self.assertEqual(audit_gate._focused_tool(args), exit_status)
+    def test_hosted_regression_checkouts_bind_the_exact_candidate(self):
+        import re
+
+        for name, expected_checkouts in (("core-tests.yml", 15), ("ios-manual.yml", 1),
+                                         ("dji-sdk-compile.yml", 1)):
+            with self.subTest(workflow=name):
+                workflow = (ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8")
+                checkouts = re.findall(
+                    r"(?m)^      - uses: actions/checkout@[^\n]+\n((?:        [^\n]*\n)*)", workflow)
+                self.assertEqual(len(checkouts), expected_checkouts)
+                for config in checkouts:
+                    if "path: legacy-source" in config:
+                        if "ref: ${{ env.BASELINE_REVISION }}" in config:
+                            self.assertRegex(workflow, r"(?m)^      BASELINE_REVISION: [a-f0-9]{40}$")
+                        else:
+                            self.assertRegex(config, r"(?m)^          ref: [a-f0-9]{40}$")
+                    else:
+                        self.assertTrue(
+                            "ref: ${{ env.CANDIDATE_REVISION }}" in config or
+                            "ref: ${{ github.event.pull_request.head.sha || github.sha }}" in config,
+                            config)
