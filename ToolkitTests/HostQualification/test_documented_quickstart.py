@@ -17,3 +17,8 @@ class QuickstartDocTests(unittest.TestCase):
             with self.subTest(output=output), self.assertRaises(ValueError):
                 suite_count(output)
         self.assertEqual(suite_count("Ran 15 tests in 0.1s\n\nOK\n"), 15)
+
+    def test_both_documented_shells_expose_identical_demo_commands(self):
+        from aerospatial_tools.HostQualification.documented_quickstart import shell_recipe
+        root = Path(__file__).resolve().parents[2]
+        self.assertEqual(shell_recipe(root, windows=True), shell_recipe(root, windows=False))

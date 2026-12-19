@@ -60,11 +60,10 @@ The latency frontier starts at scheduled host arrival and ends at
 durable pose commit; late completions stay in the latency distribution
 and also count against the real-time output rate.
 
-On Linux x86_64, create a Python environment with the `mapping` extra and
+On Linux x86_64, create a Python environment with the [locked Python dependencies](../../README.md#full-strict-regression), then
 run the resource-confined qualification fixture from the checkout:
 
 ```sh
-python -m pip install -e '.[mapping]' pyyaml
 audit-gate minimum-device-workload
 ```
 

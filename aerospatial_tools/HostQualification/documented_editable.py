@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -13,15 +14,35 @@ COMMANDS = ("aerospatial", "aerospatial-device-kit")
 INSTALL = "python -m pip install -e ."
 
 
-def verify_document(root, *, document=None):
+def exact_block(text, language, lines):
+    expected = "\n".join(lines)
+    if expected not in re.findall(r"^```"+language+r"\n(.*?)\n```$", text, re.M | re.S):
+        raise ValueError(f"missing or stale {language} command recipe")
+    return expected
+
+
+def shell_recipe(root, *, windows, document=None):
     p = document or Path(root)/"Docs/Development/DEVELOPMENT.md"
     text = p.read_text(encoding="utf-8")
-    for language, setup in (("sh", ("python3 -m venv .venv", ". .venv/bin/activate")),
-                            ("powershell", ("py -3 -m venv .venv", r".\.venv\Scripts\Activate.ps1"))):
-        lines = [*setup, INSTALL, *(command+" --help" for command in COMMANDS)]
-        if "\n".join(lines) not in re.findall(r"^```"+language+r"\n(.*?)\n```$", text, re.M | re.S):
-            raise ValueError(f"missing or stale {language} editable install recipe")
+    language, setup = (
+        ("powershell", ("py -3 -m venv .venv", r".\.venv\Scripts\Activate.ps1")) if windows else
+        ("sh", ("python3 -m venv .venv", ". .venv/bin/activate")))
+    return exact_block(text, language, [*setup, INSTALL, *(c+" --help" for c in COMMANDS)])
+
+
+def verify_document(root, *, document=None):
+    for windows in (False, True):
+        shell_recipe(root, windows=windows, document=document)
     return True
+
+
+def run_shell(recipe, root, env):
+    if os.name == "nt":
+        command = ["pwsh", "-NoProfile", "-NonInteractive", "-Command",
+                   "$ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true;\n"+recipe]
+    else:
+        command = ["sh", "-eu", "-c", recipe]
+    return run(command, root, env)
 
 
 def clean_environment():
@@ -50,8 +71,17 @@ def verify(root):
     verify_document(root)
     env = clean_environment()
     with tempfile.TemporaryDirectory(prefix="editable-cli-") as work:
-        bin_dir, python = environment(root, work, env)
-        run([python, "-m", "pip", "install", "-e", "."], root, env)
+        staged = Path(work)/"source"
+        staged.mkdir()
+        for name in ("pyproject.toml", "LICENSE"):
+            shutil.copy2(root/name, staged/name)
+        shutil.copytree(root/"aerospatial_tools", staged/"aerospatial_tools",
+                        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        exact_help = run_shell(shell_recipe(root, windows=os.name == "nt"), staged, env)
+        if not all(f"usage: {command} " in exact_help for command in COMMANDS):
+            raise ValueError("documented shell recipe did not emit both console help results")
+        bin_dir = staged/".venv"/("Scripts" if os.name == "nt" else "bin")
+        python = bin_dir/("python.exe" if os.name == "nt" else "python")
         helps = {}
         for name in COMMANDS:
             executable = bin_dir/(name+(".exe" if os.name=="nt" else ""))
@@ -63,8 +93,9 @@ def verify(root):
                  "import json; d=json.loads(distribution('aerospatial-tools').read_text('direct_url.json'));"
                  "assert d['dir_info']['editable'] is True; print(d['url'])")
         location = run([python, "-I", "-c", check], Path(work), env).strip()
-        expected = root.as_uri()
+        expected = staged.as_uri()
         if location != expected:
             raise ValueError(f"editable install is not rooted in the documented checkout: {location}")
     return dict(passed=True, platform=platform.system(), python=platform.python_version(), cli_help=helps,
-                editable_root=True, invoked_off_checkout=True)
+                editable_root=True, invoked_off_checkout=True,
+                documented_shell="powershell" if os.name=="nt" else "sh")

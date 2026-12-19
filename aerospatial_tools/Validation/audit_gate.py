@@ -262,6 +262,7 @@ def main(argv=None):
     commands.add_parser("windows-checks-isolation", help="Run concurrent PowerShell validation workspaces")
     commands.add_parser("documented-editable-install")
     commands.add_parser("documented-quickstart")
+    commands.add_parser("documented-offline-demo")
     power_loss = commands.add_parser("power-loss-restart", help="Verify independent controlled power-loss evidence")
     power_loss.add_argument("--report", type=Path, required=True)
     power_loss.add_argument("--instrument", type=Path, required=True)
@@ -286,9 +287,11 @@ def main(argv=None):
             timeout=100,
         )
         return completed.returncode
-    if args.command in ("documented-editable-install", "documented-quickstart"):
+    if args.command in ("documented-editable-install", "documented-quickstart", "documented-offline-demo"):
         if args.command == "documented-editable-install":
             from aerospatial_tools.HostQualification.documented_editable import verify
+        elif args.command == "documented-offline-demo":
+            from aerospatial_tools.HostQualification.documented_quickstart import verify_demo as verify
         else:
             from aerospatial_tools.HostQualification.documented_quickstart import verify
         try:

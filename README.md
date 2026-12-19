@@ -83,6 +83,8 @@ parallax-checked triangulation, a fixed-lag out-of-order sensor replay, robust
 indexing, loop evidence validation, intrinsic calibration, uncertainty analysis
 and reproducible motion-model comparison.
 
+Install optional Python capabilities using the [locked environment](#full-strict-regression).
+
 These are **portable software components**, not a claimed flight-validated
 inertial navigation or live SLAM system. Monocular translation has unknown
 scale unless external metric evidence fixes it; raw inertial samples and
@@ -91,8 +93,7 @@ real camera calibration have not been verified on Mavic Air 2. See
 [the spatial acceptance matrix](Docs/Validation/SPATIAL_ACCEPTANCE.md).
 
 ```bash
-python -m pip install -e '.[mapping]'
-PYTHONPATH=. python -m aerospatial_tools spatial-demo --seed 42
+aerospatial spatial-demo --seed 42
 ```
 
 ## Offline integration and safe sharing
@@ -239,10 +240,20 @@ check from the repository root with
 From the repository root, these commands use Python 3.10+ and the standard
 library only. They inspect a checked-in fixture and do not run the regression suite.
 
+POSIX shell (Linux/macOS):
+
 ```sh
 python -m aerospatial_tools validate Fixtures/session.jsonl
 python -m aerospatial_tools report Fixtures/session.jsonl
 ```
+
+PowerShell (Windows):
+
+```powershell
+python -m aerospatial_tools validate Fixtures/session.jsonl
+python -m aerospatial_tools report Fixtures/session.jsonl
+```
+
 
 ### Full strict regression
 
@@ -429,7 +440,6 @@ These algorithms do **not** infer precise GPS positions or control flight.
 
 ```bash
 # Optional capabilities (not needed for the portable core)
-python -m pip install -e '.[vision,privacy]'
 PYTHONPATH=. python -m aerospatial_tools video-probe path/to/local-video.mp4
 PYTHONPATH=. python -m aerospatial_tools vision-match reference.jpg revisit.jpg
 ```
