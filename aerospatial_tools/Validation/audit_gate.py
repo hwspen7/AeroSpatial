@@ -163,14 +163,18 @@ def _app_retention():
             print(error, file=sys.stderr)
             return 1
     sys.stderr.write(result.stderr + result.stdout)
-    names = sorted(set(re.findall(r"Test Case 'AppRetentionTests\.(\w+)' passed", result.stdout)))
+    output = result.stdout + result.stderr
+    pattern = r"Test Case '(?:AppRetentionTests\.(\w+)|-\[[^']*\.AppRetentionTests (\w+)\])' passed"
+    names = sorted(next(name for name in pair if name) for pair in re.findall(pattern, output))
     expected = {
         "testPreviewExcludesActiveAndRequiresUnchangedPlan",
+        "testProtectedSessionMatchesThroughAncestorAliasInBothDirections",
         "testDiskFullAndInterruptedPublicationLeaveSourceAndRestartCanRetry",
         "testCorruptOrUnwritableBackupDoesNotRetireSource",
         "testSeparateBackupRoundTripAndUnsafeDestinationFailsClosed",
     }
-    passed = result.returncode == 0 and set(names) == expected
+    passed = (result.returncode == 0 and len(names) == len(expected)
+              and set(names) == expected and re.search(r"Test Case [^\n]+ skipped", output) is None)
     print(json.dumps(dict(passed=passed, tests=names), sort_keys=True))
     return 0 if passed else 1
 

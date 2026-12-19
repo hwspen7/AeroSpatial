@@ -24,6 +24,32 @@ final class AppRetentionTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: copies[0].path))
     }
 
+    func testProtectedSessionMatchesThroughAncestorAliasInBothDirections() async throws {
+        let manager = FileManager.default
+        let workspace = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let actual = workspace.appendingPathComponent("actual", isDirectory: true)
+        let alias = workspace.appendingPathComponent("alias", isDirectory: true)
+        let root = actual.appendingPathComponent("sessions", isDirectory: true)
+        let aliasRoot = alias.appendingPathComponent("sessions", isDirectory: true)
+        defer { try? manager.removeItem(at: workspace) }
+        let old = try await session(root)
+        let active = try await session(root)
+        try manager.createSymbolicLink(at: alias, withDestinationURL: actual)
+        let aliasActive = aliasRoot.appendingPathComponent(active.lastPathComponent, isDirectory: true)
+        let aliasOld = aliasRoot.appendingPathComponent(old.lastPathComponent, isDirectory: true)
+        let candidate = try SessionRetention.preview(root: root, keep: 0, protected: [aliasActive])
+        let throughAlias = try SessionRetention.preview(root: aliasRoot, keep: 0, protected: [active])
+        XCTAssertEqual(candidate.names, [old.lastPathComponent])
+        XCTAssertEqual(throughAlias.names, candidate.names)
+        XCTAssertThrowsError(try SessionRetention.apply(candidate, protected: [aliasOld, active])) { error in
+            guard let failure = error as? SessionRetention.Failure, case .stalePlan = failure else {
+                return XCTFail("Unexpected error: \(error)")
+            }
+        }
+        XCTAssertTrue(manager.fileExists(atPath: old.path))
+        XCTAssertTrue(manager.fileExists(atPath: active.path))
+    }
+
     func testDiskFullAndInterruptedPublicationLeaveSourceAndRestartCanRetry() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
