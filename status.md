@@ -2192,3 +2192,28 @@ Standalone installed H.264 capture and replay outputs:
 
 - [iPhone simulator](https://github.com/hwspen7/AeroSpatial/actions/runs/50523697335/job/155894464307): verified checkout of `7b87045`, 23/23 tests, zero failures, `** TEST SUCCEEDED **`.
 - [Foundation CI](https://github.com/hwspen7/AeroSpatial/actions/runs/50523697341): still running at this local receipt; no hosted Foundation pass is credited here.
+
+### Hosted closure for the surveyed site and durable map batch
+
+The exact source `7b870455dea63c0cdddecc8632fef9cb8525f7e7` completed
+[Foundation CI 17/17](https://github.com/hwspen7/AeroSpatial/actions/runs/50523697341)
+and [iPhone simulator 23/23](https://github.com/hwspen7/AeroSpatial/actions/runs/50523697335/job/155894464307).
+The [Linux source job](https://github.com/hwspen7/AeroSpatial/actions/runs/50523697341/job/155894464970)
+checked out that exact SHA and reported 770 Python tests, 44 CTest cases,
+and zero descriptive-naming hits in both direct and documented clean entry
+points. Its capability score was 100/100 with all 65 gates passed.
+The [macOS source job](https://github.com/hwspen7/AeroSpatial/actions/runs/50523697341/job/155894464957)
+checked out the same SHA, ran all 770 tests, and also passed the separate
+21-case contained inference suite including the stopped worker assertion.
+The iPhone job checked out that SHA and reported 23 tests, zero failures
+and `** TEST SUCCEEDED **`.
+
+| Batch gate | State |
+| --- | ---: |
+| Surveyed geographic alignment | 1 |
+| Pose stream and metric map interchange | 1 |
+| Optional independent physical input models | 1 |
+| Long-route durable map scale | 1 |
+
+The four software gates use the exact analytic and recorded observations
+reported above. They do not change the physical device acceptance registers.
