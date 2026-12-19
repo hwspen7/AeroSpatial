@@ -19,6 +19,7 @@ from aerospatial_tools.Mapping.pose_graph import PoseGraph, RelativeEdge
 _ZERO = (0., 0., 0.)
 _MAX_CLOCK = (1 << 63) - 1
 _MAX_EDGES = 3000
+_MAX_FEATURES = 5000
 _SHA = re.compile(r'[a-f0-9]{64}')
 
 
@@ -27,6 +28,19 @@ class LoopFrame:
     frame_id: str
     receipt_ns: int
     landmarks: dict[str, tuple[float, float, float]]
+
+
+@dataclass(frozen=True)
+class LoopVerification:
+    first_image_sha256: str
+    second_image_sha256: str
+    association_sha256: str
+    model: str
+    fit_matches: int
+    fit_inliers: int
+    holdout_matches: int
+    holdout_inliers: int
+    reprojection_p95_px: float
 
 
 @dataclass(frozen=True)
@@ -39,6 +53,7 @@ class LoopProof:
     geometric_inliers: int
     geometric_inlier_ratio: float
     capture_time_uncertainty_ms: float
+    verification: LoopVerification | None = None
 
 
 def _integer(v):
@@ -66,6 +81,24 @@ def _checked(values):
     if not np.isfinite(values).all():
         raise ValueError('nonfinite pose or map result')
     return tuple(map(float, values))
+
+
+def _verification(review, inliers):
+    if review is None:
+        return None
+    if (not isinstance(review, LoopVerification) or not _id(review.model)
+            or not all(type(digest) is str and _SHA.fullmatch(digest) for digest in (
+                review.first_image_sha256, review.second_image_sha256, review.association_sha256))
+            or review.first_image_sha256 == review.second_image_sha256
+            or not all(_integer(count) for count in (review.fit_matches, review.fit_inliers,
+                                                     review.holdout_matches, review.holdout_inliers))
+            or not (1 <= review.fit_inliers <= review.fit_matches
+                    and 1 <= review.holdout_inliers <= review.holdout_matches)
+            or review.fit_matches + review.holdout_matches > _MAX_FEATURES
+            or review.fit_inliers + review.holdout_inliers < inliers
+            or not _finite(review.reprojection_p95_px) or review.reprojection_p95_px < 0):
+        raise ValueError('invalid bounded visual loop verification')
+    return dict(asdict(review), reprojection_p95_px=float(review.reprojection_p95_px))
 
 
 def _edge(e):
@@ -290,7 +323,9 @@ class GlobalLoopMap:
                      if value['contradiction'] is not None)
         if proof.evidence_sha256 in known:
             raise ValueError('replayed metric loop evidence')
+        review = _verification(proof.verification, proof.geometric_inliers)
         evidence = asdict(proof)
+        evidence['verification'] = review
         evidence.update(edge=asdict(motion), geometric_inlier_ratio=float(proof.geometric_inlier_ratio),
                         capture_time_uncertainty_ms=float(proof.capture_time_uncertainty_ms))
         return evidence
