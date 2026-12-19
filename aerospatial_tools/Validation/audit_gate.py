@@ -67,6 +67,11 @@ def main(argv=None):
         command.add_argument("legacy_probe_dir", type=Path)
         command.add_argument("--old", required=True, nargs=4)
         command.add_argument("--new", required=True, nargs=4)
+    languages = commands.add_parser("distributed-language-matrix", help="Check all native distributed language reports")
+    languages.add_argument("evidence", type=Path)
+    languages.add_argument("--legacy-revision", required=True)
+    languages.add_argument("--current-revision", required=True)
+    languages.add_argument("--public-support-receipt", type=Path)
     signed = commands.add_parser("signed-release", help="Verify every pinned SDK archive and manifest signature")
     signed.add_argument("evidence", type=Path)
     signed.add_argument("bundles", type=Path)
@@ -138,6 +143,16 @@ def main(argv=None):
                     ])
         except (ValueError, RuntimeError, KeyError, OSError, TypeError, subprocess.SubprocessError, tarfile.TarError) as error:
             parser.exit(1, f"SDK native contract failed: {error}\n")
+        print(json.dumps(receipt, sort_keys=True))
+        return 0
+    if args.command == "distributed-language-matrix":
+        from aerospatial_tools.Validation.sdk_language_receipts import verify_language_matrix
+
+        try:
+            receipt = verify_language_matrix(
+                args.evidence, args.legacy_revision, args.current_revision, args.public_support_receipt)
+        except (ValueError, KeyError, OSError, TypeError, subprocess.SubprocessError, tarfile.TarError) as error:
+            parser.exit(1, f"SDK language matrix failed: {error}\n")
         print(json.dumps(receipt, sort_keys=True))
         return 0
     if args.command == "signed-release":
