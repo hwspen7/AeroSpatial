@@ -24,6 +24,11 @@ final class SessionRecorder {
         }
     }
 
+    let policy: SessionHostPolicy
+    init(policy: SessionHostPolicy? = nil) {
+        self.policy = policy ?? .local
+    }
+
     private let counter = DurableCounter()
     var durableRecords: UInt64 { counter.value }
 
@@ -54,6 +59,7 @@ final class SessionRecorder {
             .appendingPathComponent("AeroSpatialSessions", isDirectory: true)
         let name = "session-\(UUID().uuidString)"
         var folder = base.appendingPathComponent(name, isDirectory: true)
+        try policy.require(.write, folder, explicit: true)
         // Raw camera coordinates and sensor traces must stay on this device.
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
             attributes: [.protectionKey: FileProtectionType.complete])
@@ -105,7 +111,8 @@ final class SessionRecorder {
 
     /// A nonblocking capacity check guarantees at most 512 outstanding records.
     func write(_ record: SessionRecord) throws {
-        guard let continuation, !closing else { throw Failure.inactiveSession }
+        guard let continuation, let activeURL, !closing else { throw Failure.inactiveSession }
+        try policy.require(.write, activeURL, explicit: true)
         guard EventContract.accepts(record),
               lastAdmittedUptime.map({ record.uptime >= $0 }) ?? true else {
             throw Failure.invalidEvent

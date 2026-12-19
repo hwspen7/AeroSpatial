@@ -81,6 +81,14 @@ extension AppModel {
             show("Finish recording before preparing a privacy-reduced export.")
             return
         }
+        do {
+            try recorder.policy.require(.read, source, explicit: true)
+            try recorder.policy.require(.share, source, explicit: true)
+        } catch {
+            shareableSession = nil
+            show("Privacy export rejected: \(error.localizedDescription)")
+            return
+        }
         let destination = source.deletingLastPathComponent()
             .appendingPathComponent("shared-\(UUID().uuidString).jsonl")
         shareableSession = nil
