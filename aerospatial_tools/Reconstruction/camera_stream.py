@@ -18,7 +18,7 @@ from zlib import error as CompressionError
 import numpy as np
 
 from aerospatial_tools.CameraService.commit import CommitCoordinator
-from aerospatial_tools.CameraService.protocol import publish, requests
+from aerospatial_tools.CameraService.request_framing import publish, requests
 from aerospatial_tools.CameraService.tracking import TrackingState
 
 from aerospatial_tools.camera_replay import tracks

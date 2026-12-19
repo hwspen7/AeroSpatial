@@ -505,7 +505,7 @@
       "responsibility": "Owner supplies the local native graph profiler; bounded timing metadata goes to loopback"
     },
     {
-      "source": "aerospatial_tools/CameraService/protocol.py::publish",
+      "source": "aerospatial_tools/CameraService/request_framing.py::publish",
       "type": "entrypoint",
       "flow": "transport-boundary",
       "responsibility": "Flush strict JSON responses to the calling host; no implicit network destination."

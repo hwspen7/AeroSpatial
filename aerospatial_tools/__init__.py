@@ -68,6 +68,7 @@ def _install_grouped_aliases():
             owned_names.add(name)
             if directory != root:
                 aliases[f"{__name__}.{directory.name}.{name}"] = (f"{__name__}.{name}", file)
+    aliases[f"{__name__}.Data.audit_rules"] = aliases[f"{__name__}.Observation.audit_rules"]
     global _alias_finder
     previous = globals().get("_alias_finder")
     if previous in _sys.meta_path:

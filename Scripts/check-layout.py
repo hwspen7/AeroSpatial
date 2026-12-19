@@ -93,8 +93,9 @@ def check() -> list[str]:
         if not source.endswith(".py") or source.endswith("/__init__.py"):
             continue
         name = Path(source).stem
-        if importlib.util.find_spec(f"aerospatial_tools.{name}") is None:
-            issues.append(f"Broken compatibility import: aerospatial_tools.{name}")
+        spec = importlib.util.find_spec(f"aerospatial_tools.{name}")
+        if spec is None or not spec.origin or Path(spec.origin).resolve() != (ROOT / source).resolve():
+            issues.append(f"Broken or shadowed compatibility import: aerospatial_tools.{name} ({source})")
 
     for path in paths:
         if not path.endswith(".md"):
