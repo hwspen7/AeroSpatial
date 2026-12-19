@@ -16,7 +16,11 @@ def notices(package):
         metadata = matches[0] / "METADATA"
         licensed = BytesParser().parsebytes(metadata.read_bytes()).get_all("License-File", [])
         if not licensed:
-            raise ValueError(f"missing original wheel license inventory for {role}")
+            # Older core metadata did not carry a License-File header.
+            # Read the original top-level LICENSE shipped by that wheel.
+            licensed = sorted(path.name for path in matches[0].glob("LICENSE*") if path.is_file())
+            if not licensed:
+                raise ValueError(f"missing original wheel license inventory for {role}")
         for relative in licensed:
             candidates = [matches[0] / relative, matches[0] / "licenses" / relative]
             files = [path for path in candidates if path.is_file()
