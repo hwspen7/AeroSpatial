@@ -39,3 +39,28 @@ unchanged anchor. The gate does not synthesize missing poses, and a lost
 frame or missing reference blocks a pass, even with good scored errors
 elsewhere. Recorded inputs are offline evidence, not sensor hardware
 acceptance.
+
+## Complete independent optical qualification
+
+The same ETH deposit contains
+`vicon_room1/V1_02_medium/V1_02_medium.zip`. The nested archive is
+668,079,368 bytes; its ZIP CRC-32 is `369b3afd` and SHA-256 is
+`0cf5d44baf7aac5d6d705dfb6c5abdd097139bc95aa252dc0c00c66d479ebfc2`.
+The publisher permits non-commercial use; this repository does not
+redistribute the recording or reference. With the downloaded
+`vicon_room1.zip`, extract and validate the unmodified inner archive:
+
+```sh
+unzip -p vicon_room1.zip vicon_room1/V1_02_medium/V1_02_medium.zip > V1_02_medium.zip
+echo '0cf5d44baf7aac5d6d705dfb6c5abdd097139bc95aa252dc0c00c66d479ebfc2  V1_02_medium.zip' | sha256sum -c -
+OPENBLAS_NUM_THREADS=1 audit-gate sequence-truth V1_02_medium.zip
+```
+
+The metric pose frontier is all 1,710 original left exposures and their
+exact stereo counterparts. The sole right-only exposure is reported and
+provides no pose. The reference is the publisher's raw optical Vicon
+measurement, transformed by the published marker-to-body and camera
+calibrations, not the alternate IMU-derived state trajectory. The Easy
+command remains supported and retains its original strict coverage check.
+The independent result for one recording cannot waive another recording's
+missing reference or admit unsupported exposures.
