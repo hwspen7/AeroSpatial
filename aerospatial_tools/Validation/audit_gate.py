@@ -25,6 +25,7 @@ _CONTRACTS = {
         "ToolkitTests.Integration.test_production_capture_sync.ProductionCaptureSyncTests.test_inertial_clock_contract_corrects_offset_drift_and_rejects_before_commit",
         "ToolkitTests.Integration.test_production_capture_sync.ProductionCaptureSyncTests.test_inertial_enrollment_refuses_forged_holdout_and_reused_camera_clock",
     ),
+    "tracking-recovery": ("ToolkitTests.Mapping.test_tracking_recovery",),
     "external-host": ("ToolkitTests.ExternalHost.test_headless_installed_host",),
     "studio-session-rotation": ("ToolkitTests.Integration.test_studio_live_device",),
     "focused-test-enforcement": ("ToolkitTests.Transport.test_audit_gate",),

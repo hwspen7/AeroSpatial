@@ -132,8 +132,10 @@ def proof_for_frames(evidence, frames, calibration):
     return result
 
 
-def check_continuity(previous, incoming, *, reset=False):
-    """No proof crosses a reconnect unless a fresh segment is explicitly accepted."""
+def check_continuity(previous, incoming, *, reset=False, recovering=False):
+    """Allow a forward hole only for an explicitly lost-state reacquisition."""
+    if reset and recovering:
+        raise ValueError('recovery across reconnect requires an explicit reset')
     if previous is None:
         if reset:
             raise ValueError('reconnect requires a previous proven capture')
@@ -146,7 +148,8 @@ def check_continuity(previous, incoming, *, reset=False):
                 or new['source_clock']!=old['source_clock']):
             raise ValueError('capture source changed; start a separate capture session')
         if (new['generation']!=old['generation']+int(reset)
-                or new['first_sequence']!=(1 if reset else old['last_sequence']+1)):
+                or (new['first_sequence']<=old['last_sequence'] if recovering else
+                    new['first_sequence']!=(1 if reset else old['last_sequence']+1))):
             raise ValueError('capture continuity requires ordered batches and an explicit fresh reconnect')
         if (int(new['receipt_ns'][0])<=int(old['receipt_ns'][-1])
                 or int(new['first_lower_ns'])<=int(old['last_upper_ns'])

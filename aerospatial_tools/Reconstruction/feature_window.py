@@ -5,6 +5,7 @@ anchor depth. Subsequent measurements enter as pixels, never as pose priors.
 IMU samples are right-end interval averages on a common clock.
 """
 from dataclasses import dataclass
+from aerospatial_tools.tracking_status import VisualTrackingLost
 import numpy as np
 from scipy.optimize import least_squares
 from scipy.spatial.transform import Rotation
@@ -30,15 +31,30 @@ def clock(values, maximum):
     return t.astype(np.int64)
 
 
-def preintegrate(stamps, imu, start, end, bias):
-    """Bias-linearized local orientation, velocity and position increments."""
-    if stamps[0] > start or stamps[-1] < end or end-start > 500_000_000:
+def inertial_samples(times, imu_ns, imu):
+    """Validate the entire interval before deciding if images establish loss."""
+    stamps = clock(imu_ns, 200000)
+    readings = np.asarray(imu, dtype=float)
+    if readings.shape != (len(stamps), 6) or not np.isfinite(readings).all():
+        raise ValueError('invalid inertial measurements')
+    for start, end in zip(times, times[1:]):
+        _covered_samples(stamps, int(start), int(end))
+    return stamps, readings
+
+
+def _covered_samples(stamps, start, end):
+    if stamps[0] > start or stamps[-1] < end or not 0 < end-start <= 500_000_000:
         raise ValueError('missing inertial coverage')
-    left = np.maximum(stamps[:-1], start)
-    dt = (np.minimum(stamps[1:], end)-left)
+    dt = np.minimum(stamps[1:], end)-np.maximum(stamps[:-1], start)
     used = np.flatnonzero(dt > 0)
     if len(used) > 512 or np.any(np.diff(stamps)[used] > 50_000_000):
         raise ValueError('inertial gap or excessive sample rate')
+    return dt, used
+
+
+def preintegrate(stamps, imu, start, end, bias):
+    """Bias-linearized local orientation, velocity and position increments."""
+    dt, used = _covered_samples(stamps, start, end)
 
     # Evaluate the nominal bias and six perturbations together. This keeps
     # the same midpoint rule and right-end samples while amortizing rotations.
@@ -106,7 +122,7 @@ def solve(times, tracks, depths, k, extrinsics, imu_ns, imu, anchor, velocity, b
             or not np.all((z >= .05) & (z <= 100))):
         raise ValueError('invalid calibration, timing, depth or measurements')
     if any(np.linalg.svd(frame-frame.mean(axis=0),compute_uv=False)[-1] < 3 for frame in uv):
-        raise ValueError('degenerate feature layout')
+        raise VisualTrackingLost('degenerate feature layout')
     ext = np.array([_transform(e) for e in extrinsics])
     origin, v0, prior = _transform(anchor), _vector(velocity,3), _vector(bias,6)
     cam = origin @ ext[0]
@@ -204,8 +220,9 @@ def solve(times, tracks, depths, k, extrinsics, imu_ns, imu, anchor, velocity, b
     bodies, velocities, bias = unpack(result.x)
     dist = np.linalg.norm(pixels(bodies),axis=2)
     mask = np.all((dist <= 3) & (camera_coordinates(bodies)[:,:,2]>.001),axis=0)
-    if (not result.success or mask.sum() < max(12,.7*len(z)) or
-            np.max(np.abs(result.fun[:6+9*len(increments)])) > 8 or
+    if (not result.success or np.max(np.abs(result.fun[:6+9*len(increments)])) > 8 or
             np.linalg.norm(bias[:3]) > 2 or np.linalg.norm(bias[3:]) > .3):
         raise ValueError('unreliable inertial or visual residuals')
+    if mask.sum() < max(12,.7*len(z)):
+        raise VisualTrackingLost('unreliable inertial or visual residuals')
     return Window(bodies, velocities, bias, float(np.sqrt(np.mean(dist[:,mask]**2))),int(mask.sum()))
