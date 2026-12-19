@@ -130,6 +130,10 @@ class GroundScaleTests(unittest.TestCase):
         data = np.zeros((4097, 2))
         self.refused(self.solve((data, data)), "resource_limit", "track_budget_exceeded")
         self.refused(self.solve(second_time_s=10.), "invalid", "invalid_frame_times")
+        self.refused(self.solve(second_time_s=10**1000), "invalid", "invalid_frame_times")
+        a, b = self.observations()
+        self.refused(self.solve((a.astype(complex) + 1j, b)),
+                     "invalid", "invalid_input_shape")
         self.refused(self.solve(second_time_s=11.01), "relative", "frame_gap_exceeded")
 
 

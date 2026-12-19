@@ -53,13 +53,38 @@ class GroundScaleResult:
 
 
 def _finite_scalar(value):
-    return (isinstance(value, (int, float, np.integer, np.floating))
-            and not isinstance(value, (bool, np.bool_)) and math.isfinite(value))
+    if not isinstance(value, (int, float, np.integer, np.floating)) or isinstance(value, (bool, np.bool_)):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
+def _real_matrix(value, shape):
+    if isinstance(value, np.ndarray):
+        if value.shape != shape:
+            raise ValueError("wrong geometry matrix shape")
+    elif isinstance(value, (list, tuple)):
+        if (len(value) != shape[0] or any(
+            not isinstance(row, (list, tuple, np.ndarray)) or len(row) != shape[1]
+            or (isinstance(row, np.ndarray) and row.ndim != 1)
+            or (isinstance(row, (list, tuple)) and any(not _finite_scalar(x) for x in row))
+            for row in value
+        )):
+            raise ValueError("wrong geometry matrix shape")
+    else:
+        raise TypeError("geometry matrices must be arrays or sequences")
+    raw = np.asarray(value)
+    if raw.shape != shape or raw.dtype.kind not in "fiu":
+        raise ValueError("geometry matrix is not real numeric")
+    with np.errstate(over="raise", invalid="raise"):
+        return raw.astype(np.float64, copy=False)
 
 
 def _rotation(value):
-    matrix = np.asarray(value, dtype=np.float64)
-    if (matrix.shape != (3, 3) or not np.isfinite(matrix).all()
+    matrix = _real_matrix(value, (3, 3))
+    if (not np.isfinite(matrix).all()
             or np.abs(matrix).max() > 1.0 + _ROUNDOFF):
         return None
     if not np.allclose(matrix.T @ matrix, np.eye(3), rtol=0, atol=_ROUNDOFF):
@@ -119,26 +144,33 @@ def estimate_ground_scale(
     try:
         if max(len(first_uv), len(second_uv)) > _MAX_TRACKS:
             return result("resource_limit", "track_budget_exceeded")
-        a, b = (np.asarray(uv, dtype=np.float64) for uv in (first_uv, second_uv))
+        a, b = (_real_matrix(uv, (len(uv), 2)) for uv in (first_uv, second_uv))
         if (a.ndim != 2 or a.shape[1] != 2 or b.shape != a.shape
                 or not all(np.isfinite(uv).all() for uv in (a, b))):
             return result("invalid", "invalid_visual_tracks")
         if len(a) < _MIN_TRACKS:
             return result("relative", "insufficient_ground_tracks")
-        matrix = np.asarray(K, dtype=np.float64)
-    except (TypeError, ValueError, OverflowError):
+    except (TypeError, ValueError, OverflowError, FloatingPointError):
         return result("invalid", "invalid_input_shape")
     except MemoryError:
         return result("resource_limit", "geometry_allocation_failed")
 
-    if (matrix.shape != (3, 3) or not np.isfinite(matrix).all()
+    try:
+        matrix = _real_matrix(K, (3, 3))
+    except (TypeError, ValueError, OverflowError, FloatingPointError):
+        return result("invalid", "invalid_camera_calibration")
+    except MemoryError:
+        return result("resource_limit", "geometry_allocation_failed")
+    if (not np.isfinite(matrix).all()
             or not np.array_equal(matrix[2], [0., 0., 1.])
             or matrix[1, 0] != 0. or min(matrix[0, 0], matrix[1, 1]) <= 0.):
         return result("invalid", "invalid_camera_calibration")
     try:
         rotations = (_rotation(first_rotation), _rotation(second_rotation))
-    except (TypeError, ValueError, OverflowError):
+    except (TypeError, ValueError, OverflowError, FloatingPointError):
         return result("invalid", "invalid_camera_rotation")
+    except MemoryError:
+        return result("resource_limit", "geometry_allocation_failed")
     if any(r is None for r in rotations):
         return result("invalid", "invalid_camera_rotation")
     if any(-r[2, 2] < math.cos(_MAX_AXIS_TILT) for r in rotations):
