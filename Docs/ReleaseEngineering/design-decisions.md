@@ -190,3 +190,23 @@ Every external action in both write-capable SDK workflows is fixed to an
 audited upstream commit, with the upstream reference in the review register.
 Build toolchain and runner provenance remain tracked independently from
 Python distribution resolution; the Playwright wheel pins its browser revision.
+
+## Independent private pose-network qualification
+
+**Problem.** Three processes on one loopback stack establish datagram and
+request behavior, but cannot establish routing behavior across independent
+network stacks. The original replay and monotonic policy must remain intact.
+
+**Alternatives.** Keep loopback alone, or use two independently provisioned
+real hosts, or use two connected Linux network namespaces. Loopback lacks a
+link boundary; separately managed hosts require consent, clock calibration
+and a lab link. Use namespaces for reproducible software qualification, and
+retain the loopback smoke case for portable developer checks. The two
+namespaces expose no default route to the outside network. They share the
+runner clock, so this does not cover independent hardware clocks.
+
+**Verification.** Bind the producer and relay to the two ends of a private
+virtual link, report distinct kernel namespace identities and nonloopback
+endpoint addresses, replay the same pinned capture in order, and require
+the same loss, latency, disconnect, corruption and stale-sample controls.
+Same-namespace inputs, invalid routing, and absent host privileges fail closed.
