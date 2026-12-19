@@ -459,3 +459,18 @@ the existing OpenCV 50-unit depth cap whenever it is shorter than the
 derived optical maximum. Use independent robust fits for the remaining
 valid coverage. This retains the sparse-case sign check and the published
 replay thresholds rather than converting distant, ambiguous tracks to pose.
+
+### Passive camera frame admission and recovery
+
+A timed-out frame or a delayed row-readout packet from the previous
+connection must not occupy the current image frontier. Two alternatives
+were to advance the frontier on receipt (which makes exact retry stale),
+or to reset the entire visual chain for every rejected input (which
+discards a trustworthy reference after a transient scheduler timeout).
+Validate the source epoch owned by fusion and commit a frame only after
+admission and visual work meet their deadline. Lost tracking on an
+admitted image still advances the image frontier and invalidates the old
+visual anchor. Missing optional ground observations suppress metric
+scale without blocking an otherwise valid optical pair. Tests reuse the
+same timestamp after timeout and reconnect and then recover surveyed
+scale after a one-frame absence. This adds no timing or geometric limit.
