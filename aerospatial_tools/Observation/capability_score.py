@@ -1,0 +1,200 @@
+"""Execute the frozen capability card without an arbitrary shell runner."""
+from dataclasses import dataclass
+from fractions import Fraction
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+
+CARD = Path("Docs/ReleaseEngineering/engine-capability-scorecard.md")
+CATEGORIES = (("Runtime architecture", 15), ("Fusion and telemetry observations", 20),
+              ("Visual frontend and degradation", 20), ("Backend optimization and loop closure", 15),
+              ("Mapping and geospatial alignment", 15), ("Calibration and time offset", 10),
+              ("Robustness and graceful degradation", 5))
+BASELINE_SHA256 = "3289ded3548f80f8a0977bbe2d7fa739464663e0d7c481d8c3aefe27051f83bc"
+ENTRY = ("-m", "aerospatial_tools.Validation.audit_gate")
+SUITE = "ToolkitTests.Observation.test_consumer_observations.ConsumerObservationTests."
+MUTATIONS = {
+    "telemetry-innovation": ("consumer_fusion", "INNOVATION_SIGMA = 3",
+                             'INNOVATION_SIGMA = float("inf")', "test_telemetry_delay_stale_duplicate_corrupt_and_jump"),
+    "telemetry-clock": ("consumer_fusion", "effective_ns = sample.receipt_ns - round(m.delay_s * SECOND)",
+                        "effective_ns = sample.receipt_ns", "test_telemetry_delay_stale_duplicate_corrupt_and_jump"),
+    "telemetry-order": ("consumer_fusion", "sample.sequence <= self._sequence or",
+                        "False or", "test_telemetry_delay_stale_duplicate_corrupt_and_jump"),
+    "clock-excitation": ("callback_alignment", "if np.sqrt(np.mean(y*y)) <= NOISE:",
+                         "if False:", "test_offset_step_flat_and_timeout"),
+    "clock-confidence": ("callback_alignment", "if np.min(objectives[outer])-objectives[best] <= CHI_SQUARE:",
+                          "if False:", "test_offset_step_flat_and_timeout"),
+    "clock-discontinuity": ("callback_alignment",
+                            "if self._last is not None and any(abs(current-prior) >= PERIOD\n"
+                            "                                          for prior in (self._last, *recent)):",
+                            "if False:", "test_offset_step_flat_and_timeout"),
+    "mount-staleness": ("moving_mount", "if last-first > MAX_BRACKET_NS or now_ns-(first+self._delay) > MAX_AGE_NS:",
+                         "if now_ns-(first+self._delay) > MAX_AGE_NS:",
+                         "test_mount_delay_missing_stale_corrupt_and_epoch"),
+    "mount-calibration": ("moving_mount", "body_from_camera = self._body_from_mount @ relative @ self._mount_from_camera",
+                           "body_from_camera = relative", "test_moving_mount_changes_solved_body_heading"),
+    "mount-uncertainty": ("moving_mount", "if sigma > self._maximum_sigma:", "if False:",
+                           "test_mount_delay_missing_stale_corrupt_and_epoch"),
+}
+ROW = re.compile(r"\| ([a-z][a-z-]+) \| `audit-gate ([^`]+)` \| ([^|]+) \|")
+SUCCESS = re.compile(r"exit 0; passed=true; run=([1-9][0-9]*); skipped=0")
+MUTANT_SUCCESS = "exit 0; baseline_passed=true; mutant_red=true; failures>=1"
+
+
+@dataclass(frozen=True)
+class Gate:
+    name: str
+    command: tuple
+    mutation: bool
+    count: int
+
+
+@dataclass(frozen=True)
+class Category:
+    name: str
+    weight: int
+    gates: tuple[Gate, ...]
+
+
+def load_card(path):
+    categories = []
+    first_rows = []
+    known = set()
+    for name, weight in CATEGORIES:
+        categories.append((name, weight, []))
+    active = None
+    entered = 0
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.startswith("## "):
+            if entered < len(categories):
+                name, weight, _ = categories[entered]
+                if line != f"## {name} ({weight})":
+                    raise ValueError("category or weighting changed")
+                active = entered
+                entered += 1
+            else:
+                active = None
+            continue
+        match = ROW.fullmatch(line)
+        if not match or active is None:
+            continue
+        name, command, output = match.groups()
+        if name in known:
+            raise ValueError("duplicate capability gate")
+        known.add(name)
+        argv = tuple(shlex.split(command))
+        if argv[:1] == ("capability-mutation",):
+            if len(argv) != 2 or argv[1] not in MUTATIONS or output != MUTANT_SUCCESS:
+                raise ValueError("invalid controlled mutation")
+            gate = Gate(name, argv, True, 1)
+        else:
+            result = SUCCESS.fullmatch(output)
+            if not result or not argv or argv[0] in ("capability-score", "capability-mutation"):
+                raise ValueError("invalid scored suite")
+            from aerospatial_tools.Validation.audit_gate import _CONTRACTS
+            count = int(result.group(1))
+            if (argv[0] == "strict-tests" and
+                (len(argv) != 4 or argv[1:3] != ("--expected-count", str(count))
+                 or not re.fullmatch(r"ToolkitTests(?:\.[A-Za-z_][A-Za-z0-9_]*)+", argv[3]))):
+                raise ValueError("invalid strict suite invocation")
+            if argv[0] != "strict-tests" and (len(argv) != 1 or argv[0] not in _CONTRACTS):
+                raise ValueError("capability command is outside the allowed test runners")
+            gate = Gate(name, argv, False, count)
+        slots = categories[active][2]
+        if len(slots) < 6:
+            first_rows.append(line)
+        slots.append(gate)
+    if len(first_rows) != 42 or hashlib.sha256("\n".join(first_rows).encode()).hexdigest() != BASELINE_SHA256:
+        raise ValueError("frozen baseline rows changed")
+    total = sum(len(c[2]) for c in categories)
+    if 5*sum(g.mutation for _, _, gates in categories for g in gates) < total:
+        raise ValueError("source faults must cover at least one fifth of the capability gates")
+    return tuple(Category(n, w, tuple(g)) for n, w, g in categories)
+
+
+def _run(root, argv, timeout=180):
+    try:
+        result = subprocess.run([sys.executable, *ENTRY, *argv], cwd=root,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8",
+                                errors="replace", timeout=timeout,
+                                env=dict(os.environ, PYTHONPATH=str(root), PYTHONDONTWRITEBYTECODE="1"))
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return -1, {}, str(error)
+    if result.stderr:
+        sys.stderr.write(result.stderr)
+    for line in reversed(result.stdout.splitlines()):
+        try:
+            obj = json.loads(line)
+            if isinstance(obj, dict):
+                return result.returncode, obj, ""
+        except ValueError:
+            pass
+    return result.returncode, {}, "no JSON result"
+
+
+def _passes(status, result, count):
+    return (status == 0 and result.get("passed") is True
+            and result.get("run") == result.get("discovered") == result.get("expected") == count
+            and all(result.get(k) == 0 for k in ("failures", "errors", "skipped", "expected_failures")))
+
+
+def rejects_mutant(status, result):
+    return (status == 1 and result.get("passed") is False
+            and result.get("run") == result.get("discovered") == result.get("expected") == 1
+            and result.get("failures", 0) >= 1
+            and all(result.get(k) == 0 for k in ("errors", "skipped", "expected_failures")))
+
+
+def mutate(root, name):
+    module, original, changed, test = MUTATIONS[name]
+    argv = ("strict-tests", "--expected-count", "1", SUITE+test)
+    status, baseline, error = _run(root, argv)
+    green = _passes(status, baseline, 1)
+    evidence = dict(mutation=name, module=module, injection={"from": original, "to": changed},
+                    baseline_passed=green, mutant_red=False, failures=0, baseline=baseline)
+    if not green:
+        return {**evidence, "error": error or "baseline failed"}
+    with tempfile.TemporaryDirectory(prefix="aero-engine-fault-") as workspace:
+        clone = Path(workspace)
+        # Only the source packages needed by the exact assertion are copied.
+        for folder in ("aerospatial_tools", "ToolkitTests", "Kernel", "Fixtures"):
+            shutil.copytree(root/folder, clone/folder, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        file = clone/"aerospatial_tools"/"Observation"/(module+".py")
+        source = file.read_text(encoding="utf-8")
+        if source.count(original) != 1:
+            return {**evidence, "error": "fault no longer selects exactly one statement"}
+        file.write_text(source.replace(original, changed), encoding="utf-8")
+        status, results, error = _run(clone, argv)
+        red = rejects_mutant(status, results)
+        return {**evidence, "mutant_red": red, "failures": results.get("failures", 0),
+                "mutant": results, "error": error or None}
+
+
+def score(root):
+    categories = []
+    total = Fraction(0)
+    for category in load_card(root/CARD):
+        gates = []
+        for gate in category.gates:
+            if gate.mutation:
+                outcome = mutate(root, gate.command[1])
+                passed = outcome["baseline_passed"] and outcome["mutant_red"]
+            else:
+                status, outcome, error = _run(root, gate.command)
+                passed = _passes(status, outcome, gate.count)
+                outcome = dict(exit_code=status, result=outcome, error=error or None)
+            gates.append(dict(gate=gate.name, status=int(passed), evidence=outcome))
+        earned = sum(g["status"] for g in gates)
+        subtotal = Fraction(category.weight*earned, len(gates))
+        total += subtotal
+        categories.append(dict(category=category.name, weight=category.weight,
+                               passed=earned, total=len(gates), score=round(float(subtotal), 6), gates=gates))
+    return dict(total_score=round(float(total), 6), maximum=100,
+                passed=total == 100, categories=categories)

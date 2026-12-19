@@ -182,6 +182,9 @@ def _app_retention():
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("capability-score", help="Score the frozen engine capability gates")
+    mutation = commands.add_parser("capability-mutation", help="Run one frozen source fault control")
+    mutation.add_argument("name")
     commands.add_parser("benchmark-regression", help="Compare native throughput and tails on a fixed runner card")
     commands.add_parser("studio-host-coordinate-import", help="Verify strict coordinate imports in Chromium")
     large_map = commands.add_parser("large-map", help="Qualify map scale on synthetic and published recorded geometry")
@@ -281,6 +284,21 @@ def main(argv=None):
     if not (checkout / "ToolkitTests").is_dir() or not (checkout / "Kernel" / "CMakeLists.txt").is_file():
         parser.error("run the gate from the root of a source checkout")
     sys.path.insert(0, str(checkout))
+    if args.command in ("capability-score", "capability-mutation"):
+        from aerospatial_tools.Observation.capability_score import MUTATIONS, mutate, score
+        try:
+            if args.command == "capability-mutation":
+                if args.name not in MUTATIONS:
+                    parser.error("unknown capability mutation")
+                result = mutate(checkout, args.name)
+                passed = result["baseline_passed"] and result["mutant_red"]
+            else:
+                result = score(checkout)
+                passed = result["passed"]
+        except (ValueError, OSError) as error:
+            parser.exit(1, f"Capability card rejected: {error}\n")
+        print(json.dumps(result, sort_keys=True))
+        return 0 if passed else 1
     if args.command == "dependency-reproducibility":
         script=runpy.run_path(str(checkout/"Scripts/Dependencies/verify.py"))
         options=["--profile",args.profile]
