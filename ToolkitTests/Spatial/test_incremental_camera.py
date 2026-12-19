@@ -1,7 +1,10 @@
 """Regression coverage for incremental VIO and independent stereo scale."""
 from pathlib import Path
 import importlib.util
+import json
 import struct
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -47,6 +50,51 @@ class IncrementalCameraTests(unittest.TestCase):
     def track(self, images):
         ids = [int(im[0, 0]) for im in images]
         return np.array([self.project(i)[self.indices(ids[0])] for i in ids])
+
+    def test_camera_command_rejects_unproven_live_input_and_marks_accepted_replay(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            inbox, trusted = root / 'inbox', root / 'trusted'
+            inbox.mkdir()
+            trusted.mkdir()
+            calibration = 'clock-negative-probe'
+            (trusted / 'source.json').write_text(json.dumps({
+                'schema': 'aerospatial.live-camera-source/1', 'capture_id': 'test-rig',
+                'calibration': calibration, 'left_clock': 'independent-test-camera', 'right_clock': None,
+                'imu': dict(source_clock='independent-test-imu', calibration_revision='enrolled-fit',
+                            source_anchor_ns=70_000_001, host_anchor_ns=90_000_001, drift_ppb=20_000,
+                            drift_uncertainty_ppb=1_000, anchor_uncertainty_ns=20_000,
+                            source_first_ns=60_000_001, source_last_ns=1_000_000_001,
+                            holdout=dict(source_ns=170_000_001, host_ns=190_002_001, uncertainty_ns=200)),
+            }), encoding='utf-8')
+            texture = np.random.default_rng(23).integers(0, 256, (128, 192), np.uint8)
+            times = [100_000_001, 200_000_001]
+
+            def frame(index):
+                return dict(receipt_ns=[times[index]+500_000], exposure_ns=[times[index]],
+                            uncertainty_ns=[50_000], luma=np.roll(texture, -3*index, axis=1)[None],
+                            body_from_camera=self.eye[None], calibration=calibration,
+                            depth_m=np.full((1, *texture.shape), 2., dtype=np.float32))
+
+            initial = inbox / 'anchor.npz'
+            np.savez(initial, **frame(0), clock_domain='host-monotonic', imu_mount='rig-body',
+                     intrinsics=self.k, enu_from_body0=self.eye, velocity0=[.4, 0, 0], bias0=np.zeros(6))
+            np.savez(inbox / 'next.npz', **frame(1),
+                     imu_ns=100_000_001+10_000_000*np.arange(21),
+                     imu=np.tile([0., 0., 9.80665, 0., 0., 0.], (21, 1)))
+            base = [sys.executable, '-m', 'aerospatial_tools.camera_stream', str(initial), str(inbox)]
+            live = subprocess.run([*base, '--live-proof-directory', str(trusted)], input='next.npz\n',
+                                  capture_output=True, text=True, timeout=30)
+            self.assertNotEqual(live.returncode, 0)
+            self.assertIn('anchor.clock.json', live.stderr)
+            self.assertFalse(live.stdout.strip(), 'a missing live timing proof cannot publish an observation')
+            replay = subprocess.run([*base, '--replay'], input='next.npz\n',
+                                    capture_output=True, text=True, timeout=30, check=True)
+            result, = map(json.loads, replay.stdout.splitlines())
+            self.assertEqual(result['status'], 'accepted')
+            self.assertEqual(result['timing_provenance']['mode'], 'unverified-replay')
+            self.assertFalse(result['timing_provenance']['hardware_attested'])
+            self.assertEqual(result['exposure_ns'], [str(times[1])])
 
     def test_multiple_batches_preserve_origin_and_report_each_frame_once(self):
         first = self.frame(0)

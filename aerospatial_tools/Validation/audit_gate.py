@@ -13,11 +13,24 @@ import tarfile
 import unittest
 
 _CONTRACTS = {
+    "exposure-clock-contract": (
+        "ToolkitTests.Spatial.test_incremental_camera",
+        "ToolkitTests.Integration.test_production_capture_sync",
+    ),
     "documented-python-support": ("ToolkitTests.Packaging.test_release_python_floor",),
+    "imu-clock-contract": (
+        "ToolkitTests.Integration.test_production_capture_sync.ProductionCaptureSyncTests.test_inertial_clock_contract_corrects_offset_drift_and_rejects_before_commit",
+        "ToolkitTests.Integration.test_production_capture_sync.ProductionCaptureSyncTests.test_inertial_enrollment_refuses_forged_holdout_and_reused_camera_clock",
+    ),
     "external-host": ("ToolkitTests.ExternalHost.test_headless_installed_host",),
     "studio-session-rotation": ("ToolkitTests.Integration.test_studio_live_device",),
     "focused-test-enforcement": ("ToolkitTests.Transport.test_audit_gate",),
 }
+_TIMING_NATIVE_CASES = {
+    "reconnect-clock-generation": ("native_temporal_join", "native_temporal_join_reconnect"),
+    "temporal-reordering": ("native_temporal_reordering",),
+}
+
 _TEST_MODULE = re.compile(r"ToolkitTests(?:\.[A-Za-z_][A-Za-z0-9_]*)+\Z")
 
 
@@ -48,6 +61,9 @@ def main(argv=None):
     strict.add_argument("modules", nargs="+")
     clocks = commands.add_parser("host-clock-domains", help="Validate independent clocks in the native build")
     clocks.add_argument("--build-dir", type=Path, default=Path("build-native"))
+    for name, cases in sorted(_TIMING_NATIVE_CASES.items()):
+        timing = commands.add_parser(name, help=f"Require native execution of {', '.join(cases)}")
+        timing.add_argument("--build-dir", type=Path, default=Path("build-native"))
     notices = commands.add_parser("sdk-license-notice", help="Read six archived licensing notices")
     notices.add_argument("evidence", type=Path)
     notices.add_argument("--legacy-revision", required=True)
@@ -102,6 +118,24 @@ def main(argv=None):
         if args.expected_count is not None and args.expected_count < 1:
             parser.error("expected test count must be positive")
         return _test_contract(args.modules, expected_count=args.expected_count)
+    if args.command in _TIMING_NATIVE_CASES:
+        test_names = _TIMING_NATIVE_CASES[args.command]
+        try:
+            result = subprocess.run(
+                ["ctest", "--test-dir", str(args.build_dir), "--output-on-failure", "--no-tests=error",
+                 "-R", f"^({'|'.join(test_names)})$"],
+                capture_output=True, text=True, timeout=90,
+            )
+        except (OSError, subprocess.TimeoutExpired) as error:
+            parser.exit(1, f"Native sensor timing acceptance could not run: {error}\n")
+        sys.stderr.write(result.stdout + result.stderr)
+        executed = re.findall(
+            r"^\s*\d+/\d+\s+Test\s+#\d+:\s+(\S+)\s+\.+\s+Passed\b", result.stdout, re.MULTILINE)
+        if result.returncode != 0 or sorted(executed) != sorted(test_names):
+            parser.exit(1, f"Required native sensor timing tests did not all pass: {', '.join(test_names)}\n")
+        print(json.dumps(dict(passed=True, executed=len(executed), contract=args.command, tests=executed),
+                         sort_keys=True))
+        return 0
     if args.command == "host-clock-domains":
         try:
             result = subprocess.run(
