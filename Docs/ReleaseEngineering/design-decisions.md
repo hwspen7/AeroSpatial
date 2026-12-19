@@ -113,3 +113,17 @@ combination. Explicit mode errors have stable `unknown-sensor-mode`,
 `unsupported-sensor-mode`, or `sensor-mode-input-mismatch` codes; a failed
 batch emits no pose and the original anchor remains available for retry.
 Only meter-valued products carry `position_unit: "meters"`.
+
+## Host-authorized private data lifecycle
+
+The host must decide who can read, persist, share or back up observations.
+Filesystem permissions alone cannot express purpose or distinguish backup
+from sharing; embedding secrets and permission state in engine storage
+would make revocation and recovery depend on the same files being protected.
+Choose host callbacks for authorization, active/read key lookup and durable
+auditing at the action boundary. Use the existing AES-256-GCM implementation,
+with authenticated subject binding and host-controlled retired key recovery.
+The host owns identity, keys and policy clocks; the engine owns file atomicity,
+encryption, and non-bypassable admission within this interface. Planned
+verification denies every action before sensitive I/O, tests restart/rotation,
+key loss, tampering and output races, and keeps existing unhosted APIs compatible.

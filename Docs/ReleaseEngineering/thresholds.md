@@ -227,3 +227,12 @@ counts. Kernel telemetry must identify the real source; missing or
 unreadable channels fail rather than substitute synthetic numbers. The
 60-second native screen is separate from the existing physical endurance
 acceptance and does not establish longer runtimes.
+
+## Host data policy bounds
+
+Reuse the existing authenticated vault's 64 MiB plaintext maximum and
+AES-256-GCM key, nonce and tag sizes. A host key identifier is limited to
+128 ASCII characters, matching the bounded catalog identifier envelope;
+one authenticated record can reference exactly one active key identifier.
+The engine makes no independent offline grant or timeout: the trusted host
+authorizes each action and expires or denies requests using its own policy.
