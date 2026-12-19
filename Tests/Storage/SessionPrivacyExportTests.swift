@@ -84,6 +84,27 @@ final class SessionPrivacyExportTests: XCTestCase {
         XCTAssertNil(sanitized.first?.note)
     }
 
+    func testSharedExportSchemaFixture() throws {
+        let (root, _, output) = try setup()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Fixtures/export-schema.jsonl")
+        let raw = try Data(contentsOf: source)
+        XCTAssertEqual(try SessionPrivacyExport.prepare(source: source, destination: output), 3)
+        let shared = try Data(contentsOf: output)
+        let rows = try SessionReplay.decodeJSONL(shared)
+        XCTAssertEqual(rows.map(\.kind), ["head", "other", "gimbal_command"])
+        XCTAssertEqual(rows.map(\.source), ["simulator", "other", "simulator"])
+        XCTAssertEqual(rows.map(\.fields), [["yaw": 2], ["battery_percent": 73],
+                       ["target_pitch": -10, "head_timestamp": 1]])
+        XCTAssertEqual(rows.map(\.uptime), [0, 1, 2])
+        XCTAssertFalse(String(decoding: shared, as: UTF8.self).contains("private_"))
+        XCTAssertEqual(try Data(contentsOf: source), raw)
+        XCTAssertThrowsError(try SessionPrivacyExport.prepare(source: source, destination: output))
+        XCTAssertEqual(try Data(contentsOf: output), shared)
+    }
+
     func testEmptyAndOversizedSessionsRejected() throws {
         let (root, source, output) = try setup()
         defer { try? FileManager.default.removeItem(at: root) }

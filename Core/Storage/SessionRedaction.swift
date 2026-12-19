@@ -3,6 +3,10 @@ import Foundation
 /// Share-only session export. The raw CRC-backed archive remains private.
 /// Unlisted fields, absolute times, notes and original IDs are omitted.
 public enum SessionRedaction {
+    private static let kinds: Set<String> = ["session_start", "session_end", "head", "telemetry",
+        "calibration", "arm", "disarm", "gimbal_command", "gimbal_feedback", "other"]
+    private static let sources: Set<String> = ["simulator", "dji", "airpods", "app", "advisor",
+        "safety", "supervisor", "other"]
     public enum Failure: Error, Equatable {
         case invalidSource, oversizedLine, malformedRecord, existingDestination, emptySession
     }
@@ -27,7 +31,7 @@ public enum SessionRedaction {
     }
 
     /// Produces a new privacy-reduced JSONL file, never modifying the source.
-    /// The export is opt-in and does not guarantee custom event identifiers are anonymous.
+    /// Unknown classifiers are generalized to the fixed category other.
     @discardableResult
     public static func prepare(source: URL, destination: URL, schema: Schema) throws -> Int {
         let source = source.standardizedFileURL
@@ -76,10 +80,19 @@ public enum SessionRedaction {
             guard elapsed.isFinite, elapsed >= 0, elapsed <= 366 * 86400 else {
                 throw Failure.malformedRecord
             }
+            var fields = record.fields.filter { schema.permittedFields.contains($0.key) }
+            if let timestamp = fields.removeValue(forKey: "head_timestamp"),
+               record.kind == "gimbal_command",
+               timestamp >= max(0, (firstUptime ?? record.uptime) - 366 * 86400),
+               timestamp <= record.uptime {
+                fields["head_timestamp"] = ((timestamp - (firstUptime ?? record.uptime)) * 1_000_000)
+                    .rounded() / 1_000_000
+            }
             let safe = SessionRecord(
                 wallTime: neutralDate.addingTimeInterval(elapsed), uptime: elapsed,
-                kind: record.kind, source: record.source,
-                fields: record.fields.filter { schema.permittedFields.contains($0.key) },
+                kind: kinds.contains(record.kind) ? record.kind : "other",
+                source: sources.contains(record.source) ? record.source : "other",
+                fields: fields,
                 note: nil, schemaVersion: 1, sessionId: newSession, sequence: count)
             guard EventContract.accepts(safe) else { throw Failure.malformedRecord }
             let encoded = try encoder.encode(safe)
@@ -110,7 +123,7 @@ public enum SessionRedaction {
         guard !FileManager.default.fileExists(atPath: destination.path) else {
             throw Failure.existingDestination
         }
-        try FileManager.default.moveItem(at: temporary, to: destination)
+        try FileManager.default.linkItem(at: temporary, to: destination)
         return count
     }
 }

@@ -90,6 +90,7 @@ def main(argv=None):
     strict = commands.add_parser("strict-tests", help="Run required repository test modules")
     strict.add_argument("--expected-count", type=int)
     strict.add_argument("modules", nargs="+")
+    commands.add_parser("safe-export-schema", help="Check the shared Swift and Python export fixture")
     clocks = commands.add_parser("host-clock-domains", help="Validate independent clocks in the native build")
     clocks.add_argument("--build-dir", type=Path, default=Path("build-native"))
     for name, cases in sorted(_TIMING_NATIVE_CASES.items()):
@@ -189,6 +190,21 @@ def main(argv=None):
             parser.exit(1, f"Network qualification failed: {error}\n")
         print(json.dumps(receipt, sort_keys=True))
         return 0 if receipt["passed"] else 1
+    if args.command == "safe-export-schema":
+        try:
+            result = subprocess.run(
+                ["swift", "test", "--jobs", "4", "--filter", "SessionPrivacyExportTests"],
+                cwd=checkout, capture_output=True, text=True, timeout=300,
+            )
+        except (OSError, subprocess.TimeoutExpired) as error:
+            parser.exit(1, f"Swift export schema qualification did not execute: {error}\n")
+        sys.stderr.write(result.stdout + result.stderr)
+        combined = result.stdout + result.stderr
+        if (result.returncode or "testSharedExportSchemaFixture" not in combined
+                or re.search(r"Executed [1-9]\d* tests?, with 0 failures", combined) is None):
+            parser.exit(1, "Swift export schema test did not pass\n")
+        return _test_contract(("ToolkitTests.Data.test_safe_export_schema",
+                               "ToolkitTests.Data.test_foundation"))
     if args.command == "strict-tests":
         if not all(_TEST_MODULE.fullmatch(name) for name in args.modules):
             parser.error("test names must be inside ToolkitTests")
