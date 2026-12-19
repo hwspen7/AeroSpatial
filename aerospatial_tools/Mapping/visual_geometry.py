@@ -96,11 +96,20 @@ def recover_motion_from_correspondences(first_points, second_points, camera, *,
         not math.isfinite(reprojection_threshold) or not .01 <= reprojection_threshold <= 10):
         raise ValueError('invalid epipolar inputs')
     cv2.setRNGSeed(42)
-    e, inlier = cv2.findEssentialMat(first_image_points, second_image_points, k, method=cv2.RANSAC,
-                                     prob=.999, threshold=reprojection_threshold)
+    try:
+        e, inlier = cv2.findEssentialMat(first_image_points, second_image_points, k, method=cv2.RANSAC,
+                                         prob=.999, threshold=reprojection_threshold)
+    except cv2.error:
+        # Finite but degenerate correspondences can raise from the native
+        # polynomial solver. A failed hypothesis never becomes a pose.
+        return None
     if e is None or inlier is None or e.shape != (3, 3):
         return None
-    count, rotation, translation, pose_mask = cv2.recoverPose(e, first_image_points, second_image_points, k, mask=inlier)
+    try:
+        count, rotation, translation, pose_mask = cv2.recoverPose(
+            e, first_image_points, second_image_points, k, mask=inlier)
+    except cv2.error:
+        return None
     if count < minimum_inliers or rotation is None or translation is None or (
         not np.isfinite(rotation).all() or not np.isfinite(translation).all()
     ):

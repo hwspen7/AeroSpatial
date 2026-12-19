@@ -211,3 +211,22 @@ class ConsumerObservationTests(unittest.TestCase):
             ObservationModel(horizontal_delay=(0.8, 0.01))
         with self.assertRaises(ValueError):
             ObservationModel(velocity_delay=(0, math.nan))
+
+    def test_native_polynomial_degeneracy_drops_only_the_observation(self):
+        import cv2
+        from unittest.mock import patch
+        from aerospatial_tools.visual_geometry import recover_motion_from_correspondences
+
+        random = np.random.default_rng(71)
+        points = np.column_stack((random.uniform(-1,1,80), random.uniform(-1,1,80), random.uniform(2,5,80)))
+        intrinsics = np.array(((400.0,0,320),(0,400,240),(0,0,1)))
+        def project(xyz):
+            img = xyz@intrinsics.T
+            return img[:,:2]/img[:,2:]
+        before = project(points)
+        after = project(points+np.array((.1,.01,.02)))
+        with patch.object(cv2,"findEssentialMat",side_effect=cv2.error("degenerate polynomial")):
+            self.assertIsNone(recover_motion_from_correspondences(before,after,intrinsics))
+        result = recover_motion_from_correspondences(before,after,intrinsics)
+        self.assertIsNotNone(result)
+        self.assertGreaterEqual(result.inliers,12)
