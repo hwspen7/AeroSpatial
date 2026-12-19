@@ -6,6 +6,7 @@ import os
 from numbers import Integral
 from pathlib import Path
 import stat
+import re
 
 from aerospatial_tools.camera_replay import _validate_capture_clock
 
@@ -43,10 +44,47 @@ def _reject_nonfinite(_):
     raise ValueError('nonfinite exposure proof field')
 
 
-def read_proven_archive(path, archive_limit):
+def load_live_source(directory, inbox):
+    inbox=Path(inbox).resolve(strict=True)
+    directory=Path(directory)
+    if not directory.is_dir() or directory.is_symlink():
+        raise ValueError('expected a host-controlled live proof directory')
+    directory=directory.resolve(strict=True)
+    if directory.is_relative_to(inbox) or inbox.is_relative_to(directory):
+        raise ValueError('live proof directory must be separate from the camera inbox')
+    document=json.loads(_bounded_file(directory/'source.json',8192,'live source enrollment'),
+                        object_pairs_hook=_strict_pairs,parse_constant=_reject_nonfinite)
+    if not isinstance(document,dict) or set(document)!={
+            'schema','capture_id','calibration','left_clock','right_clock'}:
+        raise ValueError('invalid live source enrollment')
+    identifier=lambda value: isinstance(value,str) and re.fullmatch(r'[A-Za-z0-9_.-]{1,96}',value)
+    if (document['schema']!='aerospatial.live-camera-source/1'
+            or any(not identifier(document[key]) for key in ('capture_id','calibration','left_clock'))
+            or document['left_clock']=='host-monotonic'
+            or document['right_clock'] is not None and (
+                not identifier(document['right_clock'])
+                or document['right_clock'] in (document['left_clock'],'host-monotonic'))):
+        raise ValueError('invalid live source enrollment')
+    return directory,document
+
+
+def check_enrolled_capture(enrolled, measurement, calibration):
+    left=measurement.get('left',{})
+    right=measurement.get('right',{})
+    if (left.get('capture_id')!=enrolled['capture_id']
+            or left.get('source_clock')!=enrolled['left_clock']
+            or right.get('source_clock')!=enrolled['right_clock']
+            or calibration!=enrolled['calibration']):
+        raise ValueError('camera proof does not match the enrolled exposure source')
+
+
+def read_proven_archive(path, archive_limit, *, proof_directory=None):
     """Bundle exact archive bytes and its independent clock record before parsing."""
     path = Path(path)
-    raw = _bounded_file(path.with_suffix('.clock.json'),MAX_CLOCK_BYTES,'camera exposure proof')
+    proof_path=path.with_suffix('.clock.json')
+    if proof_directory is not None:
+        proof_path=proof_directory/proof_path.name
+    raw = _bounded_file(proof_path,MAX_CLOCK_BYTES,'camera exposure proof')
     try:
         proof = json.loads(raw,object_pairs_hook=_strict_pairs,parse_constant=_reject_nonfinite)
     except RecursionError as exc:
@@ -78,7 +116,7 @@ def proof_for_frames(evidence, frames, calibration):
             exposures=times,errors=uncertainties,calibration=calibration,
             schema=_ARCHIVE_SCHEMA,digest_field='archive_sha256')
         return {key:checked[key] for key in ('capture_id','generation','source_clock','maximum_holdout_error_ns')} | dict(
-            first_sequence=record['frames'][0]['sequence'],last_sequence=record['frames'][-1]['sequence'],
+            maximum_uncertainty_ns=max(uncertainties),first_sequence=record['frames'][0]['sequence'],last_sequence=record['frames'][-1]['sequence'],
             source_exposure_ns=list(map(str,raw)),receipt_ns=list(map(str,receipts)),
             first_lower_ns=str(times[0]-uncertainties[0]),last_upper_ns=str(times[-1]+uncertainties[-1]))
 
