@@ -2,7 +2,7 @@
 
 **An embeddable civilian spatial sensing and mapping engine.**
 
-[Build the engine and run the demo](Docs/Development/ENGINE.md) · [Engine acceptance register](Docs/Validation/ENGINE_GAPS.md) · [Studio](Studio/index.html) · [Platform capability boundary](Docs/Architecture/Platform/README.md)
+[Build the engine and run the demo](Docs/Development/ENGINE.md) · [Engine acceptance register](Docs/Validation/ENGINE_GAPS.md) · [Studio](Studio/index.html) · [Platform capability boundary](Docs/Platform/PLATFORM_BOUNDARY.md)
 
 
 ![Swift](https://img.shields.io/badge/Swift-6%20%2F%205.9%2B-F05138?logo=swift&logoColor=white)
@@ -30,7 +30,7 @@ The C++ runtime provides the native bus, synchronization, and numerical
 primitives behind a C interface. Swift provides the iOS reference app and
 device adapters. The Python toolkit provides visual reconstruction and
 replay, diagnostics, and mapping services. The
-[platform capability boundary](Docs/Architecture/Platform/README.md) lists
+[platform capability boundary](Docs/Platform/PLATFORM_BOUNDARY.md) lists
 what each input can establish and what requires independent evidence.
 
 > Compiled integrations, simulation, and replay are software evidence.
