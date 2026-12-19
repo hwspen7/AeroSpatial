@@ -76,3 +76,46 @@ class StereoVisualReserveTests(TestCase):
             reserve.assert_not_called()
             self.assertEqual(worker._anchor.exposure_ns, self.frames[0].exposure_ns)
             np.testing.assert_array_equal(worker._body, self.eye)
+
+    def test_cross_exposure_stereo_rejects_anchor_depth_outliers(self):
+        rng = np.random.default_rng(40)
+        world = rng.uniform([-.7, -.4, 1.2], [.7, .4, 3.4], (48, 3))
+        intrinsics = np.array(self.intrinsics)
+        cameras = np.stack([world, world - [.08, 0., 0.]])
+        uv = cameras[..., :2] / cameras[..., 2, None] * intrinsics[:2] + intrinsics[2:]
+        depths = cameras[..., 2].copy()
+        depths[0, ::4] += .5
+        good = incremental_vio._cross_exposure_stereo_mask(uv, depths, intrinsics)
+        np.testing.assert_array_equal(np.flatnonzero(~good), np.arange(0, 48, 4))
+        depths[1] = np.nan
+        with self.assertRaises(VisualTrackingLost):
+            incremental_vio._cross_exposure_stereo_mask(uv, depths, intrinsics)
+
+    def test_cross_exposure_stereo_needs_a_rigid_scene(self):
+        rng = np.random.default_rng(116)
+        intrinsics = np.array(self.intrinsics)
+        xyz = rng.uniform([-.7, -.4, 1.2], [.7, .4, 3.4], (2, 48, 3))
+        uv = xyz[..., :2] / xyz[..., 2, None] * intrinsics[:2] + intrinsics[2:]
+        with self.assertRaises(VisualTrackingLost):
+            incremental_vio._cross_exposure_stereo_mask(uv, xyz[..., 2], intrinsics)
+
+    def test_rejected_joint_fit_requires_another_stereo_measurement(self):
+        actual_solve = incremental_vio.solve
+        rejected = incremental_vio.InconsistentWindowFit('injected conflicting joint fit')
+        worker = self.engine()
+        original_depth = incremental_vio.feature_depth
+        attempts = []
+        def reject_once(*args, **kwargs):
+            attempts.append(None)
+            if len(attempts) == 1:
+                raise rejected
+            return actual_solve(*args, **kwargs)
+
+        with patch.object(incremental_vio, 'solve', side_effect=reject_once) as injected:
+            with patch.object(incremental_vio, 'feature_depth', wraps=original_depth) as ranging:
+                poses, evidence = worker.advance(self.frames[1:], self.times, self.imu)
+        self.assertEqual(injected.call_count, 2)
+        self.assertTrue(any(np.array_equal(call.args[0], self.frames[1].image)
+                            for call in ranging.call_args_list))
+        self.assertGreaterEqual(evidence.inliers, 12)
+        np.testing.assert_allclose(poses[0, :3, 3], [.08, 0., 0.], atol=.001, rtol=0)

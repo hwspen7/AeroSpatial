@@ -12,6 +12,11 @@ from scipy.spatial.transform import Rotation
 from aerospatial_tools.visual_inertial import _transform, _vector
 
 GRAVITY = np.array([0., 0., -9.80665])
+REPROJECTION_LIMIT_PX = 3.
+
+
+class InconsistentWindowFit(ValueError):
+    """A valid batch was evaluated, but the joint fit was not admissible."""
 
 
 @dataclass(frozen=True)
@@ -219,10 +224,10 @@ def solve(times, tracks, depths, k, extrinsics, imu_ns, imu, anchor, velocity, b
                            x_scale='jac', jac=derivative)
     bodies, velocities, bias = unpack(result.x)
     dist = np.linalg.norm(pixels(bodies),axis=2)
-    mask = np.all((dist <= 3) & (camera_coordinates(bodies)[:,:,2]>.001),axis=0)
+    mask = np.all((dist <= REPROJECTION_LIMIT_PX) & (camera_coordinates(bodies)[:,:,2]>.001),axis=0)
     if (not result.success or np.max(np.abs(result.fun[:6+9*len(increments)])) > 8 or
             np.linalg.norm(bias[:3]) > 2 or np.linalg.norm(bias[3:]) > .3):
-        raise ValueError('unreliable inertial or visual residuals')
+        raise InconsistentWindowFit('unreliable inertial or visual residuals')
     if mask.sum() < max(12,.7*len(z)):
         raise VisualTrackingLost('unreliable inertial or visual residuals')
     return Window(bodies, velocities, bias, float(np.sqrt(np.mean(dist[:,mask]**2))),int(mask.sum()))

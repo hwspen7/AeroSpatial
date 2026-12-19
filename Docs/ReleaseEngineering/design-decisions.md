@@ -634,3 +634,18 @@ additional feature work only on failure, and resource deadlines still apply.
 Verify physically consistent raw stereo through the real solver, fail closed
 on invalid inertial coverage and rejected retry, and rerun both full archives
 without selecting a validation window or altering the independent reference.
+
+### Cross-exposure corroboration for inconsistent anchor depth
+
+A stereo disparity can pass a same-exposure patch test and still be wrong
+at an occlusion boundary. A second source of sparse depth at a different
+exposure can constrain the same track. Increasing the number of same-anchor
+corners provides no new ranging observation. Reducing the inertial residual
+guard would treat a conflicting pixel fit as a pose. Instead, reuse rigid
+registration to check already matched tracks with independent right-image
+measurements at later exposures, then run the same solver on corroborated
+geometry. Do not use the registration as a published trajectory or use it to
+rewrite the inertial history. Distinguish a rejected fit from malformed
+input; invalid clocks and samples do not get a retry. Exercise reliable
+reconstruction with depth outliers and fail closed on contradictory or
+missing later views. Replay complete public frontiers to measure the effect.

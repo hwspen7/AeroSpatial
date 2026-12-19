@@ -5,7 +5,8 @@ from time import perf_counter_ns
 
 import numpy as np
 
-from aerospatial_tools.feature_window import inertial_samples, solve
+from aerospatial_tools.feature_window import (InconsistentWindowFit, REPROJECTION_LIMIT_PX,
+                                              inertial_samples, solve)
 from aerospatial_tools.stereo_depth import feature_depth
 from aerospatial_tools.tracking_status import VisualTrackingLost
 from aerospatial_tools.visual_inertial import _transform, _vector
@@ -43,6 +44,37 @@ def _spread_tracks(uv, valid, width, height, limit):
     # across the image before taking more from a dense tile.
     ordered = [group[level] for level in range(max(map(len,cells))) for group in cells if level < len(group)]
     return np.array(ordered[:limit], dtype=int)
+
+
+def _cross_exposure_stereo_mask(uv, depths, intrinsics):
+    """Reject discordant depths using independently triangulated later views."""
+    from aerospatial_tools.Mapping.metric_slam import _register
+
+    rays_xy = (uv - intrinsics[2:]) / intrinsics[:2]
+    rays = np.concatenate((rays_xy, np.ones((*uv.shape[:2], 1))), axis=-1)
+    xyz = rays * depths[..., None]
+    good = np.isfinite(depths[0]) & (depths[0] > 0)
+    supported = False
+    for xy, target, z in zip(uv[1:], xyz[1:], depths[1:]):
+        overlap = good & np.isfinite(z) & (z > 0)
+        if np.count_nonzero(overlap) < 12:
+            continue
+        try:
+            rotation, translation, inliers, _ = _register(xyz[0, overlap], target[overlap], .03)
+        except ValueError:
+            continue
+        if np.count_nonzero(inliers) < 12:
+            continue
+        projected = xyz[0] @ rotation.T + translation
+        forward = projected[:, 2] > .001
+        pixels = projected[:, :2] / np.maximum(projected[:, 2, None], .001)
+        pixels = pixels * intrinsics[:2] + intrinsics[2:]
+        good &= forward & (np.linalg.norm(pixels - xy, axis=1) <= REPROJECTION_LIMIT_PX)
+        good[np.flatnonzero(overlap)[~inliers]] = False
+        supported = True
+    if not supported or np.count_nonzero(good) < 12:
+        raise VisualTrackingLost('insufficient cross-exposure stereo consensus')
+    return good
 
 
 class IncrementalVIO:
@@ -164,21 +196,52 @@ class IncrementalVIO:
             return solve(times, uv, z, self._k, ext, imu_ns, imu,
                          self._body, self._velocity, self._bias, uncertainty_ns=uncertainty)
 
+        from aerospatial_tools.camera_replay import spatial_reserve_tracks, tracks
+
+        def require_reserve_budget():
+            if max_compute_ns is None and deadline_ns is None:
+                return
+            now = perf_counter_ns()
+            if max_compute_ns is not None and now - started >= max_compute_ns:
+                raise ValueError('pose batch exceeded compute budget before stereo reserve') from None
+            if deadline_ns is not None and now >= deadline_ns:
+                raise ValueError('pose batch exceeded service deadline before stereo reserve') from None
+
+        reserve_tracks = None
+
+        def spatial_tracks(images):
+            nonlocal reserve_tracks
+            if reserve_tracks is None:
+                reserve_tracks = spatial_reserve_tracks(images)
+            return reserve_tracks
+
+        def corroborated_tracks(images):
+            uv = spatial_tracks(images)
+            depths = []
+            for frame, pixels in zip(batch, uv):
+                require_reserve_budget()
+                depths.append(feature_depth(frame.image, frame.stereo.right_image, pixels,
+                                            fx=self._k[0], baseline_m=self._baseline))
+            return uv[:, _cross_exposure_stereo_mask(uv, np.stack(depths), self._k)]
+
+        can_reserve = self._baseline is not None and self._track is tracks
         try:
-            result = solve_tracks(self._track)
-        except VisualTrackingLost:
-            # A different calibrated support set can reject a moving foreground
-            # without weakening the solve. Never replace a host-provided tracker.
-            from aerospatial_tools.camera_replay import spatial_reserve_tracks, tracks
-            if self._baseline is None or self._track is not tracks:
+            try:
+                result = solve_tracks(self._track)
+            except VisualTrackingLost:
+                # Never replace a host-provided tracker or weaken the solver.
+                if not can_reserve:
+                    raise
+                require_reserve_budget()
+                result = solve_tracks(spatial_tracks)
+        except (InconsistentWindowFit, VisualTrackingLost) as rejected:
+            if not can_reserve:
                 raise
-            if max_compute_ns is not None or deadline_ns is not None:
-                now = perf_counter_ns()
-                if max_compute_ns is not None and now - started >= max_compute_ns:
-                    raise ValueError('pose batch exceeded compute budget before stereo reserve') from None
-                if deadline_ns is not None and now >= deadline_ns:
-                    raise ValueError('pose batch exceeded service deadline before stereo reserve') from None
-            result = solve_tracks(spatial_reserve_tracks)
+            require_reserve_budget()
+            try:
+                result = solve_tracks(corroborated_tracks)
+            except VisualTrackingLost as support_error:
+                raise rejected from support_error
         poses = (self._first_from_enu @ result.bodies @ ext)[1:]
         if (not np.isfinite(poses).all() or not np.isfinite(result.velocities).all()
                 or not np.isfinite(result.bias).all() or not np.isfinite(result.pixel_rms)):
