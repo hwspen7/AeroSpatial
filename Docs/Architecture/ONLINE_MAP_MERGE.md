@@ -40,3 +40,51 @@ Verify the dependency-installed implementation with:
 PYTHONPATH=. OPENBLAS_NUM_THREADS=1 python -m unittest \
   ToolkitTests.Storage.test_online_relocalization_and_merge -v
 ```
+
+## Reusing a map with another calibrated sensor
+
+A host can opt in to a **directed** survey between two imported metric maps.
+Use the same registration format above with schema
+`aerospatial.cross-rig-map-registration`, and include:
+
+- `source_session` and `target_session`: the exact catalog session IDs;
+- `source_calibration` and `target_calibration`: the exact, different calibration IDs;
+- `handedness`: `right`;
+- `descriptors`: `aerospatial-binary-landmarks`.
+
+The independent references use the two named right-handed metric map frames.
+Store the digest in trusted host configuration only after verifying the survey
+source, units, axes, calibration identities, and descriptor semantics.
+Do not generate the references from points used to fit either map.
+A digest alongside an untrusted survey is not evidence of its origin.
+Refresh the evidence after a snapshot changes; evidence cannot be reversed
+simply by swapping session names.
+
+Inspect the surveyed transform and independent holdout errors:
+
+```sh
+python -m aerospatial_tools.submap_alignment private-catalog.db \
+  --source survey-east --target survey-west \
+  --registration private-survey.json --registration-sha256 EXACT_SURVEY_HASH
+```
+
+To localize into the named target from a query captured with the source
+calibration, use the catalog query entry point:
+
+```sh
+python -m aerospatial_tools.submap_catalog query private-catalog.db frame.npz \
+  --time-ns CAPTURE_TIME_NS --calibration EXACT_SOURCE_CALIBRATION \
+  --cross-rig-source survey-east --cross-rig-target survey-west \
+  --registration private-survey.json --registration-sha256 EXACT_SURVEY_HASH
+```
+
+The search considers only the requested target and reports results in its
+frame. The merge command accepts the same cross-rig registration contract
+and makes the target union durable after all independent checks pass.
+After merge, the original survey is stale and the retired source is not
+searchable; ordinary queries using the target calibration see the union.
+Neither inspection nor retrieval changes the catalog or live estimator.
+
+Run `audit-gate cross-rig-map` to exercise the two-calibration workflow and
+rejected-provenance, ambiguous-descriptor and stale-evidence cases. The gate
+returns exit 0 only if every case ran and passed.

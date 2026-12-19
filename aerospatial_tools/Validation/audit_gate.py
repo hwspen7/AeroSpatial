@@ -13,6 +13,7 @@ import tarfile
 import unittest
 
 _CONTRACTS = {
+    "cross-rig-map": ("ToolkitTests.Mapping.test_cross_rig_map",),
     "exposure-clock-contract": (
         "ToolkitTests.Spatial.test_incremental_camera",
         "ToolkitTests.Integration.test_production_capture_sync",

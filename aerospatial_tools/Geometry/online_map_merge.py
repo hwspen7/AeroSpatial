@@ -25,8 +25,13 @@ from aerospatial_tools.submap_catalog import (
 
 _MAX_REGISTRATION=128*1024
 _REGISTRATION='aerospatial.independent-map-registration/1'
+_CROSS_RIG_REGISTRATION='aerospatial.cross-rig-map-registration'
 _HEADER={'schema','units','source_frame','target_frame','source_snapshot','target_snapshot','references'}
 _POINT={'id','role','source','target'}
+_CROSS_RIG_HEADER=_HEADER|{'source_session','target_session','source_calibration',
+                          'target_calibration','handedness','descriptors'}
+_INDEPENDENT_MAX_ERROR_M=.02
+_MAP_OVERLAP_TOLERANCE_M=.03
 
 
 def _digest(value):
@@ -67,14 +72,26 @@ def _read_registration(path, expected_hash):
         proof=json.loads(raw,object_pairs_hook=_object)
     except (ValueError,RecursionError) as exc:
         raise ValueError('invalid independent registration JSON') from exc
-    if (type(proof) is not dict or proof.keys()!=_HEADER or proof['schema']!=_REGISTRATION
+    schema=proof.get('schema') if type(proof) is dict else None
+    cross_rig=schema==_CROSS_RIG_REGISTRATION
+    if (schema not in (_REGISTRATION,_CROSS_RIG_REGISTRATION)
+            or proof.keys()!=(_CROSS_RIG_HEADER if cross_rig else _HEADER)
             or proof['units']!='meters' or type(proof['references']) is not list
-            or not 16<=len(proof['references'])<=128):
+            or not 16<=len(proof['references'])<=128
+            or cross_rig and (proof['handedness']!='right'
+                              or proof['descriptors']!='aerospatial-binary-landmarks')):
         raise ValueError('invalid independent registration contract')
     for field in ('source_snapshot','target_snapshot'):
         _digest(proof[field])
     for field in ('source_frame','target_frame'):
         _identity(proof[field])
+    if cross_rig:
+        for field in ('source_session','target_session'):
+            _identity(proof[field])
+        for field in ('source_calibration','target_calibration'):
+            value=proof[field]
+            if type(value) is not str or not 1<=len(value)<=128:
+                raise ValueError('invalid registered calibration identity')
     seen=set()
     axes={'fit':([],[]),'holdout':([],[])}
     for marker in proof['references']:
@@ -104,9 +121,49 @@ def _read_registration(path, expected_hash):
     rotation,shift=_fit(fit_a,fit_b)
     for name,a,b in [('fit',fit_a,fit_b),('holdout',held_a,held_b)]:
         error=np.linalg.norm(a@rotation.T+shift-b,axis=1)
-        if not np.all(np.isfinite(error)) or np.max(error)>.02:
+        maximum=float(np.max(error))
+        if not np.all(np.isfinite(error)) or maximum>_INDEPENDENT_MAX_ERROR_M:
             raise ValueError(f'independent registration {name} exceeds 20 mm')
-    return proof,rotation,shift
+    return proof,rotation,shift,(len(held_a),maximum)
+
+
+def _bind_registration(proof,source,target,source_row,target_row):
+    fs,ca,ds,*_=source_row
+    ft,cb,dt,*_=target_row
+    if (ds,dt)!=(proof['source_snapshot'],proof['target_snapshot']):
+        raise ValueError('registration does not bind both exact map snapshots')
+    if proof['schema']==_CROSS_RIG_REGISTRATION:
+        expected=(source,target,fs,ft,ca,cb)
+        claimed=tuple(proof[f] for f in ('source_session','target_session','source_frame',
+                                        'target_frame','source_calibration','target_calibration'))
+        if expected!=claimed or ca==cb or fs==ft:
+            raise ValueError('cross-rig registration conflicts with directed map identity')
+    elif ca!=cb or fs==ft or (fs,ft)!=(proof['source_frame'],proof['target_frame']):
+        raise ValueError('map frames or calibration conflict with independent registration')
+
+
+def _agree_with_survey(x,y,fx,fy,rotation,shift,*,proof,tolerance_m=_MAP_OVERLAP_TOLERANCE_M):
+    pairs,aliases=unique_matching(fx,fy,symmetric_aliases=True)
+    if aliases:
+        raise AmbiguousSubmap('ambiguous shared descriptors prevent survey validation')
+    if proof['schema']==_CROSS_RIG_REGISTRATION:
+        # Exact copies of fitted map points are not independent survey records.
+        # The host verifies real-world provenance before pinning the proof.
+        for points,direction in ((x,'source'),(y,'target')):
+            controls={tuple(marker[direction]) for marker in proof['references']}
+            if any(tuple(row) in controls for row in points):
+                raise ValueError('survey reference reuses a mapped coordinate')
+    alignment=_estimate(x,y,fx,fy,min(tolerance_m,_MAP_OVERLAP_TOLERANCE_M),matching=(pairs,aliases))
+    measured=np.asarray(alignment[0])
+    projected=x@rotation.T+shift
+    alternative=x@measured[:3,:3].T+measured[:3,3]
+    error=np.linalg.norm(projected-alternative,axis=1)
+    if not np.all(np.isfinite(projected)) or np.abs(projected).max()>1e7 or np.max(error)>_INDEPENDENT_MAX_ERROR_M:
+        raise ValueError('independent registration contradicts overlapping map geometry')
+    left,right=map(np.asarray,zip(*pairs))
+    if np.max(np.linalg.norm(projected[left]-y[right],axis=1))>_INDEPENDENT_MAX_ERROR_M:
+        raise ValueError('inconsistent matching landmarks prevent an online merge')
+    return projected,left,pairs,alignment
 
 
 def _deadline(deadline_ns):
@@ -126,7 +183,7 @@ def merge_sessions(catalog,source,target,registration,*,expected_source_snapshot
     expected_a,expected_b=_digest(expected_source_snapshot),_digest(expected_target_snapshot)
     proof_hash=_digest(registration_sha256)
     _deadline(deadline_ns)
-    proof,rotation,shift=_read_registration(registration,proof_hash)
+    proof,rotation,shift,_=_read_registration(registration,proof_hash)
     if (proof['source_snapshot'],proof['target_snapshot'])!=(expected_source_snapshot,expected_target_snapshot):
         raise ValueError('registration does not bind both exact requested snapshots')
     db=catalog.db
@@ -140,31 +197,20 @@ def merge_sessions(catalog,source,target,registration,*,expected_source_snapshot
         inactive=_inactive_sessions(db)
         if source in inactive or target in inactive:
             raise ValueError('map session already merged into an active target')
-        fs,ca,actual_a,x,fx=_snapshot(db,source)
-        ft,cb,actual_b,y,fy=_snapshot(db,target)
+        source_row=_snapshot(db,source)
+        target_row=_snapshot(db,target)
+        _,_,actual_a,x,fx=source_row
+        ft,cb,actual_b,y,fy=target_row
         if (actual_a,actual_b)!=(expected_source_snapshot,expected_target_snapshot):
             raise ValueError('source or target map snapshot changed')
-        if ca!=cb or fs==ft or (fs,ft)!=(proof['source_frame'],proof['target_frame']):
-            raise ValueError('map frames or calibration conflict with independent registration')
+        _bind_registration(proof,source,target,source_row,target_row)
         meta=db.execute('SELECT id,cell_m,reviewed FROM map_session WHERE id IN (?,?)',(source,target)).fetchall()
         edge_by_id={s:edge for s,edge,_ in meta}
         if len({review for _,_,review in meta})!=1:
             raise ValueError('source and target geometry have different review provenance')
         reviewed=meta[0][2]
 
-        transform,*_= _estimate(x,y,fx,fy,.03)
-        measured=np.asarray(transform)
-        projected=x@rotation.T+shift
-        alternative=x@measured[:3,:3].T+measured[:3,3]
-        error=np.linalg.norm(projected-alternative,axis=1)
-        if not np.all(np.isfinite(projected)) or np.abs(projected).max()>1e7 or np.max(error)>.02:
-            raise ValueError('independent registration contradicts overlapping map geometry')
-        pairs,aliases=unique_matching(fx,fy,symmetric_aliases=True)
-        if aliases:
-            raise AmbiguousSubmap('ambiguous shared descriptors prevent an online merge')
-        left,right=map(np.asarray,zip(*pairs))
-        if np.max(np.linalg.norm(projected[left]-y[right],axis=1))>.02:
-            raise ValueError('inconsistent matching landmarks prevent an online merge')
+        projected,left,pairs,_=_agree_with_survey(x,y,fx,fy,rotation,shift,proof=proof)
         unmatched=np.ones(len(x),dtype=bool)
         unmatched[left]=False
         added=int(np.count_nonzero(unmatched))
