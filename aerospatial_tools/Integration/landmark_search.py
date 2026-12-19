@@ -16,11 +16,27 @@ MAX_REFERENCE = 8192
 
 def rgbd_features(gray, depth_m, intrinsics):
     """Extract depth-valid ORB observations; skip keypoints outside either array."""
-    import cv2
     if (type(gray) is not np.ndarray or gray.ndim != 2 or gray.dtype != np.uint8
             or not 1 <= gray.shape[0] <= 2160 or not 1 <= gray.shape[1] <= 4096
             or type(depth_m) is not np.ndarray or depth_m.shape != gray.shape or depth_m.dtype.kind != 'f'):
         raise ValueError('aligned grayscale and metric depth required')
+    return _map_features(gray, intrinsics, lambda pixels:
+                         depth_m[pixels[:,1].round().astype(int),pixels[:,0].round().astype(int)])
+
+
+def stereo_map_features(gray, right, intrinsics, baseline_m):
+    """Use existing ambiguity-rejecting sparse stereo at actual ORB pixels."""
+    from aerospatial_tools.stereo_depth import feature_depth
+    def depths(pixels):
+        return np.concatenate([feature_depth(gray, right, block, fx=float(intrinsics[0]),
+                                             baseline_m=baseline_m)
+                               for block in np.array_split(pixels, (len(pixels)+255)//256)])
+    return _map_features(gray, intrinsics, depths)
+
+
+def _map_features(gray, intrinsics, depths):
+    import cv2
+
     k = np.asarray(intrinsics)
     if k.shape != (4,) or k.dtype.kind not in 'iuf' or not np.isfinite(k).all():
         raise ValueError('invalid pinhole calibration')
@@ -30,21 +46,22 @@ def rgbd_features(gray, depth_m, intrinsics):
     keys, features = cv2.ORB_create(nfeatures=MAX_QUERY).detectAndCompute(gray, None)
     if features is None:
         raise ValueError('no descriptors')
-    points, descriptors = [], []
+    indices, pixels = [], []
     h,w=gray.shape
-    for key, feature in zip(keys,features):
+    for i, key in enumerate(keys):
         x,y=key.pt
-        if not math.isfinite(x) or not math.isfinite(y):
-            continue
-        ix,iy=round(x),round(y)
-        if not (0 <= ix < w and 0 <= iy < h):
-            continue
-        z=float(depth_m[iy,ix])
-        if not .05 <= z <= 100:
-            continue
-        points.append(((x-cx)*z/fx,(y-cy)*z/fy,z))
-        descriptors.append(feature)
-    return np.asarray(points,dtype=float).reshape(-1,3), np.asarray(descriptors,dtype=np.uint8).reshape(-1,32)
+        if math.isfinite(x) and math.isfinite(y) and 0 <= round(x) < w and 0 <= round(y) < h:
+            indices.append(i)
+            pixels.append((x,y))
+    if not indices:
+        return np.empty((0,3),dtype=float), np.empty((0,32),dtype=np.uint8)
+    pixels=np.asarray(pixels,dtype=float)
+    z=depths(pixels)
+    valid=(z >= .05) & (z <= 100)
+    z=z[valid]
+    xy=(pixels[valid]-[cx,cy])*z[:,None]/[fx,fy]
+    points=np.column_stack((xy,z))
+    return points, features[np.asarray(indices,dtype=int)[valid]]
 
 
 def unique_matching(query, reference, *, symmetric_aliases=False):

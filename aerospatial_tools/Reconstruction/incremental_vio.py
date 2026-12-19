@@ -5,8 +5,9 @@ from time import perf_counter_ns
 
 import numpy as np
 
-from aerospatial_tools.feature_window import solve
+from aerospatial_tools.feature_window import inertial_samples, solve
 from aerospatial_tools.stereo_depth import feature_depth
+from aerospatial_tools.tracking_status import VisualTrackingLost
 from aerospatial_tools.visual_inertial import _transform, _vector
 
 
@@ -128,6 +129,7 @@ class IncrementalVIO:
             if (right.image.shape != left.image.shape or right.receipt_ns <= left.receipt_ns
                     or right.exposure_ns - left.exposure_ns <= left.uncertainty_ns + right.uncertainty_ns):
                 raise ValueError('frame shape, ordering or clock uncertainty changed')
+        imu_ns, imu = inertial_samples([f.exposure_ns for f in batch], imu_ns, imu)
         # The tracking extension is not allowed to rewrite an accepted anchor,
         # even if it mutates its inputs before returning an invalid result.
         uv = np.asarray(self._track([f.image.copy() for f in batch]), dtype=float)
@@ -147,6 +149,8 @@ class IncrementalVIO:
             z = feature_depth(anchor.image, anchor.stereo.right_image, uv[0],
                               fx=self._k[0], baseline_m=self._baseline)
         usable = _spread_tracks(uv[0], (z >= .05) & (z <= 100.), w, h, self._max_features)
+        if len(usable) < 12:
+            raise VisualTrackingLost('insufficient metric feature support')
         ext = np.array([f.body_from_camera for f in batch])
         result = solve([f.exposure_ns for f in batch], uv[:, usable], z[usable], self._k, ext,
                        imu_ns, imu, self._body, self._velocity, self._bias,

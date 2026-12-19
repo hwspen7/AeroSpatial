@@ -46,25 +46,26 @@ def read_clip(path, *, digest=None):
 
 def tracks(images):
     import cv2
+    from aerospatial_tools.tracking_status import VisualTrackingLost
     first = cv2.goodFeaturesToTrack(images[0],192,.02,6)
     if first is None or len(first) < 12:
-        raise ValueError('insufficient texture')
+        raise VisualTrackingLost('insufficient texture')
     points = [first]
     mask = np.ones(len(first),bool)
     for left,right in zip(images,images[1:]):
         p = points[-1]
         q,ok,_ = cv2.calcOpticalFlowPyrLK(left,right,p,None)
         if q is None or ok is None:
-            raise ValueError('lost forward tracks')
+            raise VisualTrackingLost('lost forward tracks')
         back,valid,_ = cv2.calcOpticalFlowPyrLK(right,left,q,None)
         if back is None or valid is None:
-            raise ValueError('lost backward tracks')
+            raise VisualTrackingLost('lost backward tracks')
         x,y = q[:,0].T
         mask &= ((ok.ravel()>0) & (valid.ravel()>0) & (np.linalg.norm((p-back)[:,0],axis=1)<.7)
                  & (x>=0) & (y>=0) & (x<right.shape[1]) & (y<right.shape[0]))
         points.append(q)
     if mask.sum() < 12:
-        raise ValueError('lost tracks')
+        raise VisualTrackingLost('lost tracks')
     return np.array(points)[:,mask,0,:].astype(float)
 
 

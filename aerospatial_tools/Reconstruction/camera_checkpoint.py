@@ -223,7 +223,7 @@ class CameraCheckpoint:
                     response = json.loads(ack, parse_constant=_reject_json_constant)
                 except (ValueError, RecursionError) as exc:
                     raise ValueError('invalid camera checkpoint acknowledgement JSON') from exc
-                if (not isinstance(response,dict) or response.get('status') not in ('accepted','reset')
+                if (not isinstance(response,dict) or response.get('status') not in ('accepted','reset','tracking-lost')
                         or type(response.get('segment')) is not int or not 0 < response['segment'] <= gen+1):
                     raise ValueError('invalid camera checkpoint acknowledgement')
                 return gen, payload, response, f'{gen}:{digest.hex()}'
