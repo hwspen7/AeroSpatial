@@ -26,6 +26,11 @@ class OriginInventoryTests(unittest.TestCase):
         spec.loader.exec_module(gate)
         return gate, gate.load_manifest(ROOT)
 
+    def test_release_floor_reads_dependency_arrays_without_treating_authors_as_dependencies(self):
+        gate, inventory = self.load()
+        gate.tomllib = None
+        self.assertEqual(gate.python_inputs(ROOT), inventory['python_inputs'])
+
     def test_license_cannot_be_inferred_for_external_data_or_models(self):
         gate, inventory = self.load()
         for identity in ('euroc-asl', 'scene-detector', 'host-supplied-onnx', 'device-field-evidence'):

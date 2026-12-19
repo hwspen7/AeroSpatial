@@ -104,19 +104,30 @@ def python_inputs(root):
         return {'build-system': config['build-system']['requires'],
                 'base': config['project']['dependencies'],
                 **config['project']['optional-dependencies']}
-    def lists(section):
-        # Fail closed for syntax outside this repository's one-line JSON lists.
+    def lists(section, dependency_keys=None):
+        # This fallback only reads dependency arrays, never project metadata
+        # such as contributor inline tables. Fail closed for unsupported
+        # dependency syntax, duplicates and invalid requirement values.
         result = {}
-        for line in section.splitlines():
-            match = re.fullmatch(r'([A-Za-z_-]+)\s*=\s*(\[.*\])', line.strip())
-            if match:
-                result[match[1]] = json.loads(match[2])
-            elif '[' in line and line.strip() and not line.lstrip().startswith('#'):
-                raise ValueError('unsupported Python input syntax; use Python 3.11+ for this gate')
+        for item in section.splitlines():
+            line = item.strip()
+            if not line or line.startswith('#'):
+                continue
+            match = re.fullmatch(r'([A-Za-z_-]+)\s*=\s*(.*)', line)
+            require(match is not None, 'unsupported Python input syntax; use Python 3.11+ for this gate')
+            key, value = match.groups()
+            if dependency_keys is not None and key not in dependency_keys:
+                continue
+            require(key not in result, 'duplicate Python input group')
+            parsed = json.loads(value)
+            require(isinstance(parsed, list) and all(isinstance(rule, str) for rule in parsed),
+                    'unsupported Python input syntax; expected one-line requirement lists')
+            result[key] = parsed
         return result
+
     sections = dict(re.findall(r'^\[([^\]]+)\]\s*\n(.*?)(?=^\s*\[|\Z)', text, re.M | re.S))
-    return {'build-system': lists(sections['build-system'])['requires'],
-            'base': lists(sections['project'])['dependencies'],
+    return {'build-system': lists(sections['build-system'], {'requires'})['requires'],
+            'base': lists(sections['project'], {'dependencies'})['dependencies'],
             **lists(sections['project.optional-dependencies'])}
 
 
