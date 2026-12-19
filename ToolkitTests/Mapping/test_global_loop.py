@@ -11,7 +11,7 @@ ZERO = (0., 0., 0.)
 SIGMA = .10
 
 
-def proof(label='a', source='matcher', translation=8., stamp=12, sigma=SIGMA):
+def proof(label='a', source='matcher', translation=8., stamp=11, sigma=SIGMA):
     return global_loop.LoopProof(
         RelativeEdge('image-0', 'image-10', (translation, 0., 0.), ZERO, sigma, sigma),
         'surveyed', label * 64, source, stamp, 32, .8, 5.)
