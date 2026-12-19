@@ -9,6 +9,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from urllib.parse import urlsplit
+from urllib.request import url2pathname
 
 COMMANDS = ("aerospatial", "aerospatial-device-kit")
 INSTALL = "python -m pip install -e ."
@@ -66,6 +68,22 @@ def environment(root, root_work, env):
     return bin_dir, bin_dir/("python.exe" if os.name=="nt" else "python")
 
 
+def require_editable_uri(location, expected):
+    """Require metadata to designate the same local checkout directory."""
+    parsed = urlsplit(location)
+    if parsed.scheme != "file" or parsed.netloc or parsed.query or parsed.fragment:
+        raise ValueError("editable metadata must be a local unqualified file URI")
+    path = Path(url2pathname(parsed.path))
+    if not path.is_absolute():
+        raise ValueError("editable metadata must designate an absolute directory")
+    try:
+        same_checkout = path.is_dir() and path.samefile(expected)
+    except (OSError, ValueError):
+        same_checkout = False
+    if not same_checkout:
+        raise ValueError(f"editable install is not rooted in the documented checkout: {location}")
+
+
 def verify(root):
     root = Path(root).resolve()
     verify_document(root)
@@ -93,9 +111,7 @@ def verify(root):
                  "import json; d=json.loads(distribution('aerospatial-tools').read_text('direct_url.json'));"
                  "assert d['dir_info']['editable'] is True; print(d['url'])")
         location = run([python, "-I", "-c", check], Path(work), env).strip()
-        expected = staged.as_uri()
-        if location != expected:
-            raise ValueError(f"editable install is not rooted in the documented checkout: {location}")
+        require_editable_uri(location, staged)
     return dict(passed=True, platform=platform.system(), python=platform.python_version(), cli_help=helps,
                 editable_root=True, invoked_off_checkout=True,
                 documented_shell="powershell" if os.name=="nt" else "sh")
