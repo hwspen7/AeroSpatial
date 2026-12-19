@@ -553,6 +553,24 @@
       "responsibility": "Operator supplies bounded local instrument and restart receipts; hardware claims require independent review."
     },
     {
+      "source": "aerospatial_tools/HostIO/engine_output.py::record",
+      "type": "entrypoint",
+      "flow": "local-export",
+      "responsibility": "Host owns permission to read or copy the normalized pose record; the accessor makes a local copy and does not upload"
+    },
+    {
+      "source": "aerospatial_tools/HostIO/map_exchange.py::export_metric_map",
+      "type": "entrypoint",
+      "flow": "local-export",
+      "responsibility": "Host chooses an authorized destination; map export writes a new local file and never transmits it automatically"
+    },
+    {
+      "source": "aerospatial_tools/HostIO/map_exchange.py::map_snapshot_record",
+      "type": "entrypoint",
+      "flow": "local-export",
+      "responsibility": "Host owns access to a selected committed map revision and any subsequent publication; conversion is in memory"
+    },
+    {
       "source": "aerospatial_tools/Integration/graph_sdk.py::export_host_contract",
       "type": "entrypoint",
       "flow": "local-export",
@@ -581,6 +599,18 @@
       "type": "entrypoint",
       "flow": "local-store",
       "responsibility": "Operator opts in; host owns local storage, access and retention"
+    },
+    {
+      "source": "aerospatial_tools/MapQualification/long_route_scale.py::_recorded_cell",
+      "type": "entrypoint",
+      "flow": "transport-boundary",
+      "responsibility": "Internal in-memory route sizing consumes a provided pose array; it does not collect or disclose sensor data"
+    },
+    {
+      "source": "aerospatial_tools/MapQualification/long_route_scale.py::recorded_route",
+      "type": "entrypoint",
+      "flow": "capture-or-receive",
+      "responsibility": "Operator supplies the pinned public non-commercial optical archive; qualification reads locally and does not redistribute raw data"
     },
     {
       "source": "aerospatial_tools/MapQualification/recorded_map_scale.py::recorded_inputs",
