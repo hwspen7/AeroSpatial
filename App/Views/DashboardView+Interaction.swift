@@ -205,7 +205,6 @@ extension DashboardView {
                     Text("Archive \(plan.names.count) recordings (\(plan.bytes) bytes) on this device. This does not free device storage.")
                         .font(.caption)
                 }
-                    .font(.caption)
                 ForEach(plan.names, id: \.self) { Text($0).font(.caption) }
                 Button("Confirm archive and remove originals", role: .destructive) {
                     model.confirmRecordingRetention()
