@@ -8,6 +8,7 @@ from tempfile import TemporaryDirectory
 import textwrap
 import unittest
 import venv
+from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[2]
 PROBE = textwrap.dedent("""
@@ -79,6 +80,11 @@ class InstalledImportIdentityTests(unittest.TestCase):
             self.run_command((sys.executable, "-m", "pip", "wheel", "--no-index", "--no-deps",
                               "--no-build-isolation", "--wheel-dir", workspace, inputs), workspace)
             wheel, = workspace.glob("aerospatial_tools-*.whl")
+            with ZipFile(wheel) as artifact:
+                metadata, = (name for name in artifact.namelist() if name.endswith(".dist-info/METADATA"))
+                license_notice, = (name for name in artifact.namelist() if name.endswith(".dist-info/licenses/LICENSE"))
+                self.assertIn(b"License-Expression: MIT", artifact.read(metadata))
+                self.assertEqual(artifact.read(license_notice), (ROOT / "LICENSE").read_bytes())
             environment = workspace / "venv"
             venv.EnvBuilder(with_pip=False).create(environment)
             python = environment / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
