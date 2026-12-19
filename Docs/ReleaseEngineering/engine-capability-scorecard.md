@@ -16,6 +16,8 @@ Run `audit-gate capability-score` from the root of the repository in its publish
 | independent-clock-ownership | `audit-gate strict-tests --expected-count 1 ToolkitTests.Transport.test_bus.BusEventTests.test_bad_clock_domain_and_order` | exit 0; passed=true; run=1; skipped=0 |
 | passive-pose-interchange | `audit-gate strict-tests --expected-count 6 ToolkitTests.Observation.test_engine_output` | exit 0; passed=true; run=6; skipped=0 |
 | sealed-site-host-recording | `audit-gate strict-tests --expected-count 6 ToolkitTests.EngineHost.test_site_recording` | exit 0; passed=true; run=6; skipped=0 |
+| supported-platform-boundary | `audit-gate platform-boundary` | exit 0; passed=true; run=19; skipped=0 |
+| fused-data-provenance-fault | `audit-gate capability-mutation platform-fused-as-raw` | exit 0; baseline_passed=true; mutant_red=true; failures>=1 |
 
 
 ## Fusion and telemetry observations (20)
@@ -158,3 +160,11 @@ and recorded-map service boundaries. The score's route fixture is bounded
 and deterministic; the separately pinned public recorded motion is measured
 by the full long-route qualification and is reported separately from physical
 flight and real-scene reconstruction claims.
+
+
+## Verified platform boundary addition
+
+The platform contract reruns the actual consumer callback, raw-input,
+exposure, gimbal, and degradation probes. Its source fault disables the
+closed claim matrix comparison: a documentation row relabeling fused
+position as raw GNSS must cause the named mismatch assertion to fail.

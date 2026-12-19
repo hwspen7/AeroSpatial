@@ -21,7 +21,18 @@ FROZEN_ROWS = (8, 7, 13, 10, 12, 8, 7)
 BASELINE_SHA256 = "e8aac9d36df7f8d453faf1ef4062516080611d6c2d6f6a8ed14378f49e60d89e"
 ENTRY = ("-m", "aerospatial_tools.Validation.audit_gate")
 SUITE = "ToolkitTests.Observation.test_consumer_observations.ConsumerObservationTests."
+MUTATION_FILES = {
+    "platform-fused-as-raw": (
+        "Docs/Architecture/PLATFORM_BOUNDARY.md", "README.md", "project.yml",
+        "App/Devices/DJIAdapter.swift", "App/Devices/DJIEncodedVideoReceiver.swift",
+        "Observation/Video/VideoPacketPublisher.swift", "App/Controls/BenchSafety.swift",
+    ),
+}
 MUTATIONS = {
+    "platform-fused-as-raw": (
+        "Governance.platform_claims", "if table != expected:", "if False:",
+        "ToolkitTests.Governance.test_platform_claims.PlatformClaimsTests.test_a_fused_gps_value_cannot_be_claimed_as_raw_gnss"),
+
     "telemetry-innovation": ("consumer_fusion", "INNOVATION_SIGMA = 3",
                              'INNOVATION_SIGMA = float("inf")', "test_telemetry_delay_stale_duplicate_corrupt_and_jump"),
     "telemetry-clock": ("consumer_fusion", "effective_ns = sample.receipt_ns - round(m.delay_s * SECOND)",
@@ -194,6 +205,10 @@ def mutate(root, name):
         # Only the source packages needed by the exact assertion are copied.
         for folder in ("aerospatial_tools", "ToolkitTests", "Kernel", "Fixtures"):
             shutil.copytree(root/folder, clone/folder, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        for relative in MUTATION_FILES.get(name, ()):
+            destination = clone / relative
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(root / relative, destination)
         package, dot, filename = module.partition(".")
         file = clone/"aerospatial_tools"/(package if dot else "Observation")/((filename if dot else package)+".py")
         source = file.read_text(encoding="utf-8")
