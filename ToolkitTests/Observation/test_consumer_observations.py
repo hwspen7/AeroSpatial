@@ -60,3 +60,62 @@ class ConsumerObservationTests(unittest.TestCase):
         self.assertEqual(core.snapshot(after).quality, "bounded")
         with self.assertRaises(ValueError):
             core.snapshot(TIME)
+
+    def test_offset_fixed_drift_and_jitter(self):
+        from aerospatial_tools.Observation.callback_alignment import OffsetTracker
+
+        def rate(t):
+            return math.sin(7*t) + 0.6*math.cos(11*t) + 0.2*math.sin(t*t/2)
+
+        for mode in ("fixed", "drift", "jitter"):
+            tracker = OffsetTracker()
+            results = []
+            for i in range(150):
+                t = i / 20
+                delay = 0.10 + (t * 0.01 if mode == "drift" else 0)
+                jitter = 0.01 * math.sin(i * 2.4) if mode == "jitter" else 0
+                tracker.push("telemetry", TIME + round(t*S), rate(t))
+                stamp = TIME + round((t + delay + jitter)*S)
+                tracker.push("video", stamp, rate(t))
+                results.append(tracker.estimate(stamp))
+            final = results[-1]
+            self.assertEqual(final.state, "inferred")
+            self.assertLessEqual(abs(final.offset_ns - round(delay*S)), 25_000_000)
+            self.assertGreaterEqual(final.sigma_ns, 5_000_000)
+            if mode == "drift":
+                self.assertEqual(final.trend, "drifting")
+            self.assertEqual(final.provenance, "inferred-relative-callback-offset")
+
+    def test_offset_step_flat_and_timeout(self):
+        from aerospatial_tools.Observation.callback_alignment import OffsetTracker
+
+        def motion(t):
+            return math.sin(6*t + t*t/7) + 0.4*math.cos(13*t)
+
+        tracker = OffsetTracker()
+        reports = []
+        for i in range(150):
+            t = i / 20
+            offset = 0.10 if i < 75 else 0.18
+            tracker.push("telemetry", TIME + round(t*S), motion(t))
+            t_video = TIME + round((t + offset)*S)
+            tracker.push("video", t_video, motion(t))
+            reports.append(tracker.estimate(t_video))
+        self.assertEqual(reports[65].state, "inferred")
+        self.assertTrue(any(result.reason == "discontinuity" for result in reports[75:115]))
+        self.assertEqual(reports[-1].state, "inferred")
+        self.assertLessEqual(abs(reports[-1].offset_ns - 180_000_000), 25_000_000)
+        self.assertEqual(tracker.estimate(t_video+S).reason, "stale")
+        for mode, expect in (("flat", "unexcited"), ("alias", "ambiguous")):
+            tracker = OffsetTracker()
+            for i in range(75):
+                t = i/20
+                ordinate = 0.045*motion(t) if mode == "flat" else math.sin(10*math.pi*t)
+                tracker.push("telemetry", TIME + round(t*S), ordinate)
+                stamp = TIME + round(t*S)
+                tracker.push("video", stamp, ordinate)
+            self.assertEqual(tracker.estimate(stamp).reason, expect)
+        self.assertFalse(tracker.push("video", stamp, 1.0))
+        self.assertFalse(tracker.push("video", stamp+1, math.inf))
+        tracker.reset()
+        self.assertEqual(tracker.estimate(stamp).reason, "insufficient")
