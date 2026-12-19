@@ -123,6 +123,13 @@ jobs:
           AEROSPATIAL_QOS_PROBE: ${{ github.workspace }}/build-native/aerospatial-qos-probe
           NUMBA_ENABLE_CUDASIM: '1'
         run: python Scripts/Validation/run-regression-suite.py all
+      - name: Reproduce the documented offline demo and locked Python regression
+        env:
+          AEROSPATIAL_NATIVE_PROBE: ${{ github.workspace }}/build-native/aerospatial-native-probe
+          AEROSPATIAL_SDK: ${{ github.workspace }}/build-native/libaerospatial_sdk.so
+          AEROSPATIAL_WIRE_PROBE: ${{ github.workspace }}/build-native/aerospatial-wire-probe
+          AEROSPATIAL_QOS_PROBE: ${{ github.workspace }}/build-native/aerospatial-qos-probe
+        run: python -m aerospatial_tools.Validation.audit_gate documented-quickstart
       - name: Verify sensor timing and source contracts
         shell: bash
         run: |
@@ -548,6 +555,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+      - name: Verify documented editable installation and console help
+        run: python -m aerospatial_tools.Validation.audit_gate documented-editable-install
       - name: Install both exact SDK builds and run one old client against both
         shell: bash
         env:
