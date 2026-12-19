@@ -1,0 +1,46 @@
+from pathlib import Path
+import os
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from aerospatial_tools.Devices.device_workspace import document, open_exact
+
+
+class DeviceFileIdentityTests(unittest.TestCase):
+    def test_regular_file_read_remains_compatible_with_windows_path_stat_placeholders(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "device_profiles.json"
+            path.write_text('{"profile":"fixture"}', encoding="utf-8")
+            real_stat = type(path).lstat
+
+            def legacy_stat(value):
+                measured = real_stat(value)
+                fields = list(measured)
+                # Older Windows Python path stat can report zero identity or link count.
+                fields[1:4] = [0, 0, 0]
+                return os.stat_result(fields)
+
+            if os.name == "nt":
+                with patch.object(type(path), "lstat", legacy_stat):
+                    self.assertEqual(document(path), {"profile": "fixture"})
+            else:
+                self.assertEqual(document(path), {"profile": "fixture"})
+
+    def test_hardlinks_and_mutating_path_do_not_pass(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "record.json"
+            target = path.with_name("second.json")
+            path.write_bytes(b"original")
+            os.link(path, target)
+            with self.assertRaises(ValueError), open_exact(path, 64):
+                self.fail("hard-linked evidence was opened")
+            target.unlink()
+            if os.name == "nt":
+                with open_exact(path, 64):
+                    with self.assertRaises(PermissionError):
+                        path.write_bytes(b"changed!")
+            else:
+                with self.assertRaisesRegex(ValueError, "changed during"), open_exact(path, 64):
+                    target.write_bytes(b"changed!")
+                    target.replace(path)

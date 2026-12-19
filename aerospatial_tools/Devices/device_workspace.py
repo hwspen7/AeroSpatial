@@ -41,8 +41,81 @@ def identity(info):
 
 
 @contextmanager
+def windows_evidence_handle(path, limit):
+    # Prior Windows CPython path stat can return zero IDs/link counts while
+    # fstat queries the actual handle. Compare native handle identities only.
+    import ctypes
+    from ctypes import wintypes
+    import msvcrt
+
+    class FileInformation(ctypes.Structure):
+        _fields_ = [('attributes', wintypes.DWORD),
+                    ('creation', wintypes.FILETIME), ('access', wintypes.FILETIME),
+                    ('write', wintypes.FILETIME),
+                    *[(name, wintypes.DWORD) for name in (
+                        'volume', 'size_high', 'size_low', 'links', 'index_high', 'index_low')]]
+
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    create = kernel.CreateFileW
+    create.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+                       wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+    create.restype = wintypes.HANDLE
+    information = kernel.GetFileInformationByHandle
+    information.argtypes = [wintypes.HANDLE, ctypes.POINTER(FileInformation)]
+    information.restype = wintypes.BOOL
+    file_type = kernel.GetFileType
+    file_type.argtypes = [wintypes.HANDLE]
+    file_type.restype = wintypes.DWORD
+    close = kernel.CloseHandle
+    close.argtypes = [wintypes.HANDLE]
+    close.restype = wintypes.BOOL
+    invalid = ctypes.c_void_p(-1).value
+
+    def acquire():
+        # GENERIC_READ, FILE_SHARE_READ only, OPEN_EXISTING, OPEN_REPARSE_POINT.
+        # Read sharing denies competing write/delete handles until verification.
+        result = create(str(path.absolute()), 0x80000000, 1, None, 3, 0x00200000, None)
+        if result == invalid:
+            raise ctypes.WinError(ctypes.get_last_error())
+        return result
+
+    def fingerprint(handle):
+        row = FileInformation()
+        if not information(handle, ctypes.byref(row)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        size = (row.size_high << 32) | row.size_low
+        file_id = (row.index_high << 32) | row.index_low
+        require(file_type(handle) == 1 and not row.attributes & (0x10 | 0x400)
+                and row.links == 1 and file_id != 0 and 0 < size <= limit,
+                f'{path.name}: expected a bounded, nonempty regular evidence file')
+        return (row.volume, file_id, size, row.write.dwHighDateTime, row.write.dwLowDateTime,
+                row.creation.dwHighDateTime, row.creation.dwLowDateTime)
+
+    handle = acquire()
+    try:
+        original = fingerprint(handle)
+        fd = msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY)
+    except BaseException:
+        close(handle)
+        raise
+    with os.fdopen(fd, 'rb') as file:
+        yield file
+        observed = fingerprint(msvcrt.get_osfhandle(file.fileno()))
+        reopened = acquire()
+        try:
+            require(observed == original and fingerprint(reopened) == original,
+                    f'{path.name}: evidence changed during read')
+        finally:
+            close(reopened)
+
+
+@contextmanager
 def open_exact(path,limit):
     """Refuse empty, oversized, linked, special and changing inputs."""
+    if os.name == 'nt':
+        with windows_evidence_handle(path, limit) as stream:
+            yield stream
+        return
     prior=path.lstat()
     require(stat.S_ISREG(prior.st_mode) and prior.st_nlink==1 and 0<prior.st_size<=limit,
             f'{path.name}: expected a bounded, nonempty regular evidence file')
