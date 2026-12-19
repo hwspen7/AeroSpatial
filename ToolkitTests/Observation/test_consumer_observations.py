@@ -165,3 +165,31 @@ class ConsumerObservationTests(unittest.TestCase):
         broken = identity.copy()
         broken[0,0] = -1
         self.assertEqual(mount.solve(broken, TIME, TIME+100_000_000).reason, "invalid-pose")
+
+    def test_compressed_monocular_video_keeps_scale_and_exposure_unproven(self):
+        from pathlib import Path
+        from aerospatial_tools.Observation.consumer_camera import PassiveCameraEngine
+        from aerospatial_tools.Observation.moving_mount import MovingMount
+        from aerospatial_tools.video_source import VideoFileSource
+
+        k = ((100.0, 0.0, 32.0), (0.0, 100.0, 32.0), (0.0, 0.0, 1.0))
+        mount = MovingMount(epoch=1, body_from_mount=np.eye(4), mount_from_camera=np.eye(4), fixed=True)
+        engine = PassiveCameraEngine(k, ConsumerFusion(TIME, epoch=1), mount, np.eye(4))
+        raw = Path("Fixtures/h264-six-frames.264")
+        count = 0
+        for f in VideoFileSource(raw, maximum_frames=6).frames():
+            count += 1
+            t = TIME + f.index * 100_000_000
+            engine.telemetry(sample(f.index, t, horizontal_m=(f.index/2, 0), altitude_m=1), t)
+            v = engine.frame(f.image, t)
+            self.assertEqual(v.scale_provenance, "telemetry-only")
+            self.assertFalse(v.hardware_exposure_verified)
+            self.assertIn(v.visual, ("initial", "lost"))
+            self.assertIsNone(v.visual_heading)
+        self.assertEqual(count, 6)
+        self.assertGreater(v.fusion.position_m[0], 0.5)
+        self.assertEqual(engine.frame(np.zeros((64,64), dtype=np.uint8), t).visual, "stale")
+        self.assertEqual(engine.frame(np.zeros((2,2), dtype=np.float64), t+1).visual, "invalid")
+        engine.disconnect(2, t + 100_000_000)
+        self.assertEqual(engine.frame(np.zeros((64,64), dtype=np.uint8), t+120_000_000).visual, "initial")
+        self.assertEqual(engine.fusion.snapshot(t+120_000_000).quality, "degraded")
