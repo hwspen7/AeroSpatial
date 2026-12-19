@@ -118,6 +118,49 @@ def check_project_license(prefix,revision,metadata):
     return expected
 
 
+def expected_export_names(minor):
+    require(type(minor) is int and minor in (4,6),'no approved export surface for SDK ABI')
+    entry=Path(__file__).with_name(f'sdk-public-{minor}.symbols')
+    symbols=entry.read_text(encoding='ascii').splitlines()
+    require(symbols==sorted(set(symbols)) and len(symbols)>=100
+            and all(re.fullmatch(r'as_[a-z0-9_]+',value) for value in symbols),
+            'invalid pinned SDK export allowlist')
+    return set(symbols)
+
+
+def require_exact_exports(observed,minor):
+    observed=list(observed)
+    expected=expected_export_names(minor)
+    extra=sorted(set(observed)-expected)
+    missing=sorted(expected-set(observed))
+    require(len(observed)==len(set(observed)) and not extra and not missing,
+            'SDK export boundary mismatch; extra='+','.join(extra[:12])+'; missing='+','.join(missing[:12]))
+    return len(observed)
+
+
+def check_export_boundary(library,minor):
+    system,_=host()
+    if system=='Windows':
+        path=Path(__file__).with_name('sdk-pe-contract.py')
+        loader=importlib.util.spec_from_file_location('sdk_pe_contract',path)
+        PE=importlib.util.module_from_spec(loader)
+        loader.loader.exec_module(PE)
+        symbols=PE.Image(library).exports()
+    else:
+        tool=shutil.which('nm')
+        require(tool is not None,'SDK export qualification requires a native nm')
+        flags=['-gUj'] if system=='Darwin' else ['-D','--defined-only','--format=posix']
+        report=subprocess.run([tool,*flags,str(library)],capture_output=True,text=True,check=True,timeout=30)
+        if system=='Darwin':
+            symbols=[line.strip()[1:] if line.strip().startswith('_') else line.strip()
+                     for line in report.stdout.splitlines() if line.strip()]
+        else:
+            symbols=[line.split()[0] for line in report.stdout.splitlines() if line.strip()]
+    count=require_exact_exports(symbols,minor)
+    digest=hashlib.sha256(('\n'.join(sorted(symbols))+'\n').encode('ascii')).hexdigest()
+    return dict(count=count,sha256=digest)
+
+
 def check_linux_runtime(library):
     """Inspect the ELF's actual version needs before running it on any host."""
     if host()[0]!='Linux':
@@ -209,6 +252,7 @@ def bundle(prefix,output,tag,revision,minor):
     _,digest=abi.fingerprint(library)
     runtime_floor=check_linux_runtime(library)
     macos_floor=check_macos_runtime(library)
+    exports=check_export_boundary(library,minor)
     abi.qualify(library,minor)
     require(abi.fingerprint(library)[1]==digest,'SDK changed while probing source')
     archive_name,manifest_name=names()
@@ -222,7 +266,7 @@ def bundle(prefix,output,tag,revision,minor):
         require(abi.fingerprint(abi.installed_artifact(check_root))[1]==digest,
                 'archived SDK differs from tested install')
         check_project_license(check_root,revision,project_license)
-        manifest=dict(project_license=project_license,schema=SCHEMA,release_tag=tag,revision=revision,abi_minor=minor,
+        manifest=dict(project_license=project_license,sdk_public_exports=exports,schema=SCHEMA,release_tag=tag,revision=revision,abi_minor=minor,
                       platform=host()[0],architecture=host()[1],archive=archive_name,
                       archive_sha256=signed_digest,library_sha256=digest)
         if runtime_floor is not None:
@@ -297,17 +341,16 @@ def verify(origin,expected,output,probe_dir):
     require(file_sha(archive,ARCHIVE_LIMIT)==document['archive_sha256'],'release archive digest mismatch')
     extract(archive,output)
     project_license=check_project_license(output,revision,document.get('project_license'))
+    abi=module('qualify-sdk-abi')
+    library=abi.installed_artifact(output)
+    require(abi.fingerprint(library)[1]==document['library_sha256'],'extracted library digest mismatch')
+    exports=check_export_boundary(library,minor)
+    require(exports==document.get('sdk_public_exports'),'release manifest export boundary differs from binary')
     if host()[0]=='Linux':
-        abi=module('qualify-sdk-abi')
-        library=abi.installed_artifact(output)
-        require(abi.fingerprint(library)[1]==document['library_sha256'],'extracted library digest mismatch')
         runtime_floor=check_linux_runtime(library)
         require(document.get('linux_runtime_baseline')==runtime_floor,'Linux SDK runtime baseline metadata mismatch')
         check_runtime_notices(output)
     elif host()[0]=='Darwin':
-        abi=module('qualify-sdk-abi')
-        library=abi.installed_artifact(output)
-        require(abi.fingerprint(library)[1]==document['library_sha256'],'extracted library digest mismatch')
         require(document.get('macos_runtime_baseline')==check_macos_runtime(library),
                 'macOS SDK runtime baseline metadata mismatch')
     invoke=[sys.executable,ROOT/'Scripts'/'qualify-sdk-abi.py','--pinned-install-tree',
@@ -320,7 +363,8 @@ def verify(origin,expected,output,probe_dir):
     require(len(reports)==1 and reports[0].get('legacy_runtime_client'),
             'legacy client evidence missing for release asset')
     return dict(tag=tag,revision=revision,manifest_sha256=manifest_sha,
-                archive_sha256=document['archive_sha256'],project_license=project_license,native=reports[0])
+                archive_sha256=document['archive_sha256'],project_license=project_license,
+                sdk_public_exports=exports,native=reports[0])
 
 
 class FixedGitHubRedirect(HTTPRedirectHandler):

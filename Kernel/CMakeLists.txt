@@ -120,7 +120,10 @@ if(AEROSPATIAL_SHARED_SDK)
         PRIVATE "${NATIVE_ROOT}")
     target_compile_features(aerospatial_sdk PUBLIC cxx_std_17)
     target_link_libraries(aerospatial_sdk PUBLIC Threads::Threads)
-    set_target_properties(aerospatial_sdk PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
+    if(NOT COMMAND aerospatial_apply_export_boundary)
+        include("${CMAKE_CURRENT_SOURCE_DIR}/../Scripts/Validation/sdk-native-policy.cmake")
+    endif()
+    aerospatial_apply_export_boundary("${CMAKE_CURRENT_SOURCE_DIR}/../Scripts/Validation/sdk-public-6.symbols")
     set_target_properties(aerospatial_sdk PROPERTIES EXPORT_NAME SDK
         VERSION "${PROJECT_VERSION}" SOVERSION "${PROJECT_VERSION_MAJOR}")
     install(TARGETS aerospatial_sdk EXPORT AeroSpatialTargets
