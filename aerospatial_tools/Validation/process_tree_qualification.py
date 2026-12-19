@@ -129,8 +129,11 @@ def _role(worker,shared,group,rehearsal=False):
         _record(shared/'map.refused',dict(winerror=error.winerror,pid=os.getpid(),bytes=_PRESSURE))
         _await([shared/'map.retry'])
         release=_allocation()
-        release()
-        _record(shared/'map.retried',dict(pid=os.getpid(),bytes=_PRESSURE))
+        try:
+            _record(shared/'map.retried',dict(pid=os.getpid(),bytes=_PRESSURE))
+            _await([shared/'map.release'])
+        finally:
+            release()
         return
     try:
         _record(shared/(worker+'.charged'),dict(pid=os.getpid(),bytes=_PRESSURE))
@@ -181,39 +184,82 @@ def _workers(shared,group,rehearsal=False):
             process.wait(timeout=5)
 
 
+def _commit_snapshot(job):
+    result=job.snapshot()
+    result['current_commit_bytes']=job.commit_bytes()
+    return result
+
+
+def _validate_windows_denial(held,denied,refusal,worker_pid,event_pid,has_success_marker):
+    # The extended raw peak can include a rejected native commit attempt.
+    # Keep it in the receipt but require live kernel accounting and a
+    # job-specific native notification, never infer success from that peak.
+    _require(held['memory_limit_bytes']==denied['memory_limit_bytes']==_CAP
+             and held['active_processes']==denied['active_processes']==4
+             and _PRESSURE<held['current_commit_bytes']<=held['peak_bytes']<=_CAP
+             and held['current_commit_bytes']+_PRESSURE>_CAP
+             and _PRESSURE<denied['current_commit_bytes']<=_CAP
+             and refusal.get('bytes')==_PRESSURE and refusal.get('winerror') in (8,14,1455)
+             and refusal.get('pid')==worker_pid==event_pid and not has_success_marker,
+             'Windows job denial evidence inconsistent: '+json.dumps(
+                 dict(before_attempt=held,after_attempt=denied,refusal=refusal,
+                      worker_pid=worker_pid,kernel_event_pid=event_pid,
+                      has_success_marker=has_success_marker),sort_keys=True))
+
+
 def _windows_qualification(shared):
     command=[sys.executable,'-B','-m',_MODULE,'--workers','--directory',str(shared)]
-    with windows_tree(_CAP) as job, job.start(command) as process:
-        _await([shared/'workers.json'],timeout=25)
-        before=job.snapshot()
-        # Root plus three independent live operations in exactly one job.
-        _require(before['active_processes']==4 and before['total_processes']>=5,
-                 'kernel membership misses a workload or the scheduled inference worker')
-        (shared/'decode.allocate').touch()
-        _await([shared/'decode.charged'])
-        held=job.snapshot()
-        _require(_PRESSURE<held['peak_bytes']<=_CAP,'kernel did not charge the first allocation')
-        (shared/'map.allocate').touch()
-        _await([shared/'map.refused'])
-        denied=job.snapshot()
-        _require(denied['active_processes']==4 and denied['peak_bytes']<=_CAP
-                 and not (shared/'map.charged').exists(),'an unauthorized allocation crossed the hard cap')
-        (shared/'stop').touch()
-        deadline=monotonic()+8
-        while job.snapshot()['active_processes']>2:
-            if monotonic()>=deadline:
-                raise TimeoutError('holding Windows workers did not release their charge')
-            sleep(.02)
-        (shared/'map.retry').touch()
-        _await([shared/'map.retried'])
-        while job.snapshot()['active_processes']:
-            if monotonic()>=deadline:
-                raise TimeoutError('Windows job did not finish')
-            sleep(.02)
-        _require(process.exit_code()==0,'native Windows workload host failed')
-        return dict(passed=True,workers=_read(shared/'workers.json'),before=before,
-                    under_cap=held,denial=_read(shared/'map.refused'),
-                    at_denial=denied,retry=_read(shared/'map.retried'))
+    with windows_tree(_CAP) as job:
+        job.watch_memory_denials()
+        with job.start(command) as process:
+            _await([shared/'workers.json'],timeout=25)
+            workers=_read(shared/'workers.json')
+            before=_commit_snapshot(job)
+            # Root plus three independent live operations in exactly one job.
+            _require(before['active_processes']==4 and before['total_processes']>=5,
+                     'kernel membership misses a workload or the scheduled inference worker')
+            (shared/'decode.allocate').touch()
+            _await([shared/'decode.charged'])
+            held=_commit_snapshot(job)
+            _require(_PRESSURE<held['current_commit_bytes']<=held['peak_bytes']<=_CAP,
+                     'kernel did not charge the first allocation: '+json.dumps(held,sort_keys=True))
+            (shared/'map.allocate').touch()
+            _await([shared/'map.refused'])
+            refusal=_read(shared/'map.refused')
+            denied=_commit_snapshot(job)
+            worker_pid=workers['map']['pid']
+            try:
+                event_pid=job.memory_denial_pid(worker_pid)
+            except TimeoutError as error:
+                raise ValueError('missing job-wide memory event: '+json.dumps(
+                    dict(under_cap=held,at_denial=denied,refusal=refusal),sort_keys=True)) from error
+            _validate_windows_denial(held,denied,refusal,worker_pid,event_pid,
+                                     (shared/'map.charged').exists())
+            (shared/'stop').touch()
+            deadline=monotonic()+8
+            while job.snapshot()['active_processes']>2:
+                if monotonic()>=deadline:
+                    raise TimeoutError('holding Windows workers did not release their charge')
+                sleep(.02)
+            released=_commit_snapshot(job)
+            _require(released['current_commit_bytes']+_PRESSURE<=_CAP,
+                     'Windows job did not release enough commit for the exact retry')
+            (shared/'map.retry').touch()
+            _await([shared/'map.retried'])
+            retry=_read(shared/'map.retried')
+            retried=_commit_snapshot(job)
+            _require(retry==dict(pid=worker_pid,bytes=_PRESSURE)
+                     and _PRESSURE<retried['current_commit_bytes']<=_CAP,
+                     'retry failed to commit the exact request within the same hard limit')
+            (shared/'map.release').touch()
+            while job.snapshot()['active_processes']:
+                if monotonic()>=deadline:
+                    raise TimeoutError('Windows job did not finish')
+                sleep(.02)
+            _require(process.exit_code()==0,'native Windows workload host failed')
+            return dict(passed=True,workers=workers,before=before,under_cap=held,
+                        denial=refusal,at_denial=denied,kernel_event_pid=event_pid,
+                        after_release=released,retry=retry,at_retry=retried)
 
 
 def _linux_qualification(shared):
