@@ -14,6 +14,9 @@ Run `audit-gate capability-score` from the root of the repository in its publish
 | durable-host-example | `audit-gate external-host` | exit 0; passed=true; run=1; skipped=0 |
 | required-suite-enforcement | `audit-gate focused-test-enforcement` | exit 0; passed=true; run=9; skipped=0 |
 | independent-clock-ownership | `audit-gate strict-tests --expected-count 1 ToolkitTests.Transport.test_bus.BusEventTests.test_bad_clock_domain_and_order` | exit 0; passed=true; run=1; skipped=0 |
+| passive-pose-interchange | `audit-gate strict-tests --expected-count 6 ToolkitTests.Observation.test_engine_output` | exit 0; passed=true; run=6; skipped=0 |
+| sealed-site-host-recording | `audit-gate strict-tests --expected-count 6 ToolkitTests.EngineHost.test_site_recording` | exit 0; passed=true; run=6; skipped=0 |
+
 
 ## Fusion and telemetry observations (20)
 
@@ -25,6 +28,8 @@ Run `audit-gate capability-score` from the root of the repository in its publish
 | telemetry-innovation-mutation | `audit-gate capability-mutation telemetry-innovation` | exit 0; baseline_passed=true; mutant_red=true; failures>=1 |
 | telemetry-clock-mutation | `audit-gate capability-mutation telemetry-clock` | exit 0; baseline_passed=true; mutant_red=true; failures>=1 |
 | telemetry-order-mutation | `audit-gate capability-mutation telemetry-order` | exit 0; baseline_passed=true; mutant_red=true; failures>=1 |
+| independent-raw-observations | `audit-gate strict-tests --expected-count 8 ToolkitTests.Observation.test_raw_measurements` | exit 0; passed=true; run=8; skipped=0 |
+
 
 ## Visual frontend and degradation (20)
 
@@ -72,6 +77,10 @@ Run `audit-gate capability-score` from the root of the repository in its publish
 | certified-low-parallax-ground-scale | `audit-gate strict-tests --expected-count 8 ToolkitTests.Observation.test_ground_scale` | exit 0; passed=true; run=8; skipped=0 |
 | uncertified-plane-fault | `audit-gate capability-mutation ground-reference-certification` | exit 0; baseline_passed=true; mutant_red=true; failures>=1 |
 | passive-and-embedded-closure-session | `audit-gate strict-tests --expected-count 4 ToolkitTests.LoopClosure.test_loop_session` | exit 0; passed=true; run=4; skipped=0 |
+| surveyed-geodetic-site-controls | `audit-gate strict-tests --expected-count 7 ToolkitTests.Algorithms.test_site_geodesy` | exit 0; passed=true; run=7; skipped=0 |
+| durable-metric-map-interchange | `audit-gate strict-tests --expected-count 6 ToolkitTests.LoopClosure.test_map_exchange` | exit 0; passed=true; run=6; skipped=0 |
+| bounded-durable-route-workload | `audit-gate strict-tests --expected-count 3 ToolkitTests.Mapping.test_long_route_scale` | exit 0; passed=true; run=3; skipped=0 |
+
 
 ## Calibration and time offset (10)
 
@@ -139,3 +148,13 @@ faults remove the repetitive-image guard, replace epipolar residuals
 with zeros, admit a counterfeit metric proof, or retain a revoked edge.
 Only an explicit failure of the targeted negative assertion earns
 mutation credit.
+
+## Surveyed site, host interchange and durable route additions
+
+Earlier gates and their category weights are unchanged. The new focused
+gates exercise independent survey controls, map interchange, callback and
+pose clock distinctions, raw physical observation models, capture manifests,
+and recorded-map service boundaries. The score's route fixture is bounded
+and deterministic; the separately pinned public recorded motion is measured
+by the full long-route qualification and is reported separately from physical
+flight and real-scene reconstruction claims.
