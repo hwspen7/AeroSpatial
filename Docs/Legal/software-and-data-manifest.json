@@ -839,10 +839,6 @@
     ],
     [
       ".github/workflows/dji-sdk-compile.yml",
-      "pod install --repo-update"
-    ],
-    [
-      ".github/workflows/dji-sdk-compile.yml",
       "runs-on: macos-15"
     ],
     [
