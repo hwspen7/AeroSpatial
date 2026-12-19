@@ -95,6 +95,17 @@ class PoseNetworkTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "SHA-256 mismatch"):
                 load_recording(path)
 
+    def test_isolated_network_refuses_missing_or_same_namespace(self):
+        from aerospatial_tools.Transport.pose_network_gate import isolated_network
+
+        with self.assertRaisesRegex(ValueError, "source network namespace"):
+            isolated_network(Path("/proc/self/ns/mnt"))
+        with self.assertRaisesRegex(ValueError, "source network namespace"):
+            isolated_network(Path("/proc/self/ns/net"))
+        with TemporaryDirectory() as scratch:
+            with self.assertRaisesRegex(ValueError, "source network namespace"):
+                isolated_network(Path(scratch) / "missing")
+
     def test_real_datagrams_across_processes_with_faults(self):
         from aerospatial_tools.Transport.pose_network_gate import exercise_network
 

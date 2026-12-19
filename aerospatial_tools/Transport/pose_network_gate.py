@@ -2,11 +2,14 @@
 from __future__ import annotations
 
 from collections import Counter
+from contextlib import nullcontext
 from decimal import Decimal, InvalidOperation
 from hashlib import sha256
 import multiprocessing
+import os
 from pathlib import Path
 import socket
+import sys
 import tarfile
 import time
 
@@ -22,6 +25,32 @@ _REPLAY_COUNT = 8
 _REPLAY_FAULTED = 2
 _DELAY = 3 * REQUEST_NS
 _FIXTURE_CLOCK_ERROR = 1_000_000  # both endpoints read the same host UTC clock
+_SOURCE_ADDRESS = "198.18.0.1"
+_RELAY_ADDRESS = "198.18.0.2"
+_CURRENT_NETNS = Path("/proc/self/ns/net")
+_NETNS_IOCTL_TYPE = 0xb703  # Linux NS_GET_NSTYPE
+_CLONE_NEWNET = 0x40000000
+
+
+def _identity(stat):
+    return stat.st_dev, stat.st_ino
+
+
+def isolated_network(namespace):
+    """Read and validate the source namespace without changing the caller."""
+    if not sys.platform.startswith("linux"):
+        raise ValueError("source network namespace qualification requires Linux")
+    import fcntl
+    try:
+        with namespace.open("rb") as fd:
+            identity = _identity(os.fstat(fd.fileno()))
+            if fcntl.ioctl(fd, _NETNS_IOCTL_TYPE) != _CLONE_NEWNET:
+                raise ValueError("source network namespace has the wrong kernel type")
+            if identity == _identity(_CURRENT_NETNS.stat()):
+                raise ValueError("source network namespace is the observer namespace")
+            return identity
+    except OSError as error:
+        raise ValueError(f"source network namespace is unavailable: {error}") from error
 
 
 def load_recording(path: Path):
@@ -63,9 +92,13 @@ def load_recording(path: Path):
     raise ValueError("pinned reference has insufficient samples")
 
 
-def _listen():
+def _listen(address="127.0.0.1"):
     channel = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    channel.bind(("127.0.0.1", 0))
+    try:
+        channel.bind((address, 0))
+    except BaseException:
+        channel.close()
+        raise
     channel.settimeout(.01)
     return channel
 
@@ -98,6 +131,27 @@ def _source(channel, controls, recording):
                 source.receive()
             except TimeoutError:
                 continue
+
+
+def _isolated_source(namespace, identity, controls, recording):
+    import ctypes
+
+    with namespace.open("rb") as fd:
+        if _identity(os.fstat(fd.fileno())) != identity:
+            raise RuntimeError("source network namespace changed before joining")
+        setns = ctypes.CDLL(None, use_errno=True).setns
+        setns.argtypes = (ctypes.c_int, ctypes.c_int)
+        setns.restype = ctypes.c_int
+        if setns(fd.fileno(), _CLONE_NEWNET):
+            error = ctypes.get_errno()
+            controls.send(("error", f"cannot enter source network namespace: {os.strerror(error)}"))
+            return
+    actual = _identity(_CURRENT_NETNS.stat())
+    if actual != identity:
+        raise RuntimeError("source did not enter its distinct network namespace")
+    with _listen(_SOURCE_ADDRESS) as channel:
+        controls.send(("ready", (channel.getsockname(), actual)))
+        _source(channel, controls, recording)
 
 
 def _relay(channel, source, controls):
@@ -154,18 +208,36 @@ def _control(pipe, command):
     return pipe.recv()
 
 
-def exercise_network(recording):
+def exercise_network(recording, *, source_namespace=None):
     if len(recording) < _REPLAY_COUNT + _REPLAY_FAULTED:
         raise ValueError("insufficient recorded poses")
     context = multiprocessing.get_context("spawn")
-    with _listen() as source_socket, _listen() as relay_socket:
+    identity = isolated_network(source_namespace) if source_namespace is not None else None
+    source_binding = nullcontext() if identity is not None else _listen()
+    with source_binding as source_socket, _listen(_RELAY_ADDRESS if identity is not None else "127.0.0.1") as relay_socket:
         controller, source_control = context.Pipe()
         relay_controller, relay_control = context.Pipe()
-        source = context.Process(target=_source, args=(source_socket, source_control, tuple(recording)))
-        relay = context.Process(target=_relay, args=(relay_socket, source_socket.getsockname(), relay_control))
-        children = (source, relay)
+        if identity is not None:
+            source = context.Process(target=_isolated_source,
+                                     args=(source_namespace, identity, source_control, tuple(recording)))
+        else:
+            source = context.Process(target=_source, args=(source_socket, source_control, tuple(recording)))
+        children = [source]
         try:
             source.start()
+            if identity is not None:
+                if not controller.poll(3):
+                    raise RuntimeError("source network namespace did not acknowledge binding")
+                status, detail = controller.recv()
+                if status == "error":
+                    raise RuntimeError(detail)
+                if status != "ready" or detail[1] != identity or detail[0][0] != _SOURCE_ADDRESS:
+                    raise RuntimeError("unexpected source namespace or route proof")
+                endpoint = detail[0]
+            else:
+                endpoint = source_socket.getsockname()
+            relay = context.Process(target=_relay, args=(relay_socket, endpoint, relay_control))
+            children.append(relay)
             relay.start()
             source_control.close()
             relay_control.close()
@@ -241,6 +313,12 @@ def exercise_network(recording):
                     timed_out_requests=sum(x["kind"] == "timeout" for x in outcomes.values()),
                     discarded_old_datagrams=observer.discarded_old_datagrams,
                     replay_poses_received=len(delivered), replay_marked_live=replay_labeled_live)
+            if identity is not None:
+                report.update(actual_transport="udp-ipv4-private-veth",
+                              source_address=endpoint[0], relay_address=relay_socket.getsockname()[0],
+                              source_network_namespace=identity,
+                              observer_network_namespace=_identity(_CURRENT_NETNS.stat()),
+                              independently_clocked_hosts=False)
             _control(controller, "stop")
             _control(relay_controller, "stop")
             for child in children:
@@ -258,7 +336,7 @@ def exercise_network(recording):
                 connection.close()
 
 
-def qualify(archive):
-    return dict(exercise_network(load_recording(archive)), input_archive_sha256=_CAPTURE_HASH,
+def qualify(archive, *, source_namespace=None):
+    return dict(exercise_network(load_recording(archive), source_namespace=source_namespace), input_archive_sha256=_CAPTURE_HASH,
                 source="TUM-VIE mocap-desk2 publisher optical samples",
                 live_control="synthetic host-clock samples; not captured hardware evidence")
