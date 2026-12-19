@@ -413,6 +413,12 @@ jobs:
           esac
           storage_work="$(sudo -n mktemp -d "$storage/aero-durable.XXXXXX")"
           trap 'sudo -n rm -rf -- "$storage_work"; rm -rf -- "$stage"' EXIT
+          # Finish prerequisite writeback before measuring the first exposure.
+          # These are filesystem barriers, not warm-up trials or sync changes
+          # to the actual WAL. A later storage stall remains part of the score.
+          sync -f "$stage"
+          sync -f "$(dirname "$interpreter")"
+          sync -f "$storage_work"
           result=0
           for run in 1 2 3; do
             echo "Minimum-device trial $run"
