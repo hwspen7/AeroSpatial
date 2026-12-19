@@ -83,7 +83,13 @@ class VisualSDKTests(unittest.TestCase):
         self.assertEqual(outgoing.getvalue(), b"")
 
     def test_metric_deadline_inside_transaction_rolls_back(self):
+        from aerospatial_tools.Mapping.metric_slam import MetricMap
+
+        with MetricMap(self.database.with_name("legacy.sqlite"), "legacy-rig") as legacy:
+            self.assertEqual(legacy.db.execute("PRAGMA journal_mode").fetchone(), ("delete",))
         self.service.dispatch(1, self.config)
+        self.assertEqual(self.service.map.db.execute("PRAGMA journal_mode").fetchone(), ("wal",))
+        self.assertEqual(self.service.map.db.execute("PRAGMA synchronous").fetchone(), (2,))
         self.service.dispatch(2, self.frame(100_000_000))
         expires = perf_counter_ns() + 10_000_000_000
         with patch("aerospatial_tools.Mapping.metric_slam.perf_counter_ns",
