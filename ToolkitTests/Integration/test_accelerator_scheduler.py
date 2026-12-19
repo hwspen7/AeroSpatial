@@ -174,6 +174,17 @@ class AcceleratorSchedulerTests(unittest.TestCase):
             real_cleanup=ContainedWorker.cleanup
             stopped=[]
             presented_cleanup_delay=[]
+            observed_pending_group=[]
+            real_killpg=os.killpg
+
+            def transient_group_presence(pid,sig):
+                if sig==0 and pid in stopped and len(observed_pending_group)<2:
+                    # Emulate a transient group-exit observation after the
+                    # actual leader has exited/reaped; subsequent queries
+                    # use the native kernel.
+                    observed_pending_group.append(pid)
+                    return None
+                return real_killpg(pid,sig)
 
             def stop_at_request_barrier(worker,payload,deadline_ns):
                 # The real child is ready but cannot compute before receiving
@@ -199,15 +210,17 @@ class AcceleratorSchedulerTests(unittest.TestCase):
                 return real_cleanup(worker,*args,**kwargs)
 
             with patch.object(ContainedWorker,'request',stop_at_request_barrier), \
-                    patch.object(ContainedWorker,'cleanup',cleanup_with_delayed_reap):
+                    patch.object(ContainedWorker,'cleanup',cleanup_with_delayed_reap), \
+                    patch.object(os,'killpg',transient_group_presence):
                 with ThreadPoolExecutor(max_workers=1) as executor:
                     underway=executor.submit(runner.infer,self.data)
-                    with self.assertRaises(TimeoutError):
+                    with self.assertRaises(TimeoutError) as outcome:
                         underway.result(timeout=4)
             self.assertEqual(len(stopped),1,'exactly one real inference worker must stop')
             self.assertEqual(presented_cleanup_delay,stopped)
+            self.assertEqual(observed_pending_group,stopped*2)
             self.assertIsNone(runner.last_dispatch)
-            self.assertEqual(budget.reserved_bytes,(0,0))
+            self.assertEqual(budget.reserved_bytes,(0,0),str(outcome.exception))
             with self.assertRaises(ProcessLookupError):
                 os.kill(stopped[0],0)
         # Windows runs the actual blocking process test through its Job

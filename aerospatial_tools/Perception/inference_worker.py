@@ -4,7 +4,7 @@ from dataclasses import asdict
 import json
 from pathlib import Path
 import re
-from time import perf_counter_ns
+from time import monotonic_ns
 
 from aerospatial_tools.accelerator_scheduler import ScheduledONNXRunner
 from aerospatial_tools.model_catalog import ModelArtifact, ModelCatalog
@@ -17,7 +17,7 @@ _RUNNER_FIELDS={'channels','height','width','preference','host_workspace_bytes',
 
 
 def handle_request(payload):
-    started=perf_counter_ns()
+    started=monotonic_ns()
     request=json.loads(payload)
     if (type(request) is not dict or set(request)!=_REQUEST_FIELDS
             or request['schema']!='aerospatial.inference-request/1'
