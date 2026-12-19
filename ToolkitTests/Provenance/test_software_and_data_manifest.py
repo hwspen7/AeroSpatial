@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-GATE = ROOT / 'Scripts/Validation/check-software-and-data-manifest.py'
+GATE = ROOT / 'Scripts/Distribution/check-software-and-data-manifest.py'
 
 
 class OriginInventoryTests(unittest.TestCase):

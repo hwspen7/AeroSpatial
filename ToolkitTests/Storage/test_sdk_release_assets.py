@@ -159,7 +159,15 @@ class SDKReleaseAssets(unittest.TestCase):
                 if host=='Linux':
                     self.assertEqual(output[0],'1')
                     self.assertIn('-static-libstdc++',output[1])
-                    self.assertIn('linux-sdk.exports',output[1])
+                    self.assertIn('-Wl,--exclude-libs,libstdc++.a', output[1])
+                    self.assertIn('-DCMAKE_PROJECT_INCLUDE=$PWD/Scripts/Distribution/sdk-native-policy.cmake', workflow)
+                    self.assertIn('-DAEROSPATIAL_RELEASE_EXPORT_LIST=$PWD/Scripts/Distribution/sdk-public-$surface.symbols', workflow)
+                    policy = (ROOT/'Scripts/Distribution/sdk-native-policy.cmake').read_text()
+                    self.assertIn('LINKER:--version-script,', policy)
+                    for surface in ('legacy', 'current'):
+                        symbols = (ROOT/f'Scripts/Distribution/sdk-public-{surface}.symbols').read_text().splitlines()
+                        self.assertGreaterEqual(len(symbols), 100)
+                        self.assertNotIn('as_*', symbols)
                 else:
                     self.assertEqual(output,['0'])
 

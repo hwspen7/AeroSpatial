@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 ROOT=Path(__file__).resolve().parents[2]
-TOOL=ROOT/"Scripts/Validation/sdk-install.py"
+TOOL=ROOT/"Scripts/Distribution/sdk-install.py"
 
 
 def run(*args):

@@ -13,6 +13,7 @@ import tarfile
 import unittest
 
 _CONTRACTS = {
+    "documented-python-support": ("ToolkitTests.Packaging.test_release_python_floor",),
     "external-host": ("ToolkitTests.ExternalHost.test_headless_installed_host",),
     "studio-session-rotation": ("ToolkitTests.Integration.test_studio_live_device",),
     "focused-test-enforcement": ("ToolkitTests.Transport.test_audit_gate",),
@@ -55,6 +56,17 @@ def main(argv=None):
     targets.add_argument("evidence", type=Path)
     targets.add_argument("--legacy-revision", required=True)
     targets.add_argument("--current-revision", required=True)
+    origin = commands.add_parser("software-and-data-manifest", help="Validate third-party and asset origins")
+    origin.add_argument("--evidence", type=Path)
+    origin.add_argument("--legacy-revision")
+    origin.add_argument("--current-revision")
+    for name in ("clean-install-upgrade-rollback", "sdk-export-allowlist"):
+        command = commands.add_parser(name, help="Verify both pinned SDK generations on this host")
+        command.add_argument("old_assets", type=Path)
+        command.add_argument("new_assets", type=Path)
+        command.add_argument("legacy_probe_dir", type=Path)
+        command.add_argument("--old", required=True, nargs=4)
+        command.add_argument("--new", required=True, nargs=4)
     signed = commands.add_parser("signed-release", help="Verify every pinned SDK archive and manifest signature")
     signed.add_argument("evidence", type=Path)
     signed.add_argument("bundles", type=Path)
@@ -98,6 +110,35 @@ def main(argv=None):
             print("Required native clock tests were not all executed", file=sys.stderr)
             return 1
         print(json.dumps(dict(passed=True, executed=4, contract="host-clock-domains"), sort_keys=True))
+        return 0
+    if args.command == "software-and-data-manifest":
+        from aerospatial_tools.Validation.sdk_origins_evidence import verify_origins
+
+        try:
+            receipt = verify_origins(args.evidence, args.legacy_revision, args.current_revision)
+        except (ValueError, KeyError, OSError, TypeError, subprocess.SubprocessError, tarfile.TarError) as error:
+            parser.exit(1, f"SDK software/data manifest failed: {error}\n")
+        print(json.dumps(receipt, sort_keys=True))
+        return 0
+    if args.command in ("clean-install-upgrade-rollback", "sdk-export-allowlist"):
+        import tempfile
+
+        try:
+            if args.command == "clean-install-upgrade-rollback":
+                qualifier = runpy.run_path(str(checkout / "Scripts/Distribution/qualify-sdk-lifecycle.py"))
+                receipt = qualifier["gate"](args.old_assets, args.new_assets, args.legacy_probe_dir,
+                                            args.old, args.new)
+            else:
+                qualifier = runpy.run_path(str(checkout / "Scripts/Validation/qualify-sdk-release.py"))
+                with tempfile.TemporaryDirectory(prefix="sdk-export-allowlist-") as workspace:
+                    receipt = dict(status="passed", runs=[
+                        qualifier["verify"](folder, qualifier["expectation"](*pins),
+                                            Path(workspace) / role, args.legacy_probe_dir)
+                        for role, folder, pins in (("old", args.old_assets, args.old), ("new", args.new_assets, args.new))
+                    ])
+        except (ValueError, RuntimeError, KeyError, OSError, TypeError, subprocess.SubprocessError, tarfile.TarError) as error:
+            parser.exit(1, f"SDK native contract failed: {error}\n")
+        print(json.dumps(receipt, sort_keys=True))
         return 0
     if args.command == "signed-release":
         from aerospatial_tools.Validation.sdk_release_signatures import verify_release_signatures
