@@ -901,3 +901,13 @@ translation and the 0.15 m public relative-translation bound where
 image quantization and feature localization are both present. No
 accuracy or latency figure is claimed for a different input resolution,
 sensor configuration or platform without executing its own workload.
+
+The installed inertial pipeline retains every admitted estimate and uses
+the pre-existing one-second consumer map keyframe cadence for descriptor
+catalog and landmark enrollment. The interval is measured in monotonic
+capture arrival time from the preceding keyframe. Intermediate frames
+still run the same calibrated feature tracking and joint inertial bundle
+adjustment and commit their graph poses; the interval neither downsamples
+pose observations nor changes the 150 ms end-to-end latency threshold.
+The installed tests use separate full-frontier latency series for each
+metric input mode and inspect the durable landmark and pose outputs.
