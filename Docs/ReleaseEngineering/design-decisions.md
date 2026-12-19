@@ -857,3 +857,38 @@ only as an explicitly scoped app behavior, never as an engine feature.
 rows, mutated source boundaries, false hardware statements, and behavioral
 evidence failures. Check in a clean checkout using the public audit command.
 No new sensor limit or timing threshold is introduced.
+
+## Visual processing in a distributed host SDK
+
+**Problem.** A C host needs to operate the online visual and map engine
+with no system Python installation, and without embedding a scripting
+interpreter in its own address space.
+
+**Alternatives.** Port OpenCV tracking, calibration, visual-inertial
+adjustment, relocalization and mapping to C++. This would reduce the
+boundary cost but would require a second numerical implementation and
+separate qualification against the production estimators. Bundle the
+existing production engine and its pinned interpreter and native wheels
+as a supervised process. This adds image copies and a redistribution
+obligation, but keeps one algorithm implementation and isolates failures
+from the host. Keep visualization and mapping offline only. This avoids
+a runtime service but removes the required live host workflow, and is
+not selected.
+
+**Decision.** Ship a separately installable visual SDK component alongside
+the unchanged native SDK. Its C client supervises a private, bounded,
+length-framed stream. It starts the shipped runtime by absolute path,
+never searches the host PATH for Python, and does not let user Python
+packages select the algorithms. A completed pose reply includes a clock,
+status and admitted map frontier; long map requests are separate from
+the pose latency budget. Close a poisoned transport before allowing
+another session. The existing Python APIs remain supported.
+
+**Verification.** Build and relocate the distribution. Compile the C
+host only against the distributed header and library; run without a system
+Python command, package paths, source checkout or network; submit live
+camera-shaped observations, verify pose motion and inspect a real map.
+Exercise invalid, stale, oversized, dropped and timed-out operations.
+Record the elapsed warm end-to-end pose percentiles against the frozen
+budget. Opt-in sensor availability does not manufacture depth, raw IMU
+or exposure clocks on consumer DJI paths.
