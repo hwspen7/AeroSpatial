@@ -1,5 +1,7 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from shutil import copyfile
+import subprocess
 import unittest
 
 from aerospatial_tools.Governance.inventory import discover, verify
@@ -19,3 +21,23 @@ class InventoryTests(unittest.TestCase):
             self.assertIn("camera.py::export_recording", discover(root, ["camera.py"]))
             source.write_text("def handle_attachment(payload):\n    return payload\n")
             self.assertNotIn("camera.py::export_recording", discover(root, ["camera.py"]))
+
+    def test_unregistered_source_and_false_video_claim_fail(self):
+        with TemporaryDirectory() as work:
+            root = Path(work)
+            relpaths = ("Docs/Safety/governance-inventory.json",
+                        "Docs/Safety/DATA_GOVERNANCE.md",
+                        "App/Devices/DJIEncodedVideoReceiver.swift")
+            for name in relpaths:
+                dest = root/name
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                copyfile(ROOT/name, dest)
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            new = root/"App/Devices/Unexpected.swift"
+            new.write_text("func startCapture() {}\n")
+            receipt = verify(root)
+            self.assertFalse(receipt["passed"])
+            self.assertIn("App/Devices/Unexpected.swift::startCapture", receipt["missing"])
+            doc = root/relpaths[1]
+            doc.write_text(doc.read_text()+"\nThe app does not ingest live camera video.\n")
+            self.assertFalse(verify(root)["platform_contract"])
