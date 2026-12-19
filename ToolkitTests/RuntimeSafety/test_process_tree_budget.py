@@ -92,6 +92,31 @@ class ProcessTreeBudgetTests(unittest.TestCase):
                 _read(corrupt)
             self.assertFalse((Path(temporary)/'workers.json').exists())
 
+    def test_windows_rejected_reservation_peak_is_not_successful_commit(self):
+        from aerospatial_tools.Validation.process_tree_qualification import (
+            _CAP, _PRESSURE, _validate_windows_denial,
+        )
+
+        # Reproduce the Windows accounting shape without pretending to
+        # reproduce a kernel allocation in this portable negative test.
+        held={'memory_limit_bytes':_CAP,'active_processes':4,
+              'peak_bytes':700<<20,'current_commit_bytes':700<<20}
+        denied=dict(held,peak_bytes=1212<<20,current_commit_bytes=701<<20)
+        refusal=dict(pid=47,winerror=1455,bytes=_PRESSURE)
+        _validate_windows_denial(held,denied,refusal,47,47,False)
+        for wrong,native_pid,marker in (
+            (dict(denied,current_commit_bytes=_CAP+4096),47,False),
+            (dict(denied,memory_limit_bytes=_CAP+4096),47,False),
+            (dict(denied,active_processes=3),47,False),
+            (dict(denied,current_commit_bytes=_CAP-_PRESSURE),47,False),
+            (denied,48,False),
+            (denied,47,True),
+        ):
+            with self.assertRaises(ValueError):
+                _validate_windows_denial(held,wrong,refusal,47,native_pid,marker)
+        with self.assertRaises(ValueError):
+            _validate_windows_denial(held,denied,dict(refusal,winerror=1),47,47,False)
+
     def test_windows_timeout_kills_grandchild_and_authority_is_queryable(self):
         if sys.platform!='win32':
             with self.assertRaises(HardResourceLimitUnavailable):
