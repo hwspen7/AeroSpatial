@@ -12,6 +12,10 @@ _BINDING = re.compile(r"\b(AVCaptureSession|AVCaptureDeviceInput|AVAudioRecorder
 
 
 _HTTP = re.compile(r"self\.path(?:\s*==\s*|\.startswith\()['\"](/api/[^'\"]+)['\"]")
+_NATIVE_TRANSPORT = re.compile(
+    r"\b(as_bus_(?:open_publisher|publish\w*|subscribe|poll|acquire|lease_data)|"
+    r"as_graph_(?:push|poll|read)\w*|as_work_queue_(?:push|pop)\w*)\s*\("
+)
 _WEB_EXPORT = re.compile(r"URL\.createObjectURL|navigator\.share|showSaveFilePicker|\.download\s*=")
 
 
@@ -46,6 +50,9 @@ def discover(root, paths=None):
             if path.suffix in {".js", ".html"}:
                 for api in _WEB_EXPORT.findall(line):
                     found[name+"::"+api.replace(" ", "")] = "platform-binding"
+            if name.startswith("Kernel/include/"):
+                for symbol in _NATIVE_TRANSPORT.findall(line):
+                    found[name+"::"+symbol] = "native-binding"
             for api in _BINDING.findall(line):
                 found[name+"::"+api] = "platform-binding"
     return found
@@ -72,7 +79,7 @@ def verify(root):
                 and "#if canImport(DJISDK)" in callback
                 and "didUpdateVideoData" in callback and "receivedAtNanoseconds:" in callback)
     described = all(row.get("flow") in {"capture-or-receive", "local-store", "local-export",
-                                         "transport-boundary"} and row.get("responsibility")
+                                         "transport-boundary"} and type(row.get("responsibility")) is str and row["responsibility"].strip()
                     for row in rows)
     return dict(passed=bool(not(missing or stale or drift) and verified and described
                             and len(registered)==len(rows)),
