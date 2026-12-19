@@ -1,0 +1,3 @@
+{"wallTime":"2025-02-18T08:12:00Z","uptime":500,"kind":"head","source":"simulator","fields":{"yaw":2,"private_tag":42,"latitude":1},"note":"private_note","schemaVersion":1,"sessionId":"private_session","sequence":0}
+{"wallTime":"2025-02-18T08:12:01Z","uptime":501,"kind":"private_kind","source":"private_source","fields":{"battery_percent":73,"longitude":2,"unknown_timestamp":502},"schemaVersion":1,"sessionId":"private_session","sequence":1}
+{"wallTime":"2025-02-18T08:12:02Z","uptime":502,"kind":"gimbal_command","source":"simulator","fields":{"target_pitch":-10,"head_timestamp":501},"schemaVersion":1,"sessionId":"private_session","sequence":2}
