@@ -109,6 +109,14 @@ jobs:
           AEROSPATIAL_QOS_PROBE: ${{ github.workspace }}/build-native/aerospatial-qos-probe
           NUMBA_ENABLE_CUDASIM: '1'
         run: python Scripts/Validation/run-regression-suite.py all
+      - name: Verify sensor timing and source contracts
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m aerospatial_tools.Validation.audit_gate reconnect-clock-generation
+          python -m aerospatial_tools.Validation.audit_gate temporal-reordering
+          python -m aerospatial_tools.Validation.audit_gate exposure-clock-contract
+          python -m aerospatial_tools.Validation.audit_gate imu-clock-contract
       - name: Verify required acceptance gates refuse incomplete tests
         run: python -m aerospatial_tools.Validation.audit_gate focused-test-enforcement
       - name: Python stream benchmark smoke test
