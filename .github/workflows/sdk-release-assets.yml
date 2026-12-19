@@ -356,6 +356,19 @@ jobs:
         with:
           name: sdk-release-evidence-windows-latest-${{ env.CANDIDATE_REVISION }}
           path: ${{ runner.temp }}/pinned-sdk-input
+      - name: Require the runner's native Windows container service
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $service = Get-Service -Name docker
+          if ($service.Status -eq 'Stopped') {
+              Start-Service -InputObject $service
+          }
+          $service.WaitForStatus([System.ServiceProcess.ServiceControllerStatus]::Running, [TimeSpan]::FromSeconds(30))
+          $engine = & docker info --format '{{.OSType}}'
+          if ($LASTEXITCODE -ne 0 -or "$engine".Trim() -cne 'windows') {
+              throw 'Native Windows Docker service did not provide a Windows engine'
+          }
       - name: Load the exact two SDK DLLs without developer tools or network
         shell: pwsh
         run: |
