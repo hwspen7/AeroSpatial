@@ -880,3 +880,47 @@ the provenance reader now normalizes only Windows inputs, retains the
 closed dependency rules, and rejects ambiguous or duplicate identities.
 The focused mixed-case test reproduced the exact failure before the fix
 and passed with all eight surrounding focused tests after it.
+
+## Exact distribution candidate evidence
+
+Source commit `ce0128b7d4ed734e727c49f867bfa69ee7a50cb3` on the development branch. [Foundation CI](https://github.com/hwspen7/AeroSpatial/actions/runs/50417227931) passed 16/16 (native 42/42, Swift 159/159, strict Python 509/509). [iPhone simulator](https://github.com/hwspen7/AeroSpatial/actions/runs/50417227998/job/155558250564) executed 19/19 integration tests with zero failures. [DJI SDK compile](https://github.com/hwspen7/AeroSpatial/actions/runs/50417227940) passed; no physical device result is implied.
+
+All three package jobs in [run 50417228079](https://github.com/hwspen7/AeroSpatial/actions/runs/50417228079) and the [cross-target evidence gate](https://github.com/hwspen7/AeroSpatial/actions/runs/50417228079/job/155559425136) passed. All three downloaded CI ZIP SHA-256 digests matched the GitHub artifact metadata.
+
+| Target | Generation | Manifest SHA-256 | Archive SHA-256 | Native library SHA-256 |
+| --- | --- | --- | --- | --- |
+| Linux x86_64 | Legacy | `ab72a4fd43c84c7429107eac7d91183ed33a6c7418515bb7be71dce7027850cf` | `f7d40e0c11415fb9c563dc7b7c40d7c1709b404e72ec1b8fed466faf755491f1` | `8b9a1fe76fefb18170071878ad16446354e2e588991374e0cd40766cabf5d748` |
+| Linux x86_64 | Current | `dbe80683f585cb165f572a2f7bda91fbae2bedd008b957973f4685f5755c0eed` | `23be1c24f9aacc7f1f04d43e348ed80c5677b8e4edef40c5e36c291171f23481` | `c7dabcab0aa51247643a398880bb6ec068eb37c0091471f7e565b37330fd9202` |
+| Windows x86_64 | Legacy | `6a7dd143f90d50210b7a458ace9c18a4ba15fb8f3fd2a4459bc2c9412da089b9` | `9a523326c82c137f85c6893fb090c78a302c3d06618a7ad16ac55a112137ebba` | `1e6d529d111d0431deb6440e5ad044acdab41618a92aa4d79717b58d3dd62598` |
+| Windows x86_64 | Current | `19594a8438ccbd682020cf93e3d76fb9ee5bd05da313d112280b41a847245c02` | `ea61784152642e21ce3aeb540c4c3209f11633822713e6d70e97028b290a2c24` | `13fb14d345e77d9ae4790e0f4c50107de66c2f432f85ea6451eea2a086611266` |
+| Darwin arm64 | Legacy | `e68346197d1e132ae6c1cbbea52d03c16c02f1275f658847c9c0db60f4844984` | `9bcbbaa280539635adea7df08b5b8a5759daffc8a6b517a2f113c7f3bacf33f4` | `c643c9d1c0c3926e1d8c9c20d833d6d5bda4bf29c55dc44877624e6cdc8f0531` |
+| Darwin arm64 | Current | `45da972dde70db0d502b342501f0646237b31362a9df10d2487770edbef5d720` | `caf8d53253b93887b3141c248ee3efa5e3cb766351ec21abf74e43ac525fb6ea` | `3b9d52061b7dd690c77fad1be0761659f94476f9bdb2f3a7cbee2e6bd87fd743` |
+
+Independent verifier output on those same artifacts:
+
+```text
+audit-gate supported-targets → exit 0; status=passed, verified_targets=3, verified_archives=6, other_targets=unsupported
+audit-gate software-and-data-manifest → exit 0; status=passed, scope=exact-package-and-runtime-evidence, six archive receipts, software_count=39, external_asset_count=5
+audit-gate sdk-license-notice → exit 0; status=passed, verified=6
+audit-gate distributed-language-matrix → exit 0; source=local-unpublished-assets, verified_targets=3
+Linux and macOS: installed C, Python, and Swift passed; Windows: installed C and Python passed; Windows Swift is unsupported.
+audit-gate sdk-export-allowlist → exit 0 on each platform; matched 136 legacy and 142 current C exports; original C binary loaded both.
+audit-gate clean-install-upgrade-rollback → exit 0 on each platform; rejected corrupt upgrade, loaded current ABI, restored old ABI, removed two generations; external data unchanged.
+audit-gate documented-python-support → exit 0 on each platform and on Linux system CPython 3.10.12; two tests, zero failures or skips.
+public matrix resume → HTTP 404; exit 22; no matrix dispatched
+```
+
+Exact MIT LICENSE SHA-256 across all six archives is `10ad39b647773a2a0710b1b40ba99ce8c57a02d41e243c3337134307d13e7245`. All three installation tests preserved the same external test data SHA-256 `e1f990806c196a806f8c9ab70ba760cda9d0491e572b5f2ee249adfdbfe46dce`. The exact macOS minimum run recorded Apple silicon, macOS 27.0.1, build 26A434.
+
+The public prereleases require manual release by the owner. Do not publish the unsigned verification artifacts above. Use the exact signed packaging run when release is approved. See [signing instructions](Docs/ReleaseEngineering/SDK_SIGNING.md).
+
+| Gap | State | Evidence |
+| --- | --- | --- |
+| Distributed language contract matrix | 0 | Three private package lanes passed, including compatible old-header clients. Both public tags returned HTTP 404; the public matrix did not dispatch. |
+| Release signing and trust root | 0 | Independent GitHub/Sigstore trust root retrieved; missing bundle rejected with exit 1. Exact project signatures require the opt-in signing run. |
+| Installation upgrade and rollback | 1 | All three exact archive lanes passed corruption rejection, native upgrade and rollback, external data preservation, and uninstall. |
+| Clean Windows machine dependencies | 0 | Both DLLs use the approved native import set and pass hosted loading. [Clean Server Core](https://github.com/hwspen7/AeroSpatial/actions/runs/50417228079/job/155559425094) is running; hosted results do not count as clean runtime evidence. |
+| Shared library export boundary | 1 | All three platforms matched the exact 136 legacy and 142 current public C exports and executed the old-header client against both binaries. |
+| Release tooling Python floor | 1 | Exact package workflow passed archive/digest and startup tests on Linux CPython 3.10.12 and the three supported packaging environments. Older interpreters are refused before unsafe extraction. |
+| Architecture support contract | 1 | Exactly three declared target pairs and six archives independently matched real native headers and load receipts, with all other pairs reported as unsupported. |
+| Dependency and asset origins | 1 | Six exact binary inventories matched package payload and SHA-256; 39 software components, 12 repository assets, and five separately identified external assets. |
