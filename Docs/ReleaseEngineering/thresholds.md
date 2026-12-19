@@ -607,3 +607,14 @@ cross-frame descriptors and exact reciprocal ownership. Metric
 uncertainty is explicit: use the supplied positive per-capture depth and
 angle standard deviations as independent lower bounds, and never infer
 historical calibration from callback receipt times.
+
+Store the eight word slices as four position-tagged 24-bit paired
+keys, so isolated slice collisions cannot nominate a frame. Shortlist
+a frame after eight shared unique keys across at least two pairs of word
+slices; eight reuses the legacy minimum match support. Rank by balanced
+normalized unique-word overlap so a burst of repeated descriptors or a
+larger feature set cannot dominate. The exact candidate budget is eight;
+a tied boundary means the candidate set exceeds the provable work budget.
+Use compact sorted per-frame postings and count all qualifying candidates
+before ranking, avoiding unbounded per-word Python posting objects.
+Frame and calibration identities retain the pose-graph 64-character limit.
