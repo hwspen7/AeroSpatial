@@ -27,17 +27,17 @@ jobs:
       actions: read
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: a0929f934da5e2a516437254f87556d68eeb62e2
           path: legacy-source
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.11'
       - name: Verify exact source, all green gates, and all artifact pins
@@ -61,17 +61,17 @@ jobs:
       actions: read
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ github.sha }}
           fetch-depth: 2
           persist-credentials: false
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: a0929f934da5e2a516437254f87556d68eeb62e2
           path: legacy-source
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.11'
       - name: Revalidate inputs, create exclusive drafts, upload and publish
@@ -81,7 +81,7 @@ jobs:
         run: |
           set -euo pipefail
           python Scripts/Validation/publish-sdk-release.py publish 2>&1 | tee "$RUNNER_TEMP/sdk-publication-evidence.log"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: sdk-publication-permission-evidence
@@ -105,17 +105,17 @@ jobs:
       SDK_VERIFY_REQUEST: ${{ inputs.request_sha }}
       LEGACY_REVISION: a0929f934da5e2a516437254f87556d68eeb62e2
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ env.LEGACY_REVISION }}
           path: legacy-source
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.11'
       - name: Compile the old-header client and verify both public downloads
@@ -165,7 +165,7 @@ jobs:
               command.append("--require-prerelease")
           subprocess.run(command, check=True)
           PYTHON
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: published-sdk-compatibility-${{ matrix.runner }}
           path: ${{ runner.temp }}/published-evidence

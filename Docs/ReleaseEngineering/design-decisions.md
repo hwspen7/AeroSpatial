@@ -177,3 +177,16 @@ and creating a recovered session. The built-in interactive app policy grants
 backup only through confirmed retention. Generic recorder policy denies backup
 by default. A folder read grant authorizes reading the verified backups within
 that folder; host apps must use folder-level isolation where subjects differ.
+
+## Reproducible dependency lane
+
+Supported CI lanes install the universal marker-aware runtime lock rather
+than resolving dependency ranges from package metadata. The Linux CUDA
+simulator uses its combined, separately admission-checked lock. Broad
+metadata requirements remain for downstream compatibility; reproducible
+source builds use the lock, disable build isolation and dependency
+resolution for the project, and archive selected wheel component hashes.
+Every external action in both write-capable SDK workflows is fixed to an
+audited upstream commit, with the upstream reference in the review register.
+Build toolchain and runner provenance remain tracked independently from
+Python distribution resolution; the Playwright wheel pins its browser revision.

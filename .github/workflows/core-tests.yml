@@ -105,12 +105,15 @@ jobs:
         run: python -m aerospatial_tools.Validation.audit_gate benchmark-regression
       - name: Verify Python wheel and stable import paths
         run: |
-          python -m pip wheel . --no-deps -w "$RUNNER_TEMP/wheels"
+          python -m pip install --require-hashes --only-binary=:all: -r Scripts/Dependencies/runtime.lock
+          python -m pip wheel . --no-deps --no-build-isolation -w "$RUNNER_TEMP/wheels"
           python -m venv "$RUNNER_TEMP/wheel-venv"
-          "$RUNNER_TEMP/wheel-venv/bin/python" -m pip install "$RUNNER_TEMP"/wheels/aerospatial_tools-*.whl
+          "$RUNNER_TEMP/wheel-venv/bin/python" -m pip install --no-index --no-deps "$RUNNER_TEMP"/wheels/aerospatial_tools-*.whl
           (cd "$RUNNER_TEMP" && "$RUNNER_TEMP/wheel-venv/bin/python" -c "import aerospatial_tools.cli, aerospatial_tools.frames, aerospatial_tools.evidence_pipeline; print('packaged imports OK')")
       - name: Install mapping and privacy test dependencies
-        run: python -m pip install -e '.[mapping,privacy]' 'numba>=0.60' onnx onnxruntime setuptools wheel
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r Scripts/Dependencies/runtime.lock
+          python -m pip install --no-deps --no-build-isolation -e .
       - name: Unit and cross-language tests
         env:
           PYTHONPATH: .
@@ -265,7 +268,9 @@ jobs:
         with:
           python-version: '3.11'
       - name: Install optional vision and privacy libraries
-        run: python -m pip install -e '.[vision,privacy]'
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r Scripts/Dependencies/runtime.lock
+          python -m pip install --no-deps --no-build-isolation -e .
       - name: Decode real generated video, RANSAC matching, AES-GCM and worker checks
         env:
           PYTHONPATH: .
@@ -283,7 +288,9 @@ jobs:
         with:
           python-version: '3.11'
       - name: Install optional mathematical estimation dependencies
-        run: python -m pip install -e '.[mapping,privacy]' 'numba>=0.60'
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r Scripts/Dependencies/runtime.lock
+          python -m pip install --no-deps --no-build-isolation -e .
       - name: Build native filter for visual-inertial tests
         run: |
           cmake -S Kernel -B build-spatial -DCMAKE_BUILD_TYPE=Release -DAEROSPATIAL_SHARED_SDK=ON
@@ -397,7 +404,8 @@ jobs:
         run: |
           # Simulator imports still query the CUDA runtime version. Install
           # matching bindings and runtime, without requiring a GPU driver.
-          python -m pip install -e '.[cuda]' 'cuda-bindings>=12.9,<13' 'nvidia-cuda-runtime-cu12>=12.9'
+          python -m pip install --require-hashes --only-binary=:all: -r Scripts/Dependencies/cuda.lock
+          python -m pip install --no-deps --no-build-isolation -e .
           export LD_LIBRARY_PATH="$(python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')/nvidia/cuda_runtime/lib:${LD_LIBRARY_PATH:-}"
           python -m aerospatial_tools.Validation.audit_gate strict-tests --expected-count 1 ToolkitTests.Spatial.test_surface.CudaParity
 
@@ -410,7 +418,9 @@ jobs:
         with:
           python-version: '3.11'
       - name: Install mapping and privacy dependencies for the required suite
-        run: python -m pip install -e '.[mapping,privacy]'
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r Scripts/Dependencies/runtime.lock
+          python -m pip install --no-deps --no-build-isolation -e .
       - name: Build the native SDK for typed client assertions
         run: |
           cmake -S Kernel -B build-developer -DCMAKE_BUILD_TYPE=Release -DAEROSPATIAL_SHARED_SDK=ON
@@ -433,7 +443,9 @@ jobs:
         with:
           python-version: '3.11'
       - name: Install tested offline vision dependencies
-        run: python -m pip install -e '.[vision,privacy]' onnx onnxruntime
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r Scripts/Dependencies/runtime.lock
+          python -m pip install --no-deps --no-build-isolation -e .
       - name: Test real ONNX execution, image evidence, ROS observation interface and gates
         env:
           PYTHONPATH: .
@@ -454,7 +466,8 @@ jobs:
           python-version: '3.11'
       - name: Install browser and map dependencies
         run: |
-          python -m pip install playwright ".[mapping,privacy]"
+          python -m pip install --require-hashes --only-binary=:all: -r Scripts/Dependencies/runtime.lock
+          python -m pip install --no-deps --no-build-isolation -e .
           python -m playwright install chromium --only-shell
       - name: Build actual native graph profiler for browser integration
         run: |
@@ -564,6 +577,8 @@ jobs:
           PYTHON
           python Scripts/qualify-sdk-abi.py --pinned-install-tree 6 "$expected" "$restored" --legacy-probe-dir "$client/legacy-bin" |
             tee "$out/abi-verification.json"
+      - name: Reproduce dependency build and attach its exact component receipt
+        run: python -m aerospatial_tools.Validation.audit_gate dependency-reproducibility --output "${{ runner.temp }}/sdk-validation-artifact/dependency-components.json"
       - name: Upload the re-tested SDK CI candidate, not a release
         uses: actions/upload-artifact@v4
         with:
@@ -575,14 +590,14 @@ jobs:
         env:
           PYTHONPATH: .
         run: |
-          python -m pip install "psutil>=5.9"
+          python -m pip install --require-hashes --only-binary=:all: -r Scripts/Dependencies/runtime.lock
           python -m aerospatial_tools.Validation.audit_gate strict-tests --expected-count 1 ToolkitTests.Storage.test_process_memory_budget.ResidentMemoryTests.test_peak_policy_records_released_pages_on_host
 
       - name: Exercise confirmed checkpoint retirement and encrypted recovery
         env:
           PYTHONPATH: .
         run: |
-          python -m pip install ".[mapping,privacy]"
+          python -m pip install --no-deps --no-build-isolation -e .
           python -m aerospatial_tools.Validation.audit_gate strict-tests --expected-count 6 ToolkitTests.Storage.test_camera_retirement
       - name: Verify contained inference termination and real ONNX retry
         env:
