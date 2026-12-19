@@ -581,3 +581,28 @@ beyond the existing displacement margin. Keep the independent reciprocal,
 holdout, spatial-coverage and geometry checks. A single broad synthetic
 blob is not periodic; existing genuinely tiled field, water, and roof
 fixtures must still reject, and full public frontiers must be replayed.
+
+### Controlled long-route and public revisit measurements
+
+**Problem.** Reusing the optimized pose to label the same candidate or
+aligning the trajectory with scale after the solve can hide both false loops
+and accumulated drift.
+
+**Alternatives.** Using only hand-entered fixture loop IDs is easy to
+reproduce but excludes visual decisions on real images. Using only original
+public poses does not isolate the effect of a known drift injection and can
+bias the sample toward large capture files. An unconstrained alignment would
+also obscure the very error being measured.
+
+**Decision.** Use a fixed-gauge controlled long route for causal with/without
+closure comparison, and separately use the pinned EuRoC archive for the
+appearance relevance measurement. Record camera decisions before opening
+the publisher's independent reference stream. Retain class ambiguities and
+missing truth rather than treating either as a true negative. The public
+archive remains external.
+
+**Verification.** Repeat the exact route with identical graph inputs and
+only closure admission changed; report terminal and all-knot errors from
+the fixed first pose. In public replay, verify the source hash, log all
+chosen timestamps and decisions, and independently score every decision
+with available reference at both endpoints.
