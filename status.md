@@ -1282,3 +1282,99 @@ OK
 Executed 161 tests, with 0 failures (0 unexpected)
 Stage naming matches: 0
 ```
+
+
+## Application privacy, governance, and Studio acceptance
+
+Exact clean tested source: `4eab77bc35e357c28fb47ecdc1fdbb3190d3de74`. The pull-request checkout tree
+was compared with the development candidate and matched.
+
+| Audit item | Result | Gate |
+| --- | ---: | --- |
+| Application session retention | 1 | `audit-gate app-retention` |
+| Allowlisted fields and classifications in shared records | 1 | `audit-gate safe-export-schema` |
+| Host access, keys and recovery | 1 | `audit-gate host-data-policy` |
+| Video and data governance inventory | 1 | `audit-gate governance-inventory` |
+| Host regional policy | 1 | `audit-gate regional-policy` |
+| Studio external host diagnostics | 1 | `audit-gate studio-external-source` |
+| Studio bounded diagnostic history | 1 | `audit-gate studio-diagnostic-history` |
+| Studio continuous session rotation | 1 | `audit-gate studio-session-rotation` |
+| Studio host coordinate import | 1 | `audit-gate studio-host-coordinate-import` |
+
+
+### Exact gate results
+
+```text
+$ audit-gate app-retention
+exit 0
+{"passed": true, "tests": ["testCorruptOrUnwritableBackupDoesNotRetireSource", "testDiskFullAndInterruptedPublicationLeaveSourceAndRestartCanRetry", "testPreviewExcludesActiveAndRequiresUnchangedPlan", "testSeparateBackupRoundTripAndUnsafeDestinationFailsClosed"]}
+$ audit-gate safe-export-schema
+exit 0
+{"discovered": 7, "errors": 0, "expected": 7, "expected_failures": 0, "failures": 0, "passed": true, "run": 7, "skipped": 0}
+$ audit-gate host-data-policy
+exit 0
+{"discovered": 3, "errors": 0, "expected": 3, "expected_failures": 0, "failures": 0, "passed": true, "run": 3, "skipped": 0}
+$ audit-gate governance-inventory
+exit 0
+{"discovered": 111, "documented": true, "drift": [], "missing": [], "passed": true, "platform_contract": true, "registered": 111, "stale": []}
+$ audit-gate regional-policy
+exit 0
+{"discovered": 4, "errors": 0, "expected": 4, "expected_failures": 0, "failures": 0, "passed": true, "run": 4, "skipped": 0}
+$ audit-gate studio-external-source
+exit 0
+{"discovered": 5, "errors": 0, "expected": 5, "expected_failures": 0, "failures": 0, "passed": true, "run": 5, "skipped": 0}
+$ audit-gate studio-diagnostic-history
+exit 0
+{"discovered": 4, "errors": 0, "expected": 4, "expected_failures": 0, "failures": 0, "passed": true, "run": 4, "skipped": 0}
+$ audit-gate studio-session-rotation
+exit 0
+{"discovered": 5, "errors": 0, "expected": 5, "expected_failures": 0, "failures": 0, "passed": true, "run": 5, "skipped": 0}
+$ audit-gate studio-host-coordinate-import
+exit 0
+{"browser": "Chromium", "exact_report_binding": true, "landmarks": 2, "negative_imports": 9, "passed": true, "poses": 2}
+```
+
+Application preview left source data unchanged. Actual retirement followed
+an explicit confirmation and a verified durable backup; active recordings,
+denied host grants, unusable or full destinations, and interrupted
+publication were exercised without deleting the affected source.
+Swift and Python used the same sharing fixture: original files and opaque
+classes stay private, unknown classifications are replaced, and existing
+destination files cannot be overwritten. The SDK host facade uses host
+access/audit/key callbacks with authenticated encryption, rotation and
+backup recovery. The iOS application uses its platform protected storage
+and separate read, write, share and confirmed backup decisions.
+
+The governance inventory reconciles source declarations, native transport
+bindings, application callbacks, loopback routes and browser export
+bindings. Managed regional calls denied unknown or missing grants before
+I/O and recorded the decision. Legacy unmanaged local entrypoints remain
+distinct. No legal compliance or physical-device outcome is inferred.
+
+Chromium executed independent source isolation, bounded per-source
+diagnostic history, injected corruption/expiry/reconnect, map clock
+linkage and strict host coordinate validation. Session rotation was
+already marked 1 and its implementation was left in place. The exact
+rerun again reached the 515th enrolled session and refused older replays.
+
+Cross-binding Swift fixture result: `Executed 5 tests, with 0 failures (0 unexpected)`.
+
+### Same-source full regression
+
+[Foundation CI 16/16](https://github.com/hwspen7/AeroSpatial/actions/runs/50429924016) and
+[iPhone simulator 23/23](https://github.com/hwspen7/AeroSpatial/actions/runs/50429924059)
+passed. The simulator log includes the new retention, denied backup,
+denied recorder and explicit sharing cases. This is simulator evidence.
+
+```text
+Test Case '-[AeroSpatialTests.AppRetentionIntegrationTests testModelPreviewConfirmationAndRestoreUseRealDurableArchives]' passed (1.488 seconds).
+Test Case '-[AeroSpatialTests.AppRetentionIntegrationTests testHostDeniedBackupCannotArchiveOrRemoveOriginal]' passed (0.142 seconds).
+Test Case '-[AeroSpatialTests.SessionHostPolicyTests testDeniedRecordingDoesNotCreateAnActiveSession]' passed (0.001 seconds).
+Test Case '-[AeroSpatialTests.SessionHostPolicyTests testBackupIsDeniedAndSharingRequiresAnExplicitRequest]' passed (0.001 seconds).
+100% tests passed out of 44
+Ran 621 tests in 149.078s
+
+OK
+Executed 166 tests, with 0 failures (0 unexpected)
+Stage naming matches: 0
+```
