@@ -1475,4 +1475,4 @@ GET /releases/tags/native-sdk-1.6.0  -> 404
 ```
 
 Each original row and the 16-category review are recorded in the
-[final gap audit](Docs/Reports/project-gap-audit.md#最终复审).
+[final gap audit](Docs/Reports/project-gap-audit.md#final-re-audit).

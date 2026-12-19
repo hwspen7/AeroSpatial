@@ -453,6 +453,10 @@ The observation-only building blocks add a bounded real-time mailbox, native ato
 
 The application now forwards head and telemetry publications through `SpatialIngressPublisher` on a utility worker and writes its legacy JSONL sessions through a bounded asynchronous writer. This does not constitute a complete VideoToolbox/DJI hardware integration or a finished segment-journal UI migration.
 
+## Project language
+
+Use English for repository documentation, source comments, examples, user-facing text, test descriptions, and release notes. Code identifiers, CLI flags, and data contracts follow their existing technical conventions. Run `python Scripts/check-layout.py` before submitting changes. This gate catches CJK writing systems in tracked paths and text; reviewers still check that prose is English.
+
 ## Developer and spatial-intelligence extensions
 
 The next portable layer adds a **native optional-compute quality governor**,

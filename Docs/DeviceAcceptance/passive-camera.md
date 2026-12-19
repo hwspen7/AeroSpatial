@@ -1,18 +1,12 @@
-# 被动固定摄像头朝向验收包
+# Passive fixed-camera orientation acceptance kit
 
-前置：在已安装当前签名构建的真机上打开只读朝向元数据；静置的相机无电动输出。
-另备数字倾角仪或静态光学角度基准，同一轴和单调钟，观察者不使用应用结果作基准。
-开发者/台架操作人必须有只读导出权限。完整硬件要求见 [总手册](physical-acceptance-runbook.md)。
+Use a physical device running the current signed build with read-only orientation metadata enabled. The fixed camera must have no powered output. Use an independent digital inclinometer or static optical reference on the same axis and monotonic timeline. Do not use the app as the reference. The operator needs read-only export access; see the [runbook](physical-acceptance-runbook.md).
 
-- 自检：`aerospatial-device-kit selfcheck passive-camera`。若模型没有只读角度元数据，不解锁输出。
-- 采集/判定：在私有 `camera` 目录导出真实的 `orientation.json`（可从
-  [模板](../../Fixtures/passive-device-evidence-templates.json) 中的 `passive-camera` 项准备）
-  和 `camera.log`。命令等待这两个本次导出，将主机收件时间与原始单调钟分开。
-- 判定：同一静态姿态至少连续 30 秒、31 个独立样本、间隔最多 1 秒，绝对差 ≤5°；
-  陈旧数据和输出事件均为零。时长和样本下限避免用快照替代持续有效性，
-  角度限值是项目静态一致性界限，与电机性能无关。
-- 失败诊断：`aerospatial-device-kit diagnose passive-camera --input ../bench/camera/staged --trust-store trusted-witnesses.json`。
-- 完整打包：`aerospatial-device-kit bundle passive-camera --input ../bench/camera/staged --output ../bench/camera/evidence.zip --include-raw --device-info ../bench/camera/device.json`。
+- Self-check: `aerospatial-device-kit selfcheck passive-camera`. If the model offers no read-only angle metadata, do not unlock output.
+- Capture: export actual `orientation.json` and `camera.log` to the private `camera` directory. Use the `passive-camera` entry in the [template](../../Fixtures/passive-device-evidence-templates.json). The session waits for both exports and keeps host receipt time separate from the original monotonic clock.
+- Acceptance: hold the same static orientation for at least 30 consecutive seconds, obtain at least 31 independent samples no more than 1 second apart, and require absolute error at most 5°. Require zero stale observations and zero output events. The duration and count prevent a snapshot from substituting for sustained validity; the angle limit is for static agreement, not motor performance.
+- Diagnose: `aerospatial-device-kit diagnose passive-camera --input ../bench/camera/staged --trust-store trusted-witnesses.json`.
+- Bundle: `aerospatial-device-kit bundle passive-camera --input ../bench/camera/staged --output ../bench/camera/evidence.zip --include-raw --device-info ../bench/camera/device.json`.
 
 ```sh
 aerospatial-device-kit session passive-camera --commit "$REV" --source device-export --config ../bench/camera/receipt.json --output ../bench/camera/staged --trust-store trusted-witnesses.json --wait-seconds 300 --input observations=orientation.json --input trace=camera.log
