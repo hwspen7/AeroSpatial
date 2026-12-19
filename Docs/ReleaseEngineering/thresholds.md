@@ -627,3 +627,9 @@ above the existing 0.90 planar support fraction leaves less than one in ten
 independent intensity variation under the period hypothesis. Require this
 check in both camera images, regardless of which ORB octaves supplied
 matches. It uses a transient grayscale buffer, not a second image archive.
+
+Hosts may declare an additional minimum interval in their receipt clock
+to separate continuous viewing from revisits. It composes conjunctively
+with the ten-frame minimum and never overrides it. The default adds no
+receipt interval beyond the existing frame separation. The public MAV
+replay supplies its independently specified twenty-second gap.
