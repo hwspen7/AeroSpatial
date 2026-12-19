@@ -329,3 +329,38 @@ jobs:
           name: sdk-signed-release-evidence-${{ env.CANDIDATE_REVISION }}
           path: signed
           if-no-files-found: error
+
+  clean-windows-servercore:
+    name: SDK loader on clean Windows Server Core
+    needs: release-matrix
+    if: ${{ !inputs.old_tag && !inputs.new_tag }}
+    runs-on: windows-2025
+    timeout-minutes: 25
+    env:
+      BASELINE_REVISION: a0929f934da5e2a516437254f87556d68eeb62e2
+      CANDIDATE_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.CANDIDATE_REVISION }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdk-release-evidence-windows-latest-${{ env.CANDIDATE_REVISION }}
+          path: ${{ runner.temp }}/pinned-sdk-input
+      - name: Load the exact two SDK DLLs without developer tools or network
+        shell: pwsh
+        run: |
+          python -m aerospatial_tools.Validation.audit_gate clean-windows-loader `
+            "$env:RUNNER_TEMP/pinned-sdk-input" `
+            --current-revision "$env:CANDIDATE_REVISION" --legacy-revision "$env:BASELINE_REVISION" `
+            --output "$env:RUNNER_TEMP/windows-servercore-evidence.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdk-windows-servercore-evidence-${{ env.CANDIDATE_REVISION }}
+          path: ${{ runner.temp }}/windows-servercore-evidence.json
+          if-no-files-found: error
+          retention-days: 14
