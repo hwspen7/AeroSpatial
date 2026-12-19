@@ -17,6 +17,7 @@ extension AppModel {
         guard !recording, !savingRecording, !applyingRetention, let root = retentionRoot else { return }
         retentionPlan = nil
         do {
+            try recorder.policy.require(.read, root, explicit: true)
             retentionPlan = try SessionRetention.preview(root: root, keep: retentionKeep,
                                                          protected: retentionProtected)
             if retentionPlan?.names.isEmpty == true { show("No finished recordings selected for archiving.") }
@@ -27,10 +28,22 @@ extension AppModel {
 
     func confirmRecordingRetention() {
         guard !recording, !savingRecording, !applyingRetention, let plan = retentionPlan,
-              !plan.names.isEmpty else { return }
+              let root = retentionRoot, !plan.names.isEmpty else { return }
         retentionPlan = nil
         let protected = retentionProtected
         let destination = retentionBackupFolder
+        do {
+            for name in plan.names {
+                let subject = root.appendingPathComponent(name, isDirectory: true)
+                try recorder.policy.require(.read, subject, explicit: true)
+                try recorder.policy.require(.backup, subject, explicit: true)
+                try recorder.policy.require(.write, subject, explicit: true)
+            }
+            try recorder.policy.require(.write, destination ?? root, explicit: true)
+        } catch {
+            show("Retention denied: \(error.localizedDescription)")
+            return
+        }
         applyingRetention = true
         retentionTask = Task { [weak self] in
             let result = await Task.detached(priority: .utility) {
@@ -55,6 +68,13 @@ extension AppModel {
         guard !recording, !savingRecording, !applyingRetention, let root = retentionRoot else { return }
         retentionPlan = nil
         let destination = retentionBackupFolder
+        do {
+            try recorder.policy.require(.read, destination ?? root, explicit: true)
+            try recorder.policy.require(.write, root, explicit: true)
+        } catch {
+            show("Restore denied: \(error.localizedDescription)")
+            return
+        }
         applyingRetention = true
         retentionTask = Task { [weak self] in
             let result = await Task.detached(priority: .utility) {

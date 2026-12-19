@@ -14,10 +14,14 @@ struct SessionHostPolicy {
     let authorize: (Action, URL) throws -> Bool
     let audit: (Action, Bool) throws -> Void
 
-    static var local: Self {
+    static var local: Self { local(allowConfirmedBackups: false) }
+
+    /// Only the interactive model uses the backup-enabled local policy.
+    /// A backup decision still requires the UI's explicit confirmation.
+    static func local(allowConfirmedBackups: Bool) -> Self {
         let log = Logger(subsystem: "com.example.aerospatial", category: "session-access")
         return Self(authorize: { action, url in
-            url.isFileURL && action != .backup
+            url.isFileURL && (action != .backup || allowConfirmedBackups)
         }, audit: { action, allowed in
             if !allowed || action != .write {
                 let decision = allowed ? "allowed" : "denied"

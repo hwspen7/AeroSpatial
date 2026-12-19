@@ -91,7 +91,7 @@ final class AppModel: ObservableObject {
     @Published var classifyVideo = false {
         didSet { perception.configure(enabled: classifyVideo && mode == .dji && aircraft.connected) }
     }
-    let recorder = SessionRecorder()
+    let recorder: SessionRecorder
     let spatialBus: SpatialBus?
     lazy var ingressPublisher = spatialBus.map { SpatialIngressPublisher(bus: $0) }
     var videoPacketPublisher: VideoPacketPublisher?
@@ -111,7 +111,8 @@ final class AppModel: ObservableObject {
     var demoInputEnabled = false
     var started = false
 
-    init() {
+    init(recordingPolicy: SessionHostPolicy? = nil) {
+        recorder = SessionRecorder(policy: recordingPolicy ?? .local(allowConfirmedBackups: true))
         let payloadBudget = NativeResourceBudget(limitBytes: 128 * 1024 * 1024)
         luma = LumaCapture(budget: payloadBudget)
         phoneClock = PhoneClockCapture(budget: payloadBudget)

@@ -39,4 +39,28 @@ final class AppRetentionIntegrationTests: XCTestCase {
         let restored = try XCTUnwrap(model.latestSession)
         XCTAssertEqual(try Data(contentsOf: restored), initial)
     }
+
+    @MainActor
+    func testHostDeniedBackupCannotArchiveOrRemoveOriginal() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let original = root.appendingPathComponent("session-\(UUID().uuidString)")
+        let archive = try SessionArchive(directory: original)
+        try await archive.append(SessionRecord(uptime: 1, kind: "range", source: "test"))
+        let path = try await archive.exportJSONL(to: original.appendingPathComponent("flight.jsonl"))
+        var denied: [SessionHostPolicy.Action] = []
+        let model = AppModel(recordingPolicy: SessionHostPolicy(authorize: { action, _ in
+            action != .backup
+        }, audit: { action, allowed in
+            if !allowed { denied.append(action) }
+        }))
+        model.retentionDirectoryOverride = root
+        model.retentionKeep = 0
+        model.previewRecordingRetention()
+        XCTAssertEqual(model.retentionPlan?.names, [original.lastPathComponent])
+        model.confirmRecordingRetention()
+        XCTAssertEqual(denied, [.backup])
+        XCTAssertNil(model.retentionTask)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: path.path))
+    }
 }
