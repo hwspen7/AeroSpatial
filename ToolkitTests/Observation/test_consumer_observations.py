@@ -119,3 +119,49 @@ class ConsumerObservationTests(unittest.TestCase):
         self.assertFalse(tracker.push("video", stamp+1, math.inf))
         tracker.reset()
         self.assertEqual(tracker.estimate(stamp).reason, "insufficient")
+
+    def test_moving_mount_changes_solved_body_heading(self):
+        from scipy.spatial.transform import Rotation
+        from aerospatial_tools.Observation.moving_mount import MovingMount
+
+        translation = np.eye(4)
+        translation[:3, 3] = (0.5, -0.25, 0.1)
+        mount = MovingMount(epoch=1, body_from_mount=translation, mount_from_camera=np.eye(4),
+                            delay_sigma_s=0)
+        self.assertTrue(mount.push(1, TIME, (0, 0, 0.2)))
+        self.assertTrue(mount.push(1, TIME+100_000_000, (0, 0, 0.4)))
+        camera = np.eye(4)
+        camera[:3,:3] = Rotation.from_euler("z", 0.4).as_matrix()
+        camera[:3,3] = Rotation.from_euler("z", 0.1).apply(translation[:3,3])
+        value = mount.solve(camera, TIME, TIME+100_000_000)
+        self.assertEqual(value.reason, "accepted")
+        self.assertAlmostEqual(value.heading_rad, 0.1, places=9)
+        self.assertLess(np.linalg.norm(value.world_from_body[:3,3]), 1.e-10)
+        self.assertGreater(value.sigma_rad, 0)
+        fixed = MovingMount(epoch=1, body_from_mount=translation, mount_from_camera=np.eye(4), fixed=True)
+        self.assertAlmostEqual(fixed.solve(camera, TIME, TIME).heading_rad, 0.4, places=9)
+
+    def test_mount_delay_missing_stale_corrupt_and_epoch(self):
+        from aerospatial_tools.Observation.moving_mount import MovingMount
+
+        def fresh(**kwargs):
+            return MovingMount(epoch=1, body_from_mount=np.eye(4), mount_from_camera=np.eye(4), **kwargs)
+
+        mount = fresh()
+        identity = np.eye(4)
+        self.assertEqual(mount.solve(identity, TIME, TIME).reason, "missing")
+        self.assertFalse(mount.push(1, TIME, (0, math.nan, 0)))
+        self.assertTrue(mount.push(1, TIME, (0, 0, 0)))
+        self.assertFalse(mount.push(1, TIME, (0, 0, 0)))
+        self.assertTrue(mount.push(1, TIME+300_000_000, (0, 0, 0)))
+        self.assertEqual(mount.solve(identity, TIME, TIME+300_000_000).reason, "stale")
+        mount.reset(2)
+        self.assertFalse(mount.push(1, TIME+400_000_000, (0, 0, 0)))
+        self.assertEqual(mount.solve(identity, TIME+300_000_000, TIME+400_000_000).reason, "missing")
+        mount = fresh()
+        self.assertTrue(mount.push(1, TIME, (0, 0, 0)))
+        self.assertTrue(mount.push(1, TIME+100_000_000, (0, 0, 0.5)))
+        self.assertEqual(mount.solve(identity, TIME, TIME+100_000_000).reason, "uncertain")
+        broken = identity.copy()
+        broken[0,0] = -1
+        self.assertEqual(mount.solve(broken, TIME, TIME+100_000_000).reason, "invalid-pose")
