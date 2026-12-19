@@ -23,6 +23,7 @@ _PROVIDERS={
 _BACKENDS=frozenset(('cpu',*_PROVIDERS))
 _MAX_MODEL_BYTES=64*1024**2
 _MAX_PROFILE_BYTES=16*1024**2
+_REAP_POLL_NS=50_000_000
 
 
 class _Unavailable(RuntimeError):
@@ -69,15 +70,27 @@ def require_provider_profile(events,provider):
     return len(observed)
 
 
+class _Submission:
+    """One admission lane; only its caller may publish the terminal result."""
+
+    def __init__(self):
+        self.done=Event()
+        self.abandoned=False
+        self.value=None
+        self.error=None
+
+
 class ScheduledONNXRunner:
     """Run the first admitted provider; reject invalid work rather than silently retrying.
 
     Uses OpenCV for CPU and optional ONNX Runtime CUDA/Qualcomm HTP for
     accelerator execution. A receipt reflects runtime-attributed placement;
     external device timing, power and thermal evidence is a separate check.
-    Native work runs in a contained process. The deadline includes native
-    startup and result validation; timed-out results are never retried on
-    another provider. Admission remains held until termination is verified.
+    Native work runs in a contained process. The caller's deadline covers
+    admission, preparation, native work, validation and cleanup. Timed-out
+    requests never publish or retry on another provider. If I/O is stalled,
+    the single admission lane stays occupied until it returns and is cleaned
+    up; a native worker is actively terminated on expiry.
     A supplied shared budget holds host admission through preprocessing,
     model load, execution and publication. Shared accelerator admission
     requires an enforceable, selected-device authority; an ONNX Runtime
@@ -112,6 +125,7 @@ class ScheduledONNXRunner:
         self._output_limit=max_output_elements
         self._lock=Lock()
         self._last=None
+        self._active=None
         self._resources=resource_budget
         self._cleanup_debt=None
         budget_allocation(self._resources,'scheduled inference',
@@ -264,10 +278,55 @@ class ScheduledONNXRunner:
         return self._submit(image,decoded=False)
 
     def _submit(self,image,*,decoded):
-        if not self._lock.acquire(blocking=False):
-            raise RuntimeError('scheduled ONNX worker is busy')
-        self._last=None
         started=perf_counter_ns()
+        submission=_Submission()
+        with self._lock:
+            if self._active is not None:
+                if self._active.abandoned:
+                    raise TimeoutError('previous inference observed deadline; cleanup is pending')
+                raise RuntimeError('scheduled ONNX worker is busy')
+            self._last=None
+            self._remaining(started)
+            self._active=submission
+
+        def work():
+            try:
+                submission.value=self._execute_submission(image,decoded,started)
+            except BaseException as exc:
+                submission.error=exc
+            finally:
+                with self._lock:
+                    if submission.abandoned:
+                        self._active=None
+                    submission.done.set()
+
+        launched=False
+        try:
+            self._remaining(started)
+            Thread(target=work,name='inference-admission',daemon=True).start()
+            launched=True
+            if not submission.done.wait(self._remaining(started)/1e9):
+                raise TimeoutError('scheduled ONNX work exceeded its observed deadline')
+            with self._lock:
+                self._remaining(started)
+                if submission.error is not None:
+                    raise submission.error
+                result,summary,receipt=submission.value
+                elapsed=perf_counter_ns()-started
+                report=replace(summary,elapsed_ns=elapsed)
+                dispatch=replace(receipt,elapsed_ns=elapsed)
+                self._remaining(started)
+                self._last=dispatch
+                return result,report
+        finally:
+            with self._lock:
+                if not launched or submission.done.is_set():
+                    self._active=None
+                else:
+                    submission.abandoned=True
+
+    def _execute_submission(self,image,decoded,started):
+        self._remaining(started)
         gate=ExitStack()
         try:
             if self._cleanup_debt is not None:
@@ -281,14 +340,13 @@ class ScheduledONNXRunner:
                     self._require_npu_authority()
                 except _Unavailable as exc:
                     raise RuntimeError(f'no compatible admitted backend: npu; {exc}') from exc
+            self._remaining(started)
             scope=self._host_workspace if self._resources is not None else None
             gate.enter_context(budget_allocation(self._resources,'scheduled inference',scope))
+            self._remaining(started)
             return self._run_isolated(image,decoded,started,gate)
         finally:
-            try:
-                gate.close()
-            finally:
-                self._lock.release()
+            gate.close()
 
     def _run_isolated(self,image,decoded,started,gate):
         import numpy as np
@@ -313,12 +371,17 @@ class ScheduledONNXRunner:
         if remaining<1:
             raise MemoryError('input and model exceed the declared host workspace')
         limit=min(remaining,_MAX_MODEL_BYTES)
-        with self._catalog._file(self._artifact).open('rb') as source:
+        model_path=self._catalog._file(self._artifact)
+        self._remaining(started)
+        with model_path.open('rb') as source:
+            self._remaining(started)
             model=source.read(limit+1)
+        self._remaining(started)
         if len(model)>limit:
             raise MemoryError('trusted model bytes exceed the host workspace')
         if sha256(model).hexdigest()!=self._artifact.sha256:
             raise ValueError('ONNX artifact changed after deployment')
+        self._remaining(started)
         preference=self._preference
         if self._resources is not None and 'gpu' in preference:
             has_preferred_gpu='cpu' not in preference or preference.index('gpu')<preference.index('cpu')
@@ -334,14 +397,20 @@ class ScheduledONNXRunner:
                     preference=tuple(backend for backend in preference if backend!='gpu')
                     if not preference:
                         raise RuntimeError('no compatible admitted backend: gpu')
+        self._remaining(started)
         root=Path(gate.enter_context(TemporaryDirectory(prefix='aerospatial-inference-')))
+        self._remaining(started)
         with (root/'model.onnx').open('xb') as target:
-            target.write(model)
+            self._remaining(started)
+            if target.write(model)!=len(model):
+                raise OSError('short write to private inference model')
         del model
+        self._remaining(started)
         artifact=asdict(self._artifact)
         artifact['relative_path']='model.onnx'
         generation=uuid4().hex
         authority=None if self._resources is None else self._resources.worker_scope()
+        self._remaining(started)
         request=dict(schema='aerospatial.inference-request/1',generation=generation,
                      image=write_input(root,image),decoded=decoded,model=artifact,
                      runner=dict(channels=channels,height=height,width=width,preference=preference,
@@ -350,24 +419,48 @@ class ScheduledONNXRunner:
                                  max_output_elements=self._output_limit,
                                  deadline_ms=self._deadline/1e6),
                      authority=authority)
-        deadline=monotonic_ns()+self._remaining(started)
+        self._remaining(started)
+        payload=json.dumps(request,separators=(',',':'),allow_nan=False).encode()
+        remaining=self._remaining(started)-min(self._deadline//10,_REAP_POLL_NS)
+        if remaining<=0:
+            raise TimeoutError('scheduled ONNX work exceeded its observed deadline')
+        deadline=monotonic_ns()+remaining
         try:
             with ContainedWorker('onnx',root) as worker:
-                response=worker.request(json.dumps(request,separators=(',',':'),allow_nan=False).encode(),deadline)
+                response=worker.request(payload,deadline)
         except WorkerCleanupPending as exc:
             self._cleanup_debt=_retain_worker_resources(exc.worker,gate.pop_all())
             raise
+        self._remaining(started)
         result,summary,receipt=open_result(root,response,generation=generation,max_elements=self._output_limit,
                                           preference=preference,artifact=self._artifact)
+        self._remaining(started)
         if self._resources is not None and self._resources.worker_scope()!=authority:
             raise HardResourceLimitUnavailable('parent inference resource authority changed')
-        if not self._catalog.verify(self._artifact):
-            raise ValueError('ONNX artifact changed during execution')
         self._remaining(started)
-        elapsed=perf_counter_ns()-started
+        self._verify_pinned_model(limit,started)
+        self._remaining(started)
         unavailable=self._preference[:self._preference.index(receipt.backend)]
-        self._last=replace(receipt,elapsed_ns=elapsed,unavailable=unavailable)
-        return result,replace(summary,elapsed_ns=elapsed)
+        return result,summary,replace(receipt,unavailable=unavailable)
+
+    def _verify_pinned_model(self,limit,started):
+        # Recheck the original bytes after execution without accepting
+        # an unbounded replacement or losing the cancellation checkpoint.
+        path=self._catalog._file(self._artifact)
+        self._remaining(started)
+        digest=sha256()
+        unread=limit+1
+        with path.open('rb') as stream:
+            while unread:
+                self._remaining(started)
+                chunk=stream.read(min(unread,1<<20))
+                self._remaining(started)
+                if not chunk:
+                    break
+                unread-=len(chunk)
+                digest.update(chunk)
+        if not unread or digest.hexdigest()!=self._artifact.sha256:
+            raise ValueError('ONNX artifact changed during execution')
 
     def _prepare(self,image,decoded,started):
         import numpy as np
