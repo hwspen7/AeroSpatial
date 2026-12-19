@@ -183,6 +183,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("capability-score", help="Score the frozen engine capability gates")
+    commands.add_parser("aerial-video-robustness", help="Qualify real compressed video against independent synthetic pose truth")
     mutation = commands.add_parser("capability-mutation", help="Run one frozen source fault control")
     mutation.add_argument("name")
     commands.add_parser("benchmark-regression", help="Compare native throughput and tails on a fixed runner card")
@@ -284,6 +285,24 @@ def main(argv=None):
     if not (checkout / "ToolkitTests").is_dir() or not (checkout / "Kernel" / "CMakeLists.txt").is_file():
         parser.error("run the gate from the root of a source checkout")
     sys.path.insert(0, str(checkout))
+    if args.command == "aerial-video-robustness":
+        from aerospatial_tools.VisualQualification.aerial_replay import ReplayError, qualification
+        import cv2
+
+        cv2.setNumThreads(1)
+        expected = 13
+        try:
+            report = qualification()
+        except ReplayError as error:
+            report = dict(passed=False, failure=str(error), cases=[])
+        cases = report["cases"]
+        errors = int(len(cases) != expected)
+        failures = sum(not at["passed"] for at in cases)
+        passed = not (errors or failures) and report["passed"] is True
+        report.update(passed=passed, expected=expected, discovered=len(cases), run=len(cases),
+                      failures=failures, errors=errors, skipped=0, expected_failures=0)
+        print(json.dumps(report, sort_keys=True, allow_nan=False))
+        return 0 if passed else 1
     if args.command in ("capability-score", "capability-mutation"):
         from aerospatial_tools.Observation.capability_score import MUTATIONS, mutate, score
         try:
