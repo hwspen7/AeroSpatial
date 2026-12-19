@@ -14,7 +14,43 @@
 ./Scripts/run-checks.sh
 ```
 
-On Windows, run `Scripts/Run-Checks.ps1` for C++ and Python. Native iOS builds are not possible on Windows. To install Python commands as console scripts, run `python -m pip install -e Toolkit` inside an isolated virtual environment.
+On Windows, use `Scripts/Run-Checks.ps1` for C++ and Python. Native iOS builds require macOS. See the [README regression setup](../../README.md#run-the-foundation-without-an-aircraft) for the full test dependencies; the editable installation below installs only the base command-line package.
+
+### Editable CLI installation
+
+Run from the repository root containing `pyproject.toml`, in a fresh virtual
+environment. Installing the base CLI requires build tooling from your configured
+Python package index, but installs no third-party runtime dependencies.
+
+Linux and macOS (POSIX shell):
+
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install -e .
+aerospatial --help
+aerospatial-device-kit --help
+```
+
+Windows (PowerShell):
+
+```powershell
+py -3 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -e .
+aerospatial --help
+aerospatial-device-kit --help
+```
+
+If your Windows host does not allow activation scripts, invoke the environment
+directly without changing the execution policy:
+`& .\.venv\Scripts\python.exe -m pip install -e .`, then run
+`& .\.venv\Scripts\aerospatial.exe --help` and
+`& .\.venv\Scripts\aerospatial-device-kit.exe --help`.
+
+From the repository root, `audit-gate documented-editable-install` repeats
+the installation in a new temporary environment and runs both executables
+outside the repository to verify the editable installation.
 
 ## Modular code rules
 
