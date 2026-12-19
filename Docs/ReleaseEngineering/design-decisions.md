@@ -307,3 +307,42 @@ measured trials, FULL transactions, and the unchanged latency and drop
 thresholds. An actual stall during the measured workload still fails.
 Verify the shell contract and qualification on clean hosted runners and
 retain the original red receipts if the storage stall recurs.
+
+## Calibrated passive aerial pair frontend
+
+**Problem.** The consumer route used one binary-descriptor match pass and
+reported a generic loss when image evidence disappeared or was geometrically
+ambiguous. Callback delivery times must stay separate from exposure and
+rolling readout. A monocular solution along a weak translational direction
+is unsuitable as a metric observation across distant terrain.
+
+**Alternatives.** Expand the old ORB budget for every frame, carry the last
+pose through unsupported frames, or use bounded complementary correspondence
+models with geometry-specific outputs. An ORB-only increase pays the full
+resource cost without handling subtle displacement or monotone exposure
+changes. Carry-forward would disguise loss and feed the clock estimator
+artificial rotation. Select separate raw bidirectional tracking, monotone
+exposure compensation, and descriptor recovery with reciprocal matching.
+Select a geometry result from distributed static support rather than the
+largest raw match count. Return rotation within the pure-rotation residual
+when support exists, refuse unconstrained homography or weak parallax as
+translation evidence, and never attach metric units to monocular scale.
+
+**Engine boundary.** Preserve the prior raw sensor and passive camera APIs.
+Add an opt-in calibrated geometry observation rather than converting DJI
+takeoff-relative altitude to ground height. A host providing two surveyed
+height observations, calibrated camera rotations, and a declared shutter
+model may use the static-plane estimator. The mount, offset, and telemetry
+filters retain their existing clock/epoch responsibilities and do not
+equate arrival with exposure. For a moving rolling shutter, correct sparse
+pixel rays into each frame's estimated central camera orientation only
+when the declared residual is admissible. Unknown readout or missing
+brackets cannot authorize a metric observation.
+
+**Verification.** Use projected, independent scene and camera trajectories
+and real compressed bytes, record the complete attempted-pair denominator,
+and test corrupted frames, stale input, reconnect, resource and deadline
+refusal, invalid calibration, low support and degraded geometry. Compare
+orientation and relative translation to an independent reference; provide
+separate survey-scale fixture errors in meters. Preserve raw stereo/IMU
+regressions and published cross-platform clean checks.
