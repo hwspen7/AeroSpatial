@@ -45,7 +45,7 @@
       "license_source": "https://github.com/actions/checkout/tree/v4",
       "license_status": "not-established",
       "source": "https://github.com/actions/checkout/tree/v4",
-      "version": "v4"
+      "version": "11d5960a326750d5838078e36cf38b85af677262"
     },
     "chromium": {
       "distribution": "build-only",
@@ -77,7 +77,7 @@
       "license_source": "https://cocoapods.org/",
       "license_status": "not-established",
       "source": "https://cocoapods.org/",
-      "version": "runner-resolved; not pinned"
+      "version": "1.17.0 (verified hosted toolchain)"
     },
     "cryptography": {
       "distribution": "separate-install",
@@ -237,7 +237,7 @@
       "license_source": "https://docs.python.org/3/license.html",
       "license_status": "source-notice",
       "source": "https://www.python.org/",
-      "version": ">=3.10 project minimum; workflow-selected runtime version"
+      "version": ">=3.10 project minimum; workflow-selected runtime version; clock interoperability CPython 3.11.18 (checked digest)"
     },
     "ros": {
       "distribution": "build-only",
@@ -245,7 +245,7 @@
       "license_source": "https://docs.ros.org/en/jazzy/",
       "license_status": "not-established",
       "source": "https://docs.ros.org/en/jazzy/",
-      "version": "Jazzy ROS base container; exact image digest not recorded in source"
+      "version": "ros:jazzy-ros-base@sha256:72ddfbf080e5aa3f12270626523dbfd8f38a2becb494ef19d40850196bf33adb"
     },
     "scipy": {
       "distribution": "separate-install",
@@ -261,7 +261,7 @@
       "license_source": "https://github.com/actions/setup-python/tree/v5",
       "license_status": "not-established",
       "source": "https://github.com/actions/setup-python/tree/v5",
-      "version": "v5"
+      "version": "a26af69be951a213d495a4c3e4e4022e16d87065"
     },
     "setuptools": {
       "distribution": "separate-install",
@@ -269,7 +269,7 @@
       "license_source": "https://pypi.org/project/setuptools/",
       "license_status": "not-established",
       "source": "https://pypi.org/project/setuptools/",
-      "version": ">=64"
+      "version": "84.2.1 (isolated build and hash lock)"
     },
     "swift": {
       "distribution": "build-only",
@@ -277,7 +277,7 @@
       "license_source": "https://github.com/swiftlang/swift/blob/main/LICENSE.txt",
       "license_status": "source-notice",
       "source": "https://www.swift.org/",
-      "version": "Swift 6.2 portable CI container; exact image digest not recorded in source"
+      "version": "swift:6.2@sha256:0c3cb5ee1d26d362bed002529027e9eda5389bd67319a2bb0734ede78be6e122"
     },
     "upload-artifact": {
       "distribution": "build-only",
@@ -285,7 +285,7 @@
       "license_source": "https://github.com/actions/upload-artifact/tree/v4",
       "license_status": "not-established",
       "source": "https://github.com/actions/upload-artifact/tree/v4",
-      "version": "v4"
+      "version": "ea165f8d65b6e75b540449e92b4886f43607fa02"
     },
     "vc-redist": {
       "distribution": "separate-install",
@@ -301,7 +301,7 @@
       "license_source": "https://pypi.org/project/wheel/",
       "license_status": "not-established",
       "source": "https://pypi.org/project/wheel/",
-      "version": "not pinned in CI"
+      "version": "0.48.0 (hash lock)"
     },
     "win-system": {
       "distribution": "platform-supplied",
@@ -325,7 +325,7 @@
       "license_source": "https://github.com/yonaskolb/XcodeGen",
       "license_status": "not-established",
       "source": "https://github.com/yonaskolb/XcodeGen",
-      "version": "runner-resolved; not pinned"
+      "version": "2.49.1; archived digest in Scripts/Dependencies/toolchains.json"
     }
   },
   "external_assets": {
@@ -479,14 +479,17 @@
     }
   },
   "python_inputs": {
-    "base": [],
     "build-system": [
       "setuptools==84.2.1"
     ],
-    "cuda": [
+    "base": [],
+    "vision": [
+      "opencv-python-headless>=4.6",
       "numpy>=1.24",
-      "numba>=0.60",
-      "numba-cuda>=0.4"
+      "psutil>=5.9"
+    ],
+    "privacy": [
+      "cryptography>=41"
     ],
     "mapping": [
       "numpy>=1.24",
@@ -494,13 +497,10 @@
       "opencv-python-headless>=4.6",
       "psutil>=5.9"
     ],
-    "privacy": [
-      "cryptography>=41"
-    ],
-    "vision": [
-      "opencv-python-headless>=4.6",
+    "cuda": [
       "numpy>=1.24",
-      "psutil>=5.9"
+      "numba>=0.60",
+      "numba-cuda>=0.4"
     ]
   },
   "repository_assets": {
@@ -591,63 +591,63 @@
     ],
     [
       ".github/workflows/core-tests.yml",
-      "- uses: actions/checkout@v4"
+      "- uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262"
     ],
     [
       ".github/workflows/core-tests.yml",
-      "- uses: actions/checkout@v4"
+      "- uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262"
     ],
     [
       ".github/workflows/core-tests.yml",
-      "- uses: actions/checkout@v4"
+      "- uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262"
     ],
     [
       ".github/workflows/core-tests.yml",
-      "- uses: actions/checkout@v4"
+      "- uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262"
     ],
     [
       ".github/workflows/core-tests.yml",
-      "- uses: actions/checkout@v4"
+      "- uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262"
     ],
     [
       ".github/workflows/core-tests.yml",
-      "- uses: actions/checkout@v4"
+      "- uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262"
     ],
     [
       ".github/workflows/core-tests.yml",
-      "- uses: actions/checkout@v4"
+      "- uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262"
     ],
     [
       ".github/workflows/core-tests.yml",
-      "- uses: actions/checkout@v4"
+      "- uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262"
     ],
     [
       ".github/workflows/core-tests.yml",
-      "- uses: actions/checkout@v4"
+      "- uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262"
     ],
     [
       ".github/workflows/core-tests.yml",
-      "- uses: actions/checkout@v4"
+      "- uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262"
     ],
     [
       ".github/workflows/core-tests.yml",
-      "- uses: actions/checkout@v4"
+      "- uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262"
     ],
     [
       ".github/workflows/core-tests.yml",
-      "- uses: actions/checkout@v4"
+      "- uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262"
     ],
     [
       ".github/workflows/core-tests.yml",
-      "- uses: actions/checkout@v4"
+      "- uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262"
     ],
     [
       ".github/workflows/core-tests.yml",
-      "- uses: actions/checkout@v4"
+      "- uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262"
     ],
     [
       ".github/workflows/core-tests.yml",
-      "- uses: actions/checkout@v4"
+      "- uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262"
     ],
     [
       ".github/workflows/core-tests.yml",
@@ -655,43 +655,39 @@
     ],
     [
       ".github/workflows/core-tests.yml",
-      "- uses: actions/setup-python@v5"
+      "- uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065"
     ],
     [
       ".github/workflows/core-tests.yml",
-      "- uses: actions/setup-python@v5"
+      "- uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065"
     ],
     [
       ".github/workflows/core-tests.yml",
-      "- uses: actions/setup-python@v5"
+      "- uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065"
     ],
     [
       ".github/workflows/core-tests.yml",
-      "- uses: actions/setup-python@v5"
+      "- uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065"
     ],
     [
       ".github/workflows/core-tests.yml",
-      "- uses: actions/setup-python@v5"
+      "- uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065"
     ],
     [
       ".github/workflows/core-tests.yml",
-      "- uses: actions/setup-python@v5"
+      "- uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065"
     ],
     [
       ".github/workflows/core-tests.yml",
-      "- uses: actions/setup-python@v5"
+      "- uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065"
     ],
     [
       ".github/workflows/core-tests.yml",
-      "apt-get install -y --no-install-recommends python3"
+      "container: ros:jazzy-ros-base@sha256:72ddfbf080e5aa3f12270626523dbfd8f38a2becb494ef19d40850196bf33adb"
     ],
     [
       ".github/workflows/core-tests.yml",
-      "container: ros:jazzy-ros-base"
-    ],
-    [
-      ".github/workflows/core-tests.yml",
-      "container: swift:6.2"
+      "container: swift:6.2@sha256:0c3cb5ee1d26d362bed002529027e9eda5389bd67319a2bb0734ede78be6e122"
     ],
     [
       ".github/workflows/core-tests.yml",
@@ -831,11 +827,15 @@
     ],
     [
       ".github/workflows/core-tests.yml",
-      "uses: actions/upload-artifact@v4"
+      "uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02"
     ],
     [
       ".github/workflows/dji-sdk-compile.yml",
-      "- uses: actions/checkout@v4"
+      "- uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262"
+    ],
+    [
+      ".github/workflows/dji-sdk-compile.yml",
+      "bash Scripts/Dependencies/install-xcodegen.sh"
     ],
     [
       ".github/workflows/dji-sdk-compile.yml",
@@ -843,19 +843,15 @@
     ],
     [
       ".github/workflows/dji-sdk-compile.yml",
-      "run: brew install xcodegen cocoapods"
-    ],
-    [
-      ".github/workflows/dji-sdk-compile.yml",
       "runs-on: macos-15"
     ],
     [
       ".github/workflows/ios-manual.yml",
-      "- uses: actions/checkout@v4"
+      "- uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262"
     ],
     [
       ".github/workflows/ios-manual.yml",
-      "run: brew install xcodegen"
+      "run: bash Scripts/Dependencies/install-xcodegen.sh"
     ],
     [
       ".github/workflows/ios-manual.yml",
