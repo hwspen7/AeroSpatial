@@ -155,7 +155,7 @@ def load_verified(root,name,probe_dir):
 
 
 def install(root,name,assets,expected,probe_dir):
-    release=module(HERE/"qualify-sdk-release.py","sdk_install_release")
+    release=module(ROOT/"Scripts/Validation/qualify-sdk-release.py","sdk_install_release")
     pin=release.expectation(*expected)
     target=root/"generations"/checked_name(name)
     require(not target.exists() and not target.is_symlink(),"generation already exists")

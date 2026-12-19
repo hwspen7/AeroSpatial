@@ -4,7 +4,7 @@ from pathlib import Path
 import unittest
 
 ROOT=Path(__file__).resolve().parents[2]
-SPEC=importlib.util.spec_from_file_location('pe_contract',ROOT/'Scripts'/'Validation'/'sdk-pe-contract.py')
+SPEC=importlib.util.spec_from_file_location('pe_contract',ROOT/'Scripts'/'Distribution'/'sdk-pe-contract.py')
 PE=importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(PE)
 

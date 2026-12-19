@@ -30,7 +30,7 @@ fixture has its documented original generation source.
 Run the source inventory check from the repository root:
 
 ```sh
-python Scripts/Validation/check-software-and-data-manifest.py
+python Scripts/Distribution/check-software-and-data-manifest.py
 python -m unittest ToolkitTests.Provenance.test_software_and_data_manifest -v
 # The Linux job also requires actual GCC and readelf:
 python -m unittest ToolkitTests.Provenance.software_origin_elf_probe -v
@@ -44,7 +44,7 @@ directory and install prefix. Pass the legacy source checkout with
 `linux-x86_64`, `windows-x86_64` and `darwin-arm64`.
 
 ```sh
-python Scripts/Validation/check-software-and-data-manifest.py \
+python Scripts/Distribution/check-software-and-data-manifest.py \
   --inspect-install "$target" "$install_prefix" "$cmake_build"
 ```
 

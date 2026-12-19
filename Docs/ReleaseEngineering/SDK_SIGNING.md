@@ -36,7 +36,7 @@ downloaded binaries. Signatures alone do not establish native compatibility.
 After manual publication, run the anonymous-download matrix in one command:
 
 ```sh
-python Scripts/Validation/resume-sdk-public-matrix.py target-support-receipt.json
+python Scripts/Distribution/resume-sdk-public-matrix.py target-support-receipt.json
 ```
 
 Use the target-support receipt from the same signing run. The command first

@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 class PublicResumeTests(unittest.TestCase):
     def setUp(self):
-        self.release = runpy.run_path(str(ROOT / "Scripts/Validation/resume-sdk-public-matrix.py"))
+        self.release = runpy.run_path(str(ROOT / "Scripts/Distribution/resume-sdk-public-matrix.py"))
         self.receipt = {
             "status": "passed",
             "source": "unpublished-ci-artifacts",

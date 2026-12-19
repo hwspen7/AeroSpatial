@@ -120,7 +120,8 @@ def check_project_license(prefix,revision,metadata):
 
 def expected_export_names(minor):
     require(type(minor) is int and minor in (4,6),'no approved export surface for SDK ABI')
-    entry=Path(__file__).with_name(f'sdk-public-{minor}.symbols')
+    surface = {4: 'legacy', 6: 'current'}[minor]
+    entry=ROOT/'Scripts'/'Distribution'/f'sdk-public-{surface}.symbols'
     symbols=entry.read_text(encoding='ascii').splitlines()
     require(symbols==sorted(set(symbols)) and len(symbols)>=100
             and all(re.fullmatch(r'as_[a-z0-9_]+',value) for value in symbols),
@@ -139,7 +140,7 @@ def require_exact_exports(observed,minor):
 
 
 def pe_policy():
-    path=Path(__file__).with_name('sdk-pe-contract.py')
+    path=ROOT/'Scripts'/'Distribution'/'sdk-pe-contract.py'
     loader=importlib.util.spec_from_file_location('sdk_pe_contract',path)
     model=importlib.util.module_from_spec(loader)
     loader.loader.exec_module(model)

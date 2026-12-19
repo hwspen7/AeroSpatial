@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -187,14 +188,8 @@ def dependencies(library, target):
         output = run(['readelf', '-dW', str(library)])
         values = re.findall(r'\(NEEDED\)[^\n]*\[(.*?)\]', output)
     elif target == 'windows-x86_64':
-        # LLVM or GNU objdump may inspect PE without loading the DLL.
-        analyzer = shutil.which('objdump') or shutil.which('llvm-objdump')
-        require(analyzer is not None, 'PE provenance requires GNU objdump or llvm-objdump')
-        output = run([analyzer, '-p', str(library)])
-        values = re.findall(r'^\s*DLL Name:\s*(\S+)\s*$', output, re.M | re.I)
-        if not values:
-            values = re.findall(r'^\s*(?:DLL Name|Name):\s*(\S+\.dll)\s*$', output, re.M | re.I)
-        values = [item.lower() for item in values]
+        pe = runpy.run_path(str(ROOT/'Scripts/Distribution/sdk-pe-contract.py'))
+        values = pe['Image'](library).imports()
     elif target == 'darwin-arm64':
         output = run(['otool', '-L', str(library)])
         # For a dylib, otool's first indented line is its own install name.

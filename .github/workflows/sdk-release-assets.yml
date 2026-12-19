@@ -7,9 +7,10 @@ on:
       - 'Kernel/**'
       - 'Examples/Consumer/**'
       - 'Scripts/qualify-sdk-*.py'
+      - 'Scripts/Distribution/**'
       - 'Scripts/Validation/qualify-sdk-release.py'
-      - 'Scripts/Validation/sdk-install.py'
-      - 'Scripts/Validation/qualify-sdk-lifecycle.py'
+      - 'Scripts/Distribution/sdk-install.py'
+      - 'Scripts/Distribution/qualify-sdk-lifecycle.py'
       - 'Scripts/stage-sdk-candidate.py'
       - 'aerospatial_tools/**'
   workflow_dispatch:
@@ -126,13 +127,22 @@ jobs:
           if [[ -n "${OLD_TAG}${NEW_TAG}${OLD_PIN}${NEW_PIN}" ]]; then
             test "$PUBLIC_CANDIDATE_REVISION" = "$CANDIDATE_REVISION"
           fi
+          out="$scratch/sdk-release-output"
+          mkdir "$out"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            target=windows-x86_64
+          elif [[ "$RUNNER_OS" == macOS ]]; then
+            target=darwin-arm64
+          else
+            target=linux-x86_64
+          fi
           for role in old new; do
             source=Kernel
-            minor=6
-            if [[ "$role" == old ]]; then source=legacy-source/Kernel; minor=4; fi
+            surface=current
+            if [[ "$role" == old ]]; then source=legacy-source/Kernel; surface=legacy; fi
             cmake -S "$source" -B "$scratch/build-$role" -DCMAKE_BUILD_TYPE=Release \
-              "-DCMAKE_PROJECT_INCLUDE=$PWD/Scripts/Validation/sdk-native-policy.cmake" \
-              "-DAEROSPATIAL_RELEASE_EXPORT_LIST=$PWD/Scripts/Validation/sdk-public-$minor.symbols" \
+              "-DCMAKE_PROJECT_INCLUDE=$PWD/Scripts/Distribution/sdk-native-policy.cmake" \
+              "-DAEROSPATIAL_RELEASE_EXPORT_LIST=$PWD/Scripts/Distribution/sdk-public-$surface.symbols" \
               -DBUILD_TESTING=OFF -DAEROSPATIAL_SHARED_SDK=ON -DCMAKE_INSTALL_PREFIX="$scratch/sdk-$role" "$@"
             cmake --build "$scratch/build-$role" --config Release --target aerospatial_native aerospatial_sdk --parallel 4
             cmake --install "$scratch/build-$role" --config Release
@@ -147,13 +157,14 @@ jobs:
               install -m 0644 Docs/Legal/GCC_RUNTIME_EXCEPTION.txt Docs/Legal/GCC_RUNTIME_GPL.txt "$notices/"
               install -m 0644 /usr/share/doc/libstdc++-11-dev/copyright "$notices/TOOLCHAIN_COPYRIGHT.txt"
             fi
+            python Scripts/Distribution/check-software-and-data-manifest.py \
+              --inspect-install "$target" "$scratch/sdk-$role" "$scratch/build-$role" \
+              --license-source "$(dirname "$source")" > "$out/software-origins-$role.json"
           done
           client="$scratch/legacy-consumer"
           cmake -S Examples/Consumer -B "$client" -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_PREFIX_PATH="$scratch/sdk-old" -DAEROSPATIAL_LEGACY_INCLUDE="$scratch/sdk-old/include"
           cmake --build "$client" --config Release --target legacy_sdk_runtime
-          out="$scratch/sdk-release-output"
-          mkdir "$out"
           if [[ "$RUNNER_OS" == Windows ]]; then
             cmake -S Examples/WindowsLoader -B "$scratch/standalone-loader" -DCMAKE_BUILD_TYPE=Release \
                   "-DAEROSPATIAL_INSTALLED_INCLUDE=$scratch/sdk-old/include"
@@ -191,7 +202,7 @@ jobs:
                 --old "$old_tag" "$BASELINE_REVISION" "$old_pin" 4 \
                 --new "$new_tag" "$CANDIDATE_REVISION" "$new_pin" 6 | tee "$out/local-matrix.json"
             fi
-            python Scripts/Validation/qualify-sdk-lifecycle.py "$out/old" "$out/new" "$client/legacy-bin" \
+            python -m aerospatial_tools.Validation.audit_gate clean-install-upgrade-rollback "$out/old" "$out/new" "$client/legacy-bin" \
               --old "$old_tag" "$BASELINE_REVISION" "$old_pin" 4 \
               --new "$new_tag" "$CANDIDATE_REVISION" "$new_pin" 6 | tee "$out/installation-lifecycle.json"
           fi
@@ -231,10 +242,15 @@ jobs:
           python -m aerospatial_tools.Validation.audit_gate supported-targets evidence \
             --legacy-revision "$BASELINE_REVISION" --current-revision "$CANDIDATE_REVISION" \
             | tee target-support-receipt.json
+          python -m aerospatial_tools.Validation.audit_gate software-and-data-manifest --evidence evidence \
+            --legacy-revision "$BASELINE_REVISION" --current-revision "$CANDIDATE_REVISION" \
+            | tee software-and-data-receipt.json
       - uses: actions/upload-artifact@v4
         with:
           name: sdk-target-support-${{ env.CANDIDATE_REVISION }}
-          path: target-support-receipt.json
+          path: |
+            target-support-receipt.json
+            software-and-data-receipt.json
           if-no-files-found: error
 
   sign-evidence:

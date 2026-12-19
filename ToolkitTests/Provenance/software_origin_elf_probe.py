@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 class SoftwareOriginELFProbe(unittest.TestCase):
     def test_inspects_real_elf_and_refuses_unlisted_dynamic_library(self):
-        gate = runpy.run_path(str(ROOT/'Scripts/Validation/check-software-and-data-manifest.py'))
+        gate = runpy.run_path(str(ROOT/'Scripts/Distribution/check-software-and-data-manifest.py'))
         inventory = gate['load_manifest'](ROOT)
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
