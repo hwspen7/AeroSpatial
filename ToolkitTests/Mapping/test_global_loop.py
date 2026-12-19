@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from aerospatial_tools.Mapping import global_loop
+from aerospatial_tools.Tracking import global_loop
 from aerospatial_tools.Mapping.pose_graph import RelativeEdge
 
 ZERO = (0., 0., 0.)
