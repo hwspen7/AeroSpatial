@@ -56,7 +56,7 @@ public actor SessionArchive {
         return try export(directory: directory, to: output)
     }
 
-    private static func export(directory: URL, to output: URL) throws -> URL {
+    static func export(directory: URL, to output: URL) throws -> URL {
         let fm = FileManager.default
         guard !fm.fileExists(atPath: output.path) else { throw Failure.exportExists }
         let names = try fm.contentsOfDirectory(atPath: directory.path)

@@ -28,7 +28,7 @@ extension AppModel {
     }
 
     func startRecording() {
-        guard !recording, !savingRecording else { return }
+        guard !recording, !savingRecording, !applyingRetention else { return }
         do {
             let path = try recorder.start()
             shareableSession = nil

@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import AeroSpatialCore
 
 extension DashboardView {
@@ -175,13 +176,49 @@ extension DashboardView {
         card("Session recorder", icon: "externaldrive.badge.timemachine") {
             Text("Session data stays local. Sharing requires preparing a separate privacy-reduced log without GPS coordinates, notes, or absolute timestamps.")
                 .font(.caption).foregroundStyle(.secondary)
+            Stepper("Finished recordings to keep: \(model.retentionKeep)", value: $model.retentionKeep, in: 0...128)
+                .onChange(of: model.retentionKeep) { _, _ in model.retentionPlan = nil }
+            Button("Choose a separate backup folder") { model.selectingRetentionBackup = true }
+                .disabled(model.recording || model.savingRecording || model.applyingRetention)
+                .fileImporter(isPresented: $model.selectingRetentionBackup, allowedContentTypes: [.folder]) { selection in
+                    model.retentionPlan = nil
+                    switch selection {
+                    case .success(let folder): model.retentionBackupFolder = folder
+                    case .failure(let error): model.show("Backup folder selection failed: \(error.localizedDescription)")
+                    }
+                }
+            if model.retentionBackupFolder != nil {
+                Button("Use private local backup instead") {
+                    model.retentionBackupFolder = nil
+                    model.retentionPlan = nil
+                }
+            }
+            Button("Preview recording retention") { model.previewRecordingRetention() }
+                .disabled(model.recording || model.savingRecording || model.applyingRetention)
+            Button("Restore newest verified recording backup") { model.restoreNewestRecordingBackup() }
+                .disabled(model.recording || model.savingRecording || model.applyingRetention)
+            if let plan = model.retentionPlan, !plan.names.isEmpty {
+                if let folder = model.retentionBackupFolder {
+                    Text("Copy \(plan.names.count) full recordings (\(plan.bytes) bytes) to \(folder.lastPathComponent) before removing originals. These files may contain precise locations; use a trusted destination.")
+                        .font(.caption)
+                } else {
+                    Text("Archive \(plan.names.count) recordings (\(plan.bytes) bytes) on this device. This does not free device storage.")
+                        .font(.caption)
+                }
+                    .font(.caption)
+                ForEach(plan.names, id: \.self) { Text($0).font(.caption) }
+                Button("Confirm archive and remove originals", role: .destructive) {
+                    model.confirmRecordingRetention()
+                }.disabled(model.recording || model.savingRecording || model.applyingRetention)
+                Button("Cancel") { model.retentionPlan = nil }
+            }
             HStack {
                 Button(model.savingRecording ? "Saving…" : (model.recording ? "Stop recording" : "Start recording")) {
                     if model.recording { model.stopRecording() }
                     else { model.startRecording() }
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(model.savingRecording)
+                .disabled(model.savingRecording || model.applyingRetention)
                 if model.latestSession != nil && !model.recording && !model.savingRecording {
                     Button("Prepare safe export") { model.prepareSafeExport() }
                 }

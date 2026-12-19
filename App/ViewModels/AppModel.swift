@@ -18,6 +18,13 @@ final class AppModel: ObservableObject {
     @Published var recording = false
     @Published var savingRecording = false
     @Published var latestSession: URL?
+    @Published var retentionPlan: SessionRetention.Plan?
+    @Published var retentionKeep = 16
+    @Published var applyingRetention = false
+    @Published var selectingRetentionBackup = false
+    @Published var retentionBackupFolder: URL?
+    var retentionDirectoryOverride: URL?
+    var retentionTask: Task<Void, Never>?
     @Published var shareableSession: URL?
     @Published var deviceDiagnosticsURL: URL?
     @Published var studioDiagnosticsEnabled = false

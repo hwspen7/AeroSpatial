@@ -32,3 +32,25 @@ The portable tests are Linux C++/Swift and Python plus GitHub CI where
 executed. Do not mark hardware gates passed until device-side logs, firmware
 version, exact iOS/SDK version, observed p95/p99 latency and repeatable
 physical results are attached.
+
+The app recorder exposes an explicit retention preview and confirmation.
+A count applies only to finished, recognized sessions; current recording,
+the latest shareable recording and unfinished folders are protected. Preview
+does not write to the filesystem. The confirmation identifies the exact list
+and chosen backup folder. The default is a private local backup and does not
+free device storage. An owner-selected folder on a separate volume may free
+local storage, but receives complete recordings including potentially private
+location data. Never use an untrusted shared folder.
+
+A verified backup is durably committed before any original is renamed.
+The verifier regenerates the JSONL from the copied CRC journal and checks
+byte equality with the complete export. Unsupported durability, access
+failure, disk exhaustion, corruption or a changed preview stop the
+transaction. A crash can leave a hidden staging or retired directory;
+the app does not auto-delete it. Published backups remain available, and
+the recording panel can restore the newest verified backup without consuming
+it. Reselect an external folder after restarting the app.
+
+Run `audit-gate app-retention` for isolated Swift fixtures covering the
+preview, active-session protection, backup permission and disk-full errors,
+interruption/retry, corruption, and restore. These are software fixtures.
