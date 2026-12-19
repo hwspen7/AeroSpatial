@@ -8,6 +8,8 @@ on:
       - 'Examples/Consumer/**'
       - 'Scripts/qualify-sdk-*.py'
       - 'Scripts/Validation/qualify-sdk-release.py'
+      - 'Scripts/Validation/sdk-install.py'
+      - 'Scripts/Validation/qualify-sdk-lifecycle.py'
       - 'Scripts/stage-sdk-candidate.py'
       - 'aerospatial_tools/**'
   workflow_dispatch:
@@ -163,6 +165,9 @@ jobs:
                 --old "$old_tag" "$BASELINE_REVISION" "$old_pin" 4 \
                 --new "$new_tag" "$CANDIDATE_REVISION" "$new_pin" 6 | tee "$out/local-matrix.json"
             fi
+            python Scripts/Validation/qualify-sdk-lifecycle.py "$out/old" "$out/new" "$client/legacy-bin" \
+              --old "$old_tag" "$BASELINE_REVISION" "$old_pin" 4 \
+              --new "$new_tag" "$CANDIDATE_REVISION" "$new_pin" 6 | tee "$out/installation-lifecycle.json"
           fi
       - name: Upload verified inputs or public download evidence
         uses: actions/upload-artifact@v4
