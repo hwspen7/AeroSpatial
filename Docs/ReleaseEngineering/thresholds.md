@@ -597,3 +597,13 @@ the declared geometry support. Reprojection diagnostics must be finite
 and nonnegative; their algorithm-specific gate is owned by the independent
 geometric verifier. No graph iteration, robust loss, or route pass threshold
 changes with numerical preconditioning.
+
+For anti-aliasing, discard a cross-frame match if either frame contains
+an equally good or better descriptor from a different image grid cell;
+use the same Hamming distance as the cross-frame measurement. A distinct
+cell tests spatial aliasing instead of penalizing repeated extraction
+at the same location. Independent matching still requires two nearest
+cross-frame descriptors and exact reciprocal ownership. Metric
+uncertainty is explicit: use the supplied positive per-capture depth and
+angle standard deviations as independent lower bounds, and never infer
+historical calibration from callback receipt times.
