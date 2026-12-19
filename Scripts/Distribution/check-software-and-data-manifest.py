@@ -230,7 +230,10 @@ def install_members(prefix, build, notice_names):
     listed = set()
     for name in receipt:
         # CMake records absolute paths using forward slashes on Windows.
-        path = Path(name).absolute()
+        raw = Path(name)
+        require(raw.is_absolute() and '..' not in raw.parts, 'CMake install ledger must name an absolute member')
+        # Resolve aliases above each member without replacing its final SDK link name.
+        path = raw.parent.resolve(strict=True) / raw.name
         require(path.is_relative_to(prefix), 'CMake install ledger escapes SDK prefix')
         relative = path.relative_to(prefix).as_posix()
         require(relative not in listed, 'duplicate CMake SDK install member')

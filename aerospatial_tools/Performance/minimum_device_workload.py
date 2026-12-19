@@ -115,10 +115,11 @@ def installed_memory(table):
 
 class PackageTelemetry:
     """Read the real Intel package RAPL energy and thermal-throttle counters."""
-    def __init__(self, root, cpu):
+    def __init__(self, root, cpu, *, read_text=None):
+        self._read_text = read_text or (lambda path: path.read_text(encoding="ascii"))
         powercap = root / "class/powercap"
         path = powercap / f"intel-rapl:{self._package(root, cpu)}"
-        if not (path/"name").read_text(encoding="ascii").strip().startswith("package-"):
+        if not self._read_text(path/"name").strip().startswith("package-"):
             raise ValueError("kernel RAPL source is not a package counter")
         self.energy_path = path/"energy_uj"
         self.counter_path = root / f"devices/system/cpu/cpu{cpu}/thermal_throttle/package_throttle_count"
@@ -129,16 +130,14 @@ class PackageTelemetry:
         self.total_energy = 0
         self.total_events = 0
 
-    @staticmethod
-    def _read(path):
-        text = path.read_text(encoding="ascii").strip()
+    def _read(self, path):
+        text = self._read_text(path).strip()
         if not (text.isascii() and text.isdecimal() and len(text) <= 19):
             raise ValueError(f"invalid kernel counter {path.name}")
         return _integer(int(text), path.name)
 
-    @staticmethod
-    def _package(root, cpu):
-        return PackageTelemetry._read(root / f"devices/system/cpu/cpu{cpu}/topology/physical_package_id")
+    def _package(self, root, cpu):
+        return self._read(root / f"devices/system/cpu/cpu{cpu}/topology/physical_package_id")
 
     def _sample(self):
         energy, count = (self._read(f) for f in (self.energy_path, self.counter_path))

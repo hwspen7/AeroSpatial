@@ -1,4 +1,5 @@
 """Storage and process-boundary acceptance for opt-in encrypted checkpoints."""
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -32,7 +33,7 @@ class EncryptedCheckpointTests(unittest.TestCase):
         self.ack=dict(status='accepted',segment=1,batch='PRIVATE_CAPTURE.npz',calibration='PRIVATE_CALIBRATION')
 
     def envelope(self,path=None):
-        with sqlite3.connect(path or self.path) as db:
+        with contextlib.closing(sqlite3.connect(path or self.path)) as db, db:
             return db.execute('SELECT version,generation,payload,acknowledgement,digest FROM camera_state').fetchone()
 
     def test_ciphertext_only_in_database_and_rollback_journal(self):
@@ -88,7 +89,7 @@ class EncryptedCheckpointTests(unittest.TestCase):
         changed=payload[:-1]+bytes([payload[-1]^1])
         for new_gen,new_data in ((generation,changed),(generation+1,payload)):
             digest=CameraCheckpoint._digest(new_gen,new_data,ack,version)
-            with sqlite3.connect(self.path) as db:
+            with contextlib.closing(sqlite3.connect(self.path)) as db, db:
                 db.execute('UPDATE camera_state SET generation=?,payload=?,digest=?',(new_gen,new_data,digest))
             with CameraCheckpoint(self.path,read_only=True,encryption_key=self.key) as db:
                 with self.assertRaisesRegex(ValueError,'authentication failed'):
@@ -97,7 +98,7 @@ class EncryptedCheckpointTests(unittest.TestCase):
         with CameraCheckpoint(target,encryption_key=self.key) as db:
             db.commit(0,self.payload,self.ack)
         digest=CameraCheckpoint._digest(generation,payload,ack,version)
-        with sqlite3.connect(target) as db:
+        with contextlib.closing(sqlite3.connect(target)) as db, db:
             db.execute('UPDATE camera_state SET payload=?,digest=?',(payload,digest))
         with CameraCheckpoint(target,read_only=True,encryption_key=self.key) as db:
             with self.assertRaisesRegex(ValueError,'authentication failed'):

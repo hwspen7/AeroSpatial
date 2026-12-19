@@ -1,4 +1,5 @@
 """Descriptor and geometric falsification of read-only map relocalization."""
+import contextlib
 import json
 from pathlib import Path
 import subprocess
@@ -122,7 +123,7 @@ class RelocalizationTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError,'reference capacity'):
                     m.relocalize_features(10,self.xyz,self.desc,calibration='survey-v1')
             def another_writer(*args):
-                with sqlite3.connect(self.path) as second:
+                with contextlib.closing(sqlite3.connect(self.path)) as second, second:
                     second.execute('UPDATE metric_points SET hits=hits+1')
                 return _register(*args)
             with patch('aerospatial_tools.metric_slam._register',another_writer):

@@ -1,4 +1,5 @@
 """Strict preview, drift rejection and atomic publication regressions."""
+import contextlib
 import json
 from pathlib import Path
 import sqlite3
@@ -182,7 +183,7 @@ class SubmapRefreshTests(unittest.TestCase):
     def test_confirmed_snapshot_cannot_be_downgraded_and_other_session_unaffected(self):
         token=self.token()
         reviewed=self.create('reviewed',self.xyz,self.words[:96],reviewed=True)
-        with sqlite3.connect(reviewed) as db:
+        with contextlib.closing(sqlite3.connect(reviewed)) as db, db:
             db.execute('INSERT INTO confirmed_points SELECT * FROM metric_points')
             db.execute("UPDATE visual_review SET status='confirmed'")
         with SubmapCatalog(self.db) as catalog:

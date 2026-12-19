@@ -1,4 +1,5 @@
 """Crash, persistence, and numerical-equivalence qualification for host camera state."""
+import contextlib
 import io
 import json
 import os
@@ -209,7 +210,7 @@ with CameraCheckpoint(Path(sys.argv[3])) as db:
         self.assert_equal_pose(pose,baseline[2])
 
     def test_an_unrelated_sqlite_file_is_not_adopted_or_modified(self):
-        with sqlite3.connect(self.state) as unrelated:
+        with contextlib.closing(sqlite3.connect(self.state)) as unrelated, unrelated:
             unrelated.execute('CREATE TABLE other_db(important TEXT)')
             unrelated.execute("INSERT INTO other_db VALUES('preserve')")
         self.state.chmod(0o600)
@@ -340,7 +341,7 @@ with CameraCheckpoint(Path(sys.argv[3])) as db:
 
     def test_write_lock_wait_budget_released_retry_keeps_generation(self):
         self.run_worker('one.npz\n')
-        with CameraCheckpoint(self.state) as state, sqlite3.connect(self.state) as blocker:
+        with CameraCheckpoint(self.state) as state, contextlib.closing(sqlite3.connect(self.state)) as blocker, blocker:
             previous = state.load()
             blocker.execute('BEGIN IMMEDIATE')
             now, out, run = self.run_timed(state, io.StringIO('two.npz\n'))
@@ -457,7 +458,7 @@ with CameraCheckpoint(Path(sys.argv[3])) as db:
         from aerospatial_tools.camera_sessions import discover
         self.run_worker('one.npz\n')
         before=self.state.read_bytes()
-        with sqlite3.connect(self.state) as writer:
+        with contextlib.closing(sqlite3.connect(self.state)) as writer, writer:
             writer.execute('BEGIN EXCLUSIVE')
             writer.execute("UPDATE camera_state SET payload=zeroblob(length(payload))")
             journal=self.state.with_name(self.state.name+'-journal')

@@ -104,9 +104,11 @@ class SchedulerWallDeadlineTests(unittest.TestCase):
                 release.wait(8)
                 return self.file.read(size)
 
+        expected_model = self.model_path.resolve(strict=True)
+
         def fault(path, *args, **kwargs):
             file = real_open(path, *args, **kwargs)
-            if path == self.model_path and armed.is_set() and not release.is_set():
+            if armed.is_set() and not release.is_set() and path.resolve(strict=True) == expected_model:
                 return SlowRead(file)
             return file
 

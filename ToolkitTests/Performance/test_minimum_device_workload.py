@@ -1,6 +1,6 @@
 """Minimum-tier acceptance must fail closed without fresh, coherent observations."""
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import subprocess
 import struct
 import sys
@@ -61,33 +61,31 @@ class MinimumDeviceWorkloadTests(unittest.TestCase):
                 workload.PackageTelemetry(Path(root), 0)
 
     def test_kernel_counters_handle_wrap_and_reject_corruption(self):
-        with TemporaryDirectory() as root:
-            root = Path(root)
-            cpu = root/"devices/system/cpu/cpu0"
-            package = root/"class/powercap/intel-rapl:0"
-            data = {
-                cpu/"topology/physical_package_id": "0",
-                cpu/"thermal_throttle/package_throttle_count": "2",
-                package/"name": "package-0",
-                package/"energy_uj": "999",
-                package/"max_energy_range_uj": "1000",
-            }
-            for path, value in data.items():
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(value, encoding="ascii")
-            sampler = workload.PackageTelemetry(root, 0)
-            (package/"energy_uj").write_text("8", encoding="ascii")
-            count = cpu/"thermal_throttle/package_throttle_count"
-            count.write_text("3", encoding="ascii")
+        # Preserve real Linux sysfs names when testing its parser on Windows,
+        # where NTFS does not permit a colon in a directory basename.
+        root = PurePosixPath("/sys")
+        cpu = root/"devices/system/cpu/cpu0"
+        package = root/"class/powercap/intel-rapl:0"
+        count = cpu/"thermal_throttle/package_throttle_count"
+        data = {
+            cpu/"topology/physical_package_id": "0",
+            count: "2",
+            package/"name": "package-0",
+            package/"energy_uj": "999",
+            package/"max_energy_range_uj": "1000",
+        }
+        sampler = workload.PackageTelemetry(root, 0, read_text=data.__getitem__)
+        data[package/"energy_uj"] = "8"
+        data[count] = "3"
+        sampler.update()
+        self.assertEqual(sampler.total_energy, 9)
+        self.assertEqual(sampler.total_events, 1)
+        data[count] = "1"
+        with self.assertRaisesRegex(ValueError, "regressed"):
             sampler.update()
-            self.assertEqual(sampler.total_energy, 9)
-            self.assertEqual(sampler.total_events, 1)
-            count.write_text("1", encoding="ascii")
-            with self.assertRaisesRegex(ValueError, "regressed"):
-                sampler.update()
-            count.write_text("broken", encoding="ascii")
-            with self.assertRaisesRegex(ValueError, "invalid kernel counter"):
-                sampler.update()
+        data[count] = "broken"
+        with self.assertRaisesRegex(ValueError, "invalid kernel counter"):
+            sampler.update()
 
     def test_native_smbios_capacity_intake_rejects_missing_and_unknown_records(self):
         # Read the parser on all project-supported platforms including Windows;

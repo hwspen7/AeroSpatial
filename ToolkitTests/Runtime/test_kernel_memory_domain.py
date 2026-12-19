@@ -28,11 +28,15 @@ class KernelMemoryDomainTests(unittest.TestCase):
             for name,value in (('memory.max','1048576'),('memory.swap.max','0'),('memory.current','0'),
                                ('memory.oom.group','1'),('cgroup.procs',str(os.getpid()))):
                 (fake/name).write_text(value)
+            group = str(fake) if os.name != "nt" else "/" + fake.name
+            if os.name == "nt":
+                with self.assertRaises(ValueError):
+                    KernelMemoryDomain(str(fake),1 << 20)
             with self.assertRaises(HardResourceLimitUnavailable):
-                KernelMemoryDomain(str(fake),1 << 20).check()
+                KernelMemoryDomain(group,1 << 20).check()
             with self.assertRaises(HardResourceLimitUnavailable):
-                ResourceBudget(1024,hard_group_path=str(fake),hard_group_memory_bytes=1 << 20)
-            refusal=subprocess.run([sys.executable,'-m','aerospatial_tools.cgroup_budget',str(fake),'--max-mib','1'],
+                ResourceBudget(1024,hard_group_path=group,hard_group_memory_bytes=1 << 20)
+            refusal=subprocess.run([sys.executable,'-m','aerospatial_tools.cgroup_budget',group,'--max-mib','1'],
                                    capture_output=True,text=True,timeout=12)
             self.assertEqual((refusal.returncode,refusal.stdout),(2,''))
             self.assertIn('kernel memory domain',refusal.stderr)
