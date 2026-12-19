@@ -69,3 +69,38 @@ class Image:
             result.append(self.name(self.unpack('<I',n+4*i)[0]))
         self.need(len(set(result))==number,'duplicated PE SDK exports')
         return result
+
+    def imports(self):
+        result=[]
+        for index,width in ((1,20),(13,32)):
+            address,size=self.table(index)
+            if not address and not size:
+                continue
+            self.need(address>0 and width<=size<=width*4096,'invalid PE import directory')
+            offset=self.file_pos(address,size)
+            terminated=False
+            for item in range(size//width):
+                row=self.unpack('<'+'I'*(width//4),offset+item*width)
+                if not any(row):
+                    terminated=True
+                    break
+                if index==13:
+                    self.need(row[0]==1,'unsupported delayed PE import descriptor')
+                pointer=row[3] if index==1 else row[1]
+                result.append(self.name(pointer))
+            self.need(terminated,'missing PE import directory terminator')
+        return result
+
+
+def require_system_dependencies(names):
+    import re
+    values=[name.lower() for name in names]
+    Image.need(0<len(values)<=128 and len(set(values))==len(values),
+               'invalid Windows SDK dependency metadata')
+    operating_system={'advapi32.dll','bcrypt.dll','kernel32.dll','kernelbase.dll',
+                      'ntdll.dll','ole32.dll','shell32.dll','user32.dll','ws2_32.dll'}
+    for name in values:
+        Image.need(name in operating_system or
+                   re.fullmatch(r'api-ms-win-core-[a-z0-9-]+\.dll',name) is not None,
+                   f'external Windows SDK dependency: {name}')
+    return sorted(values)
