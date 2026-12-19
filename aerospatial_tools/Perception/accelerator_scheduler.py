@@ -23,7 +23,7 @@ _PROVIDERS={
 _BACKENDS=frozenset(('cpu',*_PROVIDERS))
 _MAX_MODEL_BYTES=64*1024**2
 _MAX_PROFILE_BYTES=16*1024**2
-_REAP_POLL_NS=50_000_000
+_PROCESS_WAIT_POLL_NS=50_000_000
 
 
 class _Unavailable(RuntimeError):
@@ -351,9 +351,11 @@ class ScheduledONNXRunner:
     def _run_isolated(self,image,decoded,started,gate):
         import numpy as np
         from aerospatial_tools.Perception.contained_inference_worker import (
-            ContainedWorker, WorkerCleanupPending,
+            ContainedWorker, WorkerCleanupPending, WORKER_CLEANUP_GRACE_SECONDS,
         )
         from aerospatial_tools.Perception.inference_exchange import open_result, write_input
+
+        self._remaining(started)
 
         channels,height,width=self._shape
         expected=(height,width) if channels==1 else (height,width,channels)
@@ -421,7 +423,11 @@ class ScheduledONNXRunner:
                      authority=authority)
         self._remaining(started)
         payload=json.dumps(request,separators=(',',':'),allow_nan=False).encode()
-        remaining=self._remaining(started)-min(self._deadline//10,_REAP_POLL_NS)
+        # WorkerCleanupPending retains ownership when verification itself
+        # cannot finish. For ordinary native cancellation give the reaper its
+        # own budget *within* the wall deadline, including one process poll.
+        reap_ns=int(WORKER_CLEANUP_GRACE_SECONDS*1e9)+_PROCESS_WAIT_POLL_NS
+        remaining=self._remaining(started)-min(self._deadline//5,reap_ns)
         if remaining<=0:
             raise TimeoutError('scheduled ONNX work exceeded its observed deadline')
         deadline=monotonic_ns()+remaining
