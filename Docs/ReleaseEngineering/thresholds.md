@@ -842,3 +842,10 @@ past the existing one-second mapping keyframe interval. Reuse the existing
 of 0.0000001 m. The phase process watchdog is the existing 90-second
 scene-scale watchdog. None of these software limits imply a target device
 or physical flight passed.
+
+The two map captures meet across a shared central interval. Retain at least
+one twentieth of the full acquisition frontier on each side of the split
+(round up to a whole station). The overlap then covers at least one tenth of
+the full frontier in addition to the landmark windows' halo. This guarantees
+the existing minimum 10 percent overlap check for the smaller map without
+changing the matching or independent registration gates.
