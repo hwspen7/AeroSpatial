@@ -19,6 +19,12 @@ except ImportError:
     else:
         from Studio.device_diagnostics import DeviceConsole, MARKER, read_trusted_session
 
+if __name__ == '__main__' and not __package__:
+    from diagnostic_history import DiagnosticHistory, read_clock_binding
+else:
+    from Studio.diagnostic_history import DiagnosticHistory, read_clock_binding
+
+
 TAIL_LIMIT=256*1024
 WEB_ROOT=Path(__file__).resolve().parent
 
@@ -183,7 +189,7 @@ def _committed_camera(path, checkpoint, key):
 
 
 def listen(path, *, graph_log=None, device_log=None, device_session=None,
-           checkpoint=None, checkpoint_key=None, port=8765, stale_after=3.):
+           device_history_clock=None, checkpoint=None, checkpoint_key=None, port=8765, stale_after=3.):
     if not math.isfinite(stale_after) or not .25<=stale_after<=60:
         raise ValueError('stale interval must be between .25 and 60 seconds')
     path=Path(path) if path is not None else None
@@ -193,6 +199,12 @@ def listen(path, *, graph_log=None, device_log=None, device_session=None,
     if device_session is not None and (device_log is None or device_session.absolute()==device_log.absolute()):
         raise ValueError('device enrollment requires an independent device log')
     target=DeviceConsole(trusted=device_session is not None)
+    device_history_clock=Path(device_history_clock) if device_history_clock is not None else None
+    if device_history_clock is not None and (device_log is None or
+            device_history_clock.absolute()==device_log.absolute() or
+            device_session is not None and device_history_clock.absolute()==device_session.absolute()):
+        raise ValueError('device history clock requires an independent calibration file')
+    timeline=DiagnosticHistory()
     checkpoint=Path(checkpoint) if checkpoint is not None else None
     if (checkpoint is not None and path is None or
             checkpoint_key is not None and checkpoint is None):
@@ -225,7 +237,9 @@ def listen(path, *, graph_log=None, device_log=None, device_session=None,
             elif self.path=='/api/device-diagnostics':
                 state,event,_=_latest_json_line(device_log,marker=MARKER)
                 enrollment=read_trusted_session(device_session) if device_session is not None else None
-                body=json.dumps(target.update(state,event,stale_after,enrollment=enrollment),allow_nan=False).encode()
+                public=target.update(state,event,stale_after,enrollment=enrollment)
+                timeline.observe(public,event,clock=read_clock_binding(device_history_clock))
+                body=json.dumps(dict(public,history=timeline.snapshot()),allow_nan=False).encode()
                 kind='application/json'
             elif self.path=='/api/committed-camera':
                 if self.headers.get_all('X-AeroSpatial-Studio')!=['checkpoint-review']:
@@ -263,6 +277,7 @@ def main():
     parser.add_argument('--graph-log',type=Path,help='local NDJSON snapshots from the native graph profiler')
     parser.add_argument('--device-log',type=Path,help='opt-in native target console diagnostics log')
     parser.add_argument('--device-session',type=Path,help='private owner-enrolled device session file for trusted rotation')
+    parser.add_argument('--device-history-clock',type=Path,help='private two-anchor device-to-map calibration')
     parser.add_argument('--checkpoint',type=Path,help='verify the latest reply against a private checkpoint (read-only)')
     parser.add_argument('--checkpoint-key-file',type=Path,help='private key for the selected encrypted checkpoint')
     parser.add_argument('--port',type=int,default=8765)
@@ -276,7 +291,7 @@ def main():
             from aerospatial_tools.checkpoint_crypto import read_key_file
             key=read_key_file(args.checkpoint_key_file)
         with listen(args.camera_log,graph_log=args.graph_log,device_log=args.device_log,device_session=args.device_session,
-                    checkpoint=args.checkpoint,
+                    device_history_clock=args.device_history_clock,checkpoint=args.checkpoint,
                     checkpoint_key=key,port=args.port,stale_after=args.stale_after) as server:
             print(f'http://127.0.0.1:{server.server_port}/',flush=True)
             server.serve_forever()

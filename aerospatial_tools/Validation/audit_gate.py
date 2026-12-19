@@ -38,6 +38,9 @@ _CONTRACTS = {
     ),
     "tracking-recovery": ("ToolkitTests.Mapping.test_tracking_recovery",),
     "external-host": ("ToolkitTests.ExternalHost.test_headless_installed_host",),
+    "studio-diagnostic-history": (
+        "ToolkitTests.StudioContracts.test_diagnostic_history", "Studio.history_check",
+    ),
     "studio-session-rotation": ("ToolkitTests.Integration.test_studio_live_device",),
     "focused-test-enforcement": ("ToolkitTests.Transport.test_audit_gate",),
 }
