@@ -4,7 +4,8 @@ import math
 
 import numpy as np
 
-from aerospatial_tools.visual_geometry import _camera_matrix, estimate_relative_motion
+from aerospatial_tools.visual_geometry import _camera_matrix
+from aerospatial_tools.VisualFrontend.aerial_frontend import estimate_aerial_pair
 from aerospatial_tools.visual_inertial import _transform
 from .callback_alignment import OffsetReport, OffsetTracker
 from .consumer_fusion import MAX_AGE_NS, SECOND, ConsumerFusion, ConsumerPose, Telemetry, _clock, _real, _wrap
@@ -21,6 +22,9 @@ class PassiveFrameResult:
     translation_direction: tuple | None = None
     scale_provenance: str = "telemetry-only"
     hardware_exposure_verified: bool = False
+    visual_translation_m: tuple | None = None
+    translation_error_bound_m: tuple | None = None
+    visual_quality: dict | None = None
 
 
 class PassiveCameraEngine:
@@ -31,13 +35,18 @@ class PassiveCameraEngine:
     A video receipt is never written as a hardware exposure timestamp.
     """
 
-    def __init__(self, intrinsics, fusion, mount, world_from_camera):
+    def __init__(self, intrinsics, fusion, mount, world_from_camera, *, documented_global_shutter=False):
+        if type(documented_global_shutter) is not bool:
+            raise ValueError("explicit shutter declaration required")
         if not isinstance(fusion, ConsumerFusion) or not isinstance(mount, MovingMount):
             raise ValueError("fusion and mount observation models required")
         self.intrinsics = _camera_matrix(intrinsics).copy()
         self.mount = mount
         self.fusion = fusion
         self.timing = OffsetTracker()
+        self.documented_global_shutter = documented_global_shutter
+        self._epoch = None
+        self._last_frame_pose = None
         self.enroll_visual_anchor(world_from_camera)
         self._heading = None
 
@@ -51,6 +60,8 @@ class PassiveCameraEngine:
         self.mount.reset(epoch)
         self.timing.reset()
         self._heading = self._frame = None
+        self._last_frame_pose = None
+        self._epoch = epoch
         self._anchored = False
 
     def telemetry(self, value, now_ns):
@@ -64,31 +75,44 @@ class PassiveCameraEngine:
             self._heading = (t, angle)
         return receipt
 
-    def frame(self, image, receipt_ns):
+    def frame(self, image, receipt_ns, *, readout=None, ground=None, deadline_ns=None):
         if not _clock(receipt_ns):
             raise ValueError("invalid host callback clock")
-        pose = self.fusion.snapshot(receipt_ns)
-        alignment = self.timing.estimate(receipt_ns)
-        image = np.asarray(image)
         previous = self._frame
         if previous and receipt_ns <= previous[0]:
-            return PassiveFrameResult(receipt_ns, pose, "stale", alignment)
+            return PassiveFrameResult(receipt_ns, self._last_frame_pose, "stale",
+                                      self.timing.estimate(previous[0]))
+        pose = self.fusion.snapshot(receipt_ns)
+        alignment = self.timing.estimate(receipt_ns)
+        try:
+            image = np.asarray(image)
+        except (ValueError,TypeError):
+            return PassiveFrameResult(receipt_ns,pose,"invalid",alignment)
         if (image.dtype != np.uint8 or image.ndim not in (2, 3) or
                 (image.ndim == 3 and image.shape[2] not in (3, 4))
                 or min(image.shape[:2]) < 16 or math.prod(image.shape[:2]) > 4096*2160):
             return PassiveFrameResult(receipt_ns, pose, "invalid", alignment)
-        self._frame = receipt_ns, image.copy()
+        self._frame = receipt_ns, image.copy(), readout, ground
+        self._last_frame_pose = pose
         if previous is None:
             return PassiveFrameResult(receipt_ns, pose, "initial", alignment)
-        started, before = previous
-        if receipt_ns-started > MAX_AGE_NS or before.shape != image.shape:
+        started, before, old_readout, old_ground = previous
+        epoch=self._epoch if self._epoch is not None else getattr(readout,"epoch",0)
+        relative = estimate_aerial_pair(before,image,self.intrinsics,started,receipt_ns,
+            first_epoch=getattr(old_readout,"epoch",epoch),second_epoch=getattr(readout,"epoch",epoch),
+            deadline_ns=deadline_ns,first_readout=old_readout,second_readout=readout,
+            first_ground=old_ground,second_ground=ground,documented_global_shutter=self.documented_global_shutter)
+        quality = {name:getattr(relative,name) for name in
+                   ("status","reason","candidate_tracks","inliers","inlier_fraction","occupied_cells",
+                    "tracking_fraction","median_parallax_px","median_reprojection_px","tracker",
+                    "shutter_state","shutter_residual_px","metric_reason","scale_provenance")}
+        state = dict(translation_direction=relative.translation_direction,
+                     visual_translation_m=relative.translation_m,
+                     scale_provenance=relative.scale_provenance if relative.translation_m is not None else "telemetry-only",
+                     translation_error_bound_m=relative.metric_error_bound_m,visual_quality=quality)
+        if relative.rotation is None:
             self._anchored = False
-            return PassiveFrameResult(receipt_ns, pose, "lost", alignment)
-        relative = estimate_relative_motion(before, image, self.intrinsics)
-        if relative is None:
-            self._anchored = False
-            return PassiveFrameResult(receipt_ns, pose, "lost", alignment)
-        direction = tuple(float(x) for x in relative.translation_direction)
+            return PassiveFrameResult(receipt_ns, pose, relative.status, alignment, **state)
         world_before = self._world_camera.copy()
         self._world_camera[:3,:3] = world_before[:3,:3] @ relative.rotation.T
 
@@ -105,19 +129,19 @@ class PassiveCameraEngine:
         if body_before.reason != "accepted" or body_now.reason != "accepted":
             return PassiveFrameResult(receipt_ns, pose, "mount-"+(body_before.reason
                                       if body_before.reason != "accepted" else body_now.reason),
-                                      alignment, translation_direction=direction)
+                                      alignment, **state)
         rate = _wrap(body_now.heading_rad-body_before.heading_rad)*SECOND/(receipt_ns-started)
         self.timing.push("video", receipt_ns, rate)
         alignment = self.timing.estimate(receipt_ns)
         if not self._anchored or alignment.state != "inferred":
-            return PassiveFrameResult(receipt_ns, pose, "relative-only", alignment, translation_direction=direction)
+            return PassiveFrameResult(receipt_ns, pose, "relative-only", alignment, **state)
         inferred_ns = receipt_ns-delay-alignment.offset_ns
         body = self.mount.solve(self._world_camera, inferred_ns, receipt_ns)
         if body.reason != "accepted":
-            return PassiveFrameResult(receipt_ns, pose, "mount-"+body.reason, alignment,
-                                      translation_direction=direction)
+            return PassiveFrameResult(receipt_ns, pose, "mount-"+body.reason, alignment, **state)
         # Projection of timing error into heading uses the measured motion.
         uncertainty = math.hypot(body.sigma_rad, rate*alignment.sigma_ns/SECOND, rate*heading_delay_sigma)
         result = self.fusion.observe_visual_heading(body.heading_rad, uncertainty, inferred_ns, receipt_ns)
+        self._last_frame_pose=result.pose
         return PassiveFrameResult(receipt_ns, result.pose, result.reason, alignment,
-                                  result.pose.heading_rad if result.used else None, direction)
+                                  result.pose.heading_rad if result.used else None, **state)

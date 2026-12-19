@@ -77,3 +77,33 @@ class AerialFrontendTests(unittest.TestCase):
         oversized=np.empty((2161,4096),dtype=np.uint8)
         self.assertEqual(estimate_aerial_pair(oversized,oversized,k,*norm).status,"resource-limit")
         self.assertEqual(estimate_aerial_pair(a,b[:-1],k,*norm).status,"disconnected")
+
+    def test_passive_path_exports_observability_with_calibrated_ground_only(self):
+        from aerospatial_tools.Observation.consumer_camera import PassiveCameraEngine
+        from aerospatial_tools.Observation.consumer_fusion import ConsumerFusion
+        from aerospatial_tools.Observation.ground_scale import GroundHeight
+        from aerospatial_tools.Observation.moving_mount import MovingMount
+        from aerospatial_tools.VisualFrontend.aerial_frontend import GroundConstraint
+
+        a,b,k,R,t=fixture(planar=True)
+        t0,t1=1_000_000_000,1_050_000_000
+        first=np.diag([1.,-1.,-1.]);second=first@R.T
+        delta=-second@t
+        datum="fixture-certified-horizontal-plane"
+        g0=GroundConstraint(GroundHeight(5.,.01,1.,datum,plane_certified=True),first,.0002,t0)
+        g1=GroundConstraint(GroundHeight(5.+delta[2],.01,1.05,datum,plane_certified=True),second,.0002,t1)
+        mount=MovingMount(epoch=1,body_from_mount=np.eye(4),mount_from_camera=np.eye(4),fixed=True)
+        no_exposure=PassiveCameraEngine(k, ConsumerFusion(t0,epoch=1),mount,np.eye(4))
+        no_exposure.frame(a,t0,ground=g0)
+        result=no_exposure.frame(b,t1,ground=g1)
+        self.assertIsNone(result.visual_translation_m)
+        self.assertEqual(result.visual_quality["metric_reason"],"uncharacterized-shutter")
+        configured=PassiveCameraEngine(k, ConsumerFusion(t0,epoch=1),mount,np.eye(4),documented_global_shutter=True)
+        configured.frame(a,t0,ground=g0)
+        result=configured.frame(b,t1,ground=g1)
+        self.assertEqual(result.scale_provenance,"surveyed-ground-height")
+        self.assertFalse(result.hardware_exposure_verified)
+        self.assertAlmostEqual(result.visual_translation_m[2],delta[2],places=10)
+        self.assertLessEqual(np.linalg.norm(np.asarray(result.visual_translation_m)-delta),.15)
+        self.assertGreaterEqual(result.visual_quality["inliers"],25)
+        self.assertEqual(configured.frame(b,t1,ground=g1).visual,"stale")
