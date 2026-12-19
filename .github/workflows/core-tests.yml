@@ -366,7 +366,8 @@ jobs:
         with:
           python-version: '3.11'
       - name: Install locked workload dependencies
-        run: python -m pip install --require-hashes --only-binary=:all: -r Scripts/Dependencies/runtime.lock
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r Scripts/Dependencies/runtime.lock
       - name: Qualify the minimum desktop workload on a dedicated runner
         timeout-minutes: 3
         shell: bash
