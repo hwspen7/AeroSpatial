@@ -179,6 +179,9 @@ int main(int argc, char **argv) {
              "oversized request crossed IPC boundary");
     require(occurrences(call(session, AERO_VISUAL_MAP, NULL, 0, AERO_VISUAL_OK, 10000),
                         "\"time\":") == COUNT, "refused input modified durable frontier");
+    char journal[4100];
+    require(snprintf(journal, sizeof(journal), "%s-wal", database) < (int)sizeof(journal) &&
+            access(journal, R_OK) == 0, "active depth store is missing its durable write-ahead journal");
     aero_visual_close(session);
 
     require(aero_visual_open(&session, package, database) == AERO_VISUAL_OK, "cannot relaunch package worker");

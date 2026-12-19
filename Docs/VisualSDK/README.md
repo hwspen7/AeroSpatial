@@ -30,7 +30,10 @@ An inertial session needs a new independent initialization after worker
 loss; prior data persists and reopens for inspection without silently resuming an
 uninitialized live estimator. Database paths are trusted
 local application paths and are not used for interprocess framing. One
-writer is permitted per database.
+writer is permitted per database. The depth route acknowledges commits
+after SQLite's FULL write-ahead synchronization. Preserve its SQLite
+companion files for crash recovery and use the map request to export a
+live logical snapshot instead of copying the open file.
 
 ## C protocol
 

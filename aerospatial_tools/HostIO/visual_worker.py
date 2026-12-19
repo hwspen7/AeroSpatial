@@ -158,7 +158,7 @@ class VisualSession:
             self.count = len(snapshot["trajectory"])
             self.reopened = bool(self.count)
         else:
-            self.map = MetricMap(self.database, rig, max_frames=frames, max_points=points)
+            self.map = MetricMap(self.database, rig, max_frames=frames, max_points=points, durable_wal=True)
             self.count, self.last_stamp = self.map.db.execute(
                 "SELECT count(*),max(time_ns) FROM metric_poses").fetchone()
         self.mode, self.intrinsics, self.rig, self.max_frames = mode, k, rig, frames

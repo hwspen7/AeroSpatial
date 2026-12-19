@@ -93,8 +93,8 @@ def _deadline_stamp(deadline_ns):
 class MetricMap:
     def __init__(self, path, calibration, *, tolerance_m=.08, max_points=20000, max_frames=2000,
                  loop_interval=0, max_rss_bytes=None, rss_scope='process',
-                 resource_budget=None, resource_workspace_bytes=None):
-        if (not isinstance(calibration, str) or not 1 <= len(calibration) <= 128 or
+                 resource_budget=None, resource_workspace_bytes=None, durable_wal=False):
+        if (type(durable_wal) is not bool or not isinstance(calibration, str) or not 1 <= len(calibration) <= 128 or
                 type(max_points) is not int or not 4 <= max_points <= 100000 or
                 type(max_frames) is not int or not 1 <= max_frames <= 10000 or
                 type(loop_interval) is not int or not 0 <= loop_interval <= 1000 or
@@ -125,6 +125,14 @@ class MetricMap:
         self.max_points, self.max_frames = max_points, max_frames
         self.db = sqlite3.connect(path)
         try:
+            if durable_wal:
+                # Same ordered WAL and FULL acknowledgement as the durable
+                # pose writer. The caller owns all SQLite companion files.
+                if self.db.execute("PRAGMA journal_mode=WAL").fetchone() != ("wal",):
+                    raise sqlite3.OperationalError("metric map durable journal unavailable")
+                self.db.execute("PRAGMA synchronous=FULL")
+                if self.db.execute("PRAGMA synchronous").fetchone() != (2,):
+                    raise sqlite3.OperationalError("metric map full synchronization unavailable")
             with self.db:
                 self.db.execute('CREATE TABLE IF NOT EXISTS metric_info(id INTEGER PRIMARY KEY, calibration TEXT)')
                 self.db.execute('INSERT OR IGNORE INTO metric_info VALUES(1,?)', (calibration,))
