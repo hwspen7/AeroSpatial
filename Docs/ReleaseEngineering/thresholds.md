@@ -814,3 +814,31 @@ declination variances add when independent; delayed headings also retain
 process and declared turn-rate timing variance. Synthetic inputs invert
 these physical relationships at exactly known sample times rather than
 fitting thresholds to estimator output.
+
+### Durable long-route map phases
+
+Reuse the 3.2 km analytic route and the published EuRoC Medium left-camera
+frontier (1,710 measurements). Record every original capture epoch; no
+subsampling of the measured poses is admissible. Form one landmark station
+per ten exposures on the published 20 Hz sequence (half a second), and one
+per two adjacent 20 m analytic knots. Each station contributes 32 labeled
+3D points, eight times the four-point registration minimum. Keep the
+previous and next stations visible along with the current station so the
+window shares stable observations without carrying the complete map.
+At most 171 stations times 32 points fit the existing 8,192-point merge
+frontier. The two simultaneous catalog source sessions and retained merge
+history stay under the existing 16,384-point storage bound. Fix the
+catalog cell at the existing maximum supported 100 m for the 3.2 km
+analytic route; each 200 m square remains within the existing 64-cell cap.
+Use the existing 3 m default for the published indoor motion.
+
+Measure each phase in a separate fresh process using the kernel process
+RSS high-water (peak working set on Windows). Apply the existing scene
+scale limit of 512 MiB to each incremental, merge, and reopen phase.
+Reuse the existing minimum-device 150 ms pose-commit latency limit as the
+incremental commit p99; no individual transaction or reopening may stall
+past the existing one-second mapping keyframe interval. Reuse the existing
+10-second merge allowance and scene-scale known-geometry absolute tolerance
+of 0.0000001 m. The phase process watchdog is the existing 90-second
+scene-scale watchdog. None of these software limits imply a target device
+or physical flight passed.
