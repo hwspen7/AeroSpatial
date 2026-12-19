@@ -44,3 +44,17 @@ class RegionalTests(unittest.TestCase):
         policy = DeploymentPolicy({"site": {("collect", "camera")}}, blocked)
         with self.assertRaises(PermissionError):
             policy.require("site", "collect", "camera")
+
+    def test_allowed_session_export_publishes_after_decision(self):
+        events = []
+        policy = DeploymentPolicy({"office": {("export", "session")}}, events.append)
+        fixture = Path(__file__).resolve().parents[2]/"Fixtures/session.jsonl"
+        with TemporaryDirectory() as work:
+            destination = Path(work)/"approved.jsonl"
+            count = redact_session(fixture, destination, policy=policy, region="office")
+            self.assertGreater(count, 0)
+            self.assertEqual(len(destination.read_text().splitlines()), count)
+            with self.assertRaises(PermissionError):
+                redact_session(fixture, Path(work)/"unmanaged.jsonl", region="office")
+        self.assertEqual([(event["allowed"], event["region"]) for event in events],
+                         [(True, "office")])
