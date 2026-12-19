@@ -153,3 +153,115 @@
 [dji]: https://github.com/hwspen7/AeroSpatial/actions/runs/50403937287/job/155513172521
 [assets]: https://github.com/hwspen7/AeroSpatial/actions/runs/50403937313
 [publish]: https://github.com/hwspen7/AeroSpatial/actions/runs/50403169663/job/155510902219
+
+## 最终复审
+
+本次代码验收来源固定为 [e0882bb](https://github.com/hwspen7/AeroSpatial/commit/e0882bb191cb6997482fa6042c66e5cc37d4f11d)。
+[验收命令与输出](../../status.md#exact-developer-tooling-and-repository-audit-receipts)：
+Foundation 17/17，iPhone 模拟器 23/23，Linux、macOS、Windows 严格
+Python 各 664/664、零跳过，原始 56 条中 44 条为 1、12 条为 0。
+
+### 十六个维度
+
+| 维度 | 状态 1 | 状态 0 | 未关闭的原条目 |
+| --- | ---: | ---: | --- |
+| 建图 | 4 | 0 | — |
+| 设备无关性 | 2 | 0 | — |
+| SDK 与可嵌入性 | 2 | 1 | 分发语言契约矩阵 |
+| 平台与兼容 | 3 | 0 | — |
+| 发布与分发 | 1 | 2 | 公开发布权限、发行签名与信任根 |
+| 许可证与第三方依赖 | 3 | 0 | — |
+| 时间对齐 | 5 | 0 | — |
+| 位姿融合与轨迹 | 3 | 0 | — |
+| 资源与性能 | 2 | 2 | 严格 NPU 分配、低端性能能力表 |
+| 可靠性与数据安全 | 1 | 1 | 真实断电恢复 |
+| 隐私与民用合规 | 4 | 0 | — |
+| Studio | 4 | 0 | — |
+| 真实环境验证 | 1 | 6 | 真实视频与遥测重连、独立现场轨迹、真实加速与显存压力、真实手机持久运行、真实耳机姿态与恢复、被动固定摄像头 |
+| 测试质量 | 2 | 0 | — |
+| 文档与开发者体验 | 5 | 0 | — |
+| 代码质量与可维护性 | 2 | 0 | — |
+
+### 原条目逐项复核
+
+| 缺口名称 | 0 或 1 | 证据 |
+| --- | :---: | --- |
+| 合并来源刷新隔离 | 1 | 原合并回归与重开证据，来源退役后刷新拒绝，独立地图可查。 |
+| 通用时钟域 | 1 | host-clock-domains 4/4；四独立域可对齐，旧 ABI 兼容。 |
+| 第三方宿主样例 | 1 | external-host 安装态运行；两个地图、三次故障拒绝、五次释放。 |
+| macOS 部署下限 | 1 | 获批准的范围为 Apple silicon 27.0 起；27.0.1 实机托管环境加载两代包。精确 SDK 日志验证两个 Mach-O 均为 minos 27.0。 |
+| 公开发布权限 | 0 | 两标签匿名 404；维护者写入授权未获。 |
+| 再分发缺少项目许可 | 1 | sdk-license-notice 六份原版 MIT 字节和 SHA-256 匹配。 |
+| 重连时钟世代 | 1 | 原生 temporal join 接受新世代、拒绝旧包；专用夹具 100 次。 |
+| 实时曝光来源 | 1 | 增量相机 12/12；实时输入证明必需，回放明确标记。 |
+| 惯性时间证明 | 1 | imu-clock-contract；错误校准、域、不确定度在提交前拒绝。 |
+| 同源采样时间域不一致 | 1 | CompactHeadTests 2/2；两编码时域、纳秒和品质一致。 |
+| 公开真值冷启动 | 1 | sequence-truth 独立 TUM-VIE 429/429；失跟负控及三组误差达标。 |
+| 传感器组合契约 | 1 | sensor-mode-matrix 8/8；六组合、无尺度结果无米单位。 |
+| 失跟与在线恢复 | 1 | tracking-recovery 8/8；拒绝失跟发布、复获、拒绝损坏证明及重开。 |
+| 地图提交后回滚 | 1 | 原合并回归 13/13；重开恢复原摘要及来源，拒绝陈旧和依赖冲突。 |
+| 场景规模基线 | 1 | large-map；16 会话、16,384 路标，录制测试峰值 RSS 96,817,152 B。 |
+| 跨标定地图互操作 | 1 | cross-rig-map 5/5；留出点最大 4 mm，门槛 20 mm。 |
+| 便携核心的设备模块 | 1 | core-only-package；独立 Swift 宿主仅核心可链接。 |
+| 分发语言契约矩阵 | 0 | 本地工件矩阵通过；两公开标签 404，公开矩阵未启动。 |
+| 跨进程统一硬预算 | 1 | multi-process-quotas Linux/Windows 权威上限；macOS 无权威严格拒绝。 |
+| 严格 NPU 分配 | 0 | 驱动权威未取得；无权威调用退出 2。 |
+| 低端性能能力表 | 0 | 当前固定夹具三轮各 120/120 按时，p99 27.074、27.048、22.887 ms；原门槛 150 ms。i3 真机功耗及热节流凭据待采。 |
+| 真实断电恢复 | 0 | 缺受控电源、独立记录和见证；进程终止不是断电。 |
+| 应用会话保留 | 1 | app-retention；确认删除前验证备份，压力、活跃会话、重启负控。 |
+| 未识别字段的分享 | 1 | safe-export-schema；Swift/Python 未知字段拒绝，原数据不变。 |
+| 宿主隐私授权与密钥 | 1 | host-data-policy；拒绝未授权读写、分享、备份，核验密钥轮换和恢复。 |
+| 视频治理文档冲突 | 1 | governance-inventory；实际采集/日志/写盘/分享与授权映射。 |
+| Studio 的宿主诊断 | 1 | studio-external-source；真实 Chromium 双源隔离和故障恢复。 |
+| Windows 干净机依赖 | 1 | clean-windows-loader；Windows Server Core build 26100 两代 ABI，无开发工具/VC 再发行运行库。 |
+| 发行签名与信任根 | 0 | 已验证缺签拒绝；发布者未提供两代明确签名的分发包。 |
+| 安装升级与回退 | 1 | clean-install-upgrade-rollback；三平台迁移、损坏拒绝、回退和用户文件保留。 |
+| 真实视频与遥测重连 | 0 | 缺签名静置实拍及三次真实重连。 |
+| 独立现场轨迹 | 0 | 缺目标硬件与独立光学/RTK 的同步轨迹和留出点。 |
+| 真实加速与显存压力 | 0 | 缺 NVIDIA 与 Apple 真机归属、电热和权威显存压力记录。 |
+| 真实手机持久运行 | 0 | iPhone 模拟器与真机分开，缺真机连续采集和恢复包。 |
+| 聚焦套件空绿 | 1 | 指定数量门禁 9/9；缺 SDK、缺依赖、空套件均非零退出。 |
+| 快速开始依赖错误 | 1 | Linux 无依赖演示 64 条、锁定环境 Python 664/664；macOS POSIX 与 Windows PowerShell 文档入口复跑通过。 |
+| Windows 检查脚本临时文件 | 1 | Windows 两次并发、两个独立临时目录；预存哨兵 SHA-256 保持。 |
+| 依赖与资产来源清单 | 1 | software-and-data-manifest 39 组件、13 仓库资产、5 外部输入；三平台两代包核验。 |
+| Python 包导入身份 | 1 | Linux、macOS、Windows 各 1/1；离线 wheel 内新旧导入路径指向同一类型和异常。 |
+| 有界乱序策略 | 1 | temporal-reordering；窗内重排、窗外丢弃、重复独立计数。 |
+| 共享库导出边界 | 1 | sdk-export-allowlist；旧 136、新 142 导出均匹配，旧客户端可调用两代。 |
+| 临时目录之前的推理时限 | 1 | scheduler-wall-deadline；父进程准备、子进程停止、清理、回收及配额保持验证。 |
+| 区域法规责任边界 | 1 | regional-policy；两套宿主政策、未知地区拒绝和可审计拒绝。 |
+| Studio 诊断历史 | 1 | studio-diagnostic-history；实浏览器时间线和过期、乱序、恢复。 |
+| Studio 连续会话冻结 | 1 | studio-session-rotation；第 515 个新会话接纳，旧重放拒绝。 |
+| 宿主坐标与 Studio 导入 | 1 | studio-host-coordinate-import；外部变换按真值、九类负控。 |
+| 架构支持合同 | 1 | supported-targets；3 目标、6 归档，未声明架构拒绝。 |
+| 真实耳机姿态与恢复 | 0 | 缺配对 AirPods、独立角度仪、断开恢复及盲听。 |
+| 被动固定摄像头 | 0 | 缺固定无动力采集和独立角度见证。 |
+| 真实网络运行 | 1 | external-network：两个隔离非回环网络栈，原始录制 8/8，旧包拒绝 2，超时 6，未把回放标实时；物理独立时钟未测。 |
+| 性能烟测无门槛 | 1 | benchmark-regression；5 轮×4 负载，原生独立基线、绝对/相对与减速负控。 |
+| 开发安装路径失效 | 1 | 三个系统的干净虚拟环境均可从仓库外运行两个 CLI 的帮助。 |
+| Windows 检查入口不完整 | 1 | 公开 PowerShell 命令 C++ 44/44、Python 664/664 且零跳过；缺共享 SDK 或 NumPy 均非零退出。 |
+| 发行工具 Python 下限 | 1 | documented-python-support；CPython 3.10 实档归档、3.11 平台通道、3.9 退出 2。 |
+| 构建依赖可复现性 | 1 | 三个系统的 hash-only 清单安装、构建和已解析组件凭据通过；写权限工作流 Action 以提交摘要固定。 |
+| 相机服务职责集中 | 1 | 原命令 44/44、零跳过；覆盖协议分派、状态迁移、原子提交、损坏和超时回滚。 |
+
+### 复审新增发现
+
+| 缺口名称 | 0 或 1 | 证据 |
+| --- | :---: | --- |
+| 专项运行器未进入出处清单 | 1 | 旧候选报 `workflow input declarations differ`；按可执行配置重新生成锁定来源清单，精确 SDK 验证及全量回归通过。 |
+| 网络试验未接通独立链路 | 1 | 初次 20 次全部超时；保留两套独立栈和真实虚拟链路，修正观察者本地中继路由，同一固定记录通过缺包、延时、断连、损坏和过期测试。 |
+| 测试脚本超出目录容量 | 1 | 托管曾报告 13 个文件超出 12；移到 Networking，清洁检出的布局和名称门禁通过。 |
+| Windows 测试读连接阻止清理 | 1 | 两次 WinError 32 源于测试用 SQLite 读连接未关闭；显式关闭，保留原断言，Windows 664/664 全过。 |
+| 同步写盘阻塞测量流水线 | 1 | 逐帧同步、独立运行器加块盘、及独立有界提交三条路径均保留过失败证据；使用顺序 FULL WAL 提交和提交后确认，不改时间门槛。[本次原命令三轮全部通过](https://github.com/hwspen7/AeroSpatial/actions/runs/50440420417/job/155635101610)。物理 i3 结果归入原清单。 |
+
+### 我需要手动做的事
+
+- **GitHub SDK 发布**：在仓库 Actions → **SDK release assets**，选择已验收开发分支并开启 `sign_bundles`。将同一次运行产生的归档、清单和对应 Sigstore 签名附件分别添加到两个经批准的公开预发行；不要混用未签名工件。公开后运行 `python Scripts/Distribution/resume-sdk-public-matrix.py target-support-receipt.json`。
+- **低端参考机**：用 Linux Intel Core i3-12100 实机接规定块设备，固定原始 EuRoC 归档，运行 `audit-gate minimum-device-workload --native --recorded-archive V1_01_easy.zip`，保留原始电热数据和三轮记录。
+- **严格 NPU**：把支持可独立查询硬限额的 QNN 设备接入并授权驱动计量，运行 `python -m aerospatial_tools.npu_memory_authority --maximum-bytes 67108864`。
+- **真实断电**：连接可丢弃测试盘、独立提交记录仪和受控电源，按 `Docs/DeviceAcceptance/power-loss-restart.md` 采集，运行 `audit-gate power-loss-restart --report report.json --instrument instrument.json --commit "$REV" --review witness-review.json --trust-store trusted-witnesses.json`。
+- **视频重连**：接静置的受支持相机与被动遥测链路；按对应手册录制三次中断后运行 `aerospatial-device-kit gate video-reconnect --input "$STAGE" --trust-store "$TRUST"`。
+- **独立轨迹**：接目标传感器和独立光学测量或 RTK 仪器，采集同步真值与留出点；运行 `aerospatial-device-kit gate field-track --input "$STAGE" --trust-store "$TRUST"`。
+- **真实加速**：连接 NVIDIA 物理 GPU 和 Apple Silicon 宿主，采集 CPU/加速、电热及授权显存限额记录；运行 `aerospatial-device-kit gate accelerator --input "$STAGE" --trust-store "$TRUST"`。
+- **iPhone 续航**：连接已签名的实体 iPhone 和独立时钟，按手册采集连续运行、空间拒绝、后台及重启；运行 `aerospatial-device-kit gate iphone-endurance --input "$STAGE" --trust-store "$TRUST"`。
+- **AirPods**：配对 AirPods 并接独立角度仪，记录断开重连和盲听；运行 `aerospatial-device-kit gate airpods --input "$STAGE" --trust-store "$TRUST"`。
+- **被动固定相机**：接不带动力输出的静置相机及独立角度仪；运行 `aerospatial-device-kit gate passive-camera --input "$STAGE" --trust-store "$TRUST"`。
