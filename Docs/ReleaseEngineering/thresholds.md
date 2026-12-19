@@ -870,8 +870,8 @@ A covariance is seven by seven, ordered by the passive estimator state;
 the numerical symmetry allowance is twice that dimension times binary64
 epsilon relative to matrix scale. Its normalized symmetric form must be
 positive definite. Reuse the metric loop store limits of 1,000 frames and
-20,000 landmarks. Allow 1,024 encoded bytes per map entry and 4,096 for the
-header: a 64-code-point identifier uses at most 768 bytes under JSON ASCII
+20,000 landmarks. Allow 2,048 encoded bytes per map entry and 4,096 for the
+header: a 128-code-point landmark identifier uses at most 1,536 bytes under JSON ASCII
 escaping; six binary64 values need fewer than 150 bytes, leaving room
 for delimiters. The header includes two 128-code-point identities. The
 reader and writer apply the same resulting upper bound. A canonical
