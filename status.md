@@ -858,3 +858,25 @@ Linux system-floor run, parsing only recognized dependency arrays, and
 rebuilding the workflow source snapshot from the resolved index. The
 parsed-input focused suite ran 7/7 on CPython 3.10.22 and again on 3.12.
 No extraction checks were relaxed.
+
+### Native packaging diagnosis
+
+In [SDK asset run 50416533376](https://github.com/hwspen7/AeroSpatial/actions/runs/50416533376),
+Linux passed both archive builds, named export and lifecycle gates, and the
+CPython 3.10.12 floor. The macOS receipt passed the native exports and C,
+Swift, Python and old-header loads on 27.0.1. The lifecycle gate then
+returned `wrong independent runtime or data changed`, because its root
+compared an aliased `/var` path against the returned canonical
+`/private/var` library path. Using both exact Linux release archives with
+a symlinked temporary parent reproduced exit 1. Canonicalizing the
+lifecycle test sandbox preserved all containment checks and returned exit 0,
+`passed=true`, `removed_generations=2`, and unchanged external data
+SHA-256 `e1f990806c196a806f8c9ab70ba760cda9d0491e572b5f2ee249adfdbfe46dce`.
+
+[Windows job 155556851724](https://github.com/hwspen7/AeroSpatial/actions/runs/50416825217/job/155556851724)
+built the first real DLL and rejected the provenance spelling
+`KERNEL32.dll`. The PE loader resolves DLL names without case sensitivity;
+the provenance reader now normalizes only Windows inputs, retains the
+closed dependency rules, and rejects ambiguous or duplicate identities.
+The focused mixed-case test reproduced the exact failure before the fix
+and passed with all eight surrounding focused tests after it.
