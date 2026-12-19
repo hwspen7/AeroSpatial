@@ -1,0 +1,914 @@
+{
+  "build_and_test_tools": [
+    "PyYAML",
+    "checkout",
+    "chromium",
+    "clang",
+    "cuda-bindings",
+    "nvidia-cuda-runtime-cu12",
+    "onnx",
+    "playwright",
+    "setup-python",
+    "setuptools",
+    "swift",
+    "upload-artifact",
+    "wheel"
+  ],
+  "components": {
+    "DJI-SDK-iOS": {
+      "distribution": "separate-install",
+      "license": "Vendor authorization not established for distribution of a built app embedding Mobile SDK",
+      "license_source": "https://developer.dji.com/mobile-sdk/",
+      "license_status": "not-established",
+      "source": "Podfile",
+      "version": "4.16.2"
+    },
+    "PyYAML": {
+      "distribution": "separate-install",
+      "license": "Not independently established for resolved distribution",
+      "license_source": "https://pypi.org/project/PyYAML/",
+      "license_status": "not-established",
+      "source": "https://pypi.org/project/PyYAML/",
+      "version": "operator supplied for EuRoC script; not pinned"
+    },
+    "aerospatial": {
+      "distribution": "sdk-bundled",
+      "license": "MIT",
+      "license_source": "LICENSE",
+      "license_status": "source-notice",
+      "source": "Kernel/CMakeLists.txt",
+      "version": "exact CMake project and source revision encoded in each generation archive"
+    },
+    "checkout": {
+      "distribution": "build-only",
+      "license": "Not independently established for resolved distribution",
+      "license_source": "https://github.com/actions/checkout/tree/v4",
+      "license_status": "not-established",
+      "source": "https://github.com/actions/checkout/tree/v4",
+      "version": "v4"
+    },
+    "chromium": {
+      "distribution": "build-only",
+      "license": "Not independently established for resolved distribution",
+      "license_source": "https://www.chromium.org/",
+      "license_status": "not-established",
+      "source": "https://www.chromium.org/",
+      "version": "runner-resolved; not pinned"
+    },
+    "clang": {
+      "distribution": "build-only",
+      "license": "Not independently established for resolved distribution",
+      "license_source": "https://clang.llvm.org/",
+      "license_status": "not-established",
+      "source": "https://clang.llvm.org/",
+      "version": "Hosted fuzz compiler; runner-resolved"
+    },
+    "cmake": {
+      "distribution": "build-only",
+      "license": "BSD-3-Clause",
+      "license_source": "https://gitlab.kitware.com/cmake/cmake/-/blob/master/Copyright.txt",
+      "license_status": "source-notice",
+      "source": "https://cmake.org/",
+      "version": "minimum from Kernel/CMakeLists.txt; exact runner version observed in build"
+    },
+    "cocoapods": {
+      "distribution": "build-only",
+      "license": "Not independently established for resolved distribution",
+      "license_source": "https://cocoapods.org/",
+      "license_status": "not-established",
+      "source": "https://cocoapods.org/",
+      "version": "runner-resolved; not pinned"
+    },
+    "cryptography": {
+      "distribution": "separate-install",
+      "license": "Not independently established for resolved distribution",
+      "license_source": "https://pypi.org/project/cryptography/",
+      "license_status": "not-established",
+      "source": "https://pypi.org/project/cryptography/",
+      "version": ">=41"
+    },
+    "cuda-bindings": {
+      "distribution": "separate-install",
+      "license": "Not independently established for resolved distribution",
+      "license_source": "https://pypi.org/project/cuda-bindings/",
+      "license_status": "not-established",
+      "source": "https://pypi.org/project/cuda-bindings/",
+      "version": ">=12.9,<13"
+    },
+    "cuda-drive": {
+      "distribution": "separate-install",
+      "license": "NVIDIA vendor terms; no driver bundled",
+      "license_source": "https://docs.nvidia.com/cuda/eula/",
+      "license_status": "vendor-terms",
+      "source": "https://developer.nvidia.com/cuda-toolkit",
+      "version": "Host NVIDIA CUDA driver/binary toolkit; simulated CI is separate"
+    },
+    "darwin-runtime": {
+      "distribution": "platform-supplied",
+      "license": "Apple system terms; system dylibs not shipped",
+      "license_source": "https://www.apple.com/legal/sla/",
+      "license_status": "vendor-terms",
+      "source": "https://developer.apple.com/macos/",
+      "version": "macOS 27.0+ libSystem and libc++"
+    },
+    "gcc": {
+      "distribution": "build-only",
+      "license": "Not independently established for resolved distribution",
+      "license_source": "https://gcc.gnu.org/releases.html",
+      "license_status": "not-established",
+      "source": "https://gcc.gnu.org/releases.html",
+      "version": "GCC 11 lane; compiler patch recorded by CMake"
+    },
+    "gcc-loader-runtime": {
+      "distribution": "platform-supplied",
+      "license": "GCC Runtime Library terms; exact system package terms from host",
+      "license_source": "https://gcc.gnu.org/onlinedocs/libstdc++/manual/license.html",
+      "license_status": "source-notice",
+      "source": "https://gcc.gnu.org/",
+      "version": "libgcc_s.so.1 supplied by operating system"
+    },
+    "gcc-static-cxx": {
+      "distribution": "sdk-bundled",
+      "license": "GPL-3.0-or-later with GCC Runtime Library Exception 3.1",
+      "license_source": "Docs/Legal/GCC_RUNTIME_EXCEPTION.txt",
+      "license_status": "source-notice",
+      "source": ".github/workflows/sdk-release-assets.yml",
+      "version": "GCC 11 libstdc++.a selected by release linker"
+    },
+    "glibc": {
+      "distribution": "platform-supplied",
+      "license": "GNU C Library distribution license documents",
+      "license_source": "https://sourceware.org/git/?p=glibc.git;a=tree",
+      "license_status": "source-notice",
+      "source": "https://www.gnu.org/software/libc/",
+      "version": "ABI floor 2.35; supplied by host distribution"
+    },
+    "ios-frameworks": {
+      "distribution": "platform-supplied",
+      "license": "Apple system terms; system frameworks not shipped",
+      "license_source": "https://www.apple.com/legal/sla/",
+      "license_status": "vendor-terms",
+      "source": "project.yml",
+      "version": "iOS 17.0 deployment target; installed iOS SDK version determined by Xcode"
+    },
+    "msvc": {
+      "distribution": "build-only",
+      "license": "Microsoft Visual Studio License Terms",
+      "license_source": "https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files/",
+      "license_status": "vendor-terms",
+      "source": "https://visualstudio.microsoft.com/downloads/",
+      "version": "MSVC compiler version recorded by CMake; GitHub runner-selected"
+    },
+    "numba": {
+      "distribution": "separate-install",
+      "license": "Not independently established for resolved distribution",
+      "license_source": "https://pypi.org/project/numba/",
+      "license_status": "not-established",
+      "source": "https://pypi.org/project/numba/",
+      "version": ">=0.60"
+    },
+    "numba-cuda": {
+      "distribution": "separate-install",
+      "license": "Not independently established for resolved distribution",
+      "license_source": "https://pypi.org/project/numba-cuda/",
+      "license_status": "not-established",
+      "source": "https://pypi.org/project/numba-cuda/",
+      "version": ">=0.4"
+    },
+    "numpy": {
+      "distribution": "separate-install",
+      "license": "Not independently established for resolved distribution",
+      "license_source": "https://pypi.org/project/numpy/",
+      "license_status": "not-established",
+      "source": "https://pypi.org/project/numpy/",
+      "version": ">=1.24"
+    },
+    "nvidia-cuda-runtime-cu12": {
+      "distribution": "separate-install",
+      "license": "Not independently established for resolved distribution",
+      "license_source": "https://pypi.org/project/nvidia-cuda-runtime-cu12/",
+      "license_status": "not-established",
+      "source": "https://pypi.org/project/nvidia-cuda-runtime-cu12/",
+      "version": ">=12.9"
+    },
+    "onnx": {
+      "distribution": "separate-install",
+      "license": "Not independently established for resolved distribution",
+      "license_source": "https://pypi.org/project/onnx/",
+      "license_status": "not-established",
+      "source": "https://pypi.org/project/onnx/",
+      "version": "not pinned in CI"
+    },
+    "onnxruntime": {
+      "distribution": "separate-install",
+      "license": "Not independently established for resolved distribution",
+      "license_source": "https://pypi.org/project/onnxruntime/",
+      "license_status": "not-established",
+      "source": "https://pypi.org/project/onnxruntime/",
+      "version": "not pinned in CI"
+    },
+    "opencv-python-headless": {
+      "distribution": "separate-install",
+      "license": "Not independently established for resolved distribution",
+      "license_source": "https://pypi.org/project/opencv-python-headless/",
+      "license_status": "not-established",
+      "source": "https://pypi.org/project/opencv-python-headless/",
+      "version": ">=4.6"
+    },
+    "playwright": {
+      "distribution": "separate-install",
+      "license": "Not independently established for resolved distribution",
+      "license_source": "https://pypi.org/project/playwright/",
+      "license_status": "not-established",
+      "source": "https://pypi.org/project/playwright/",
+      "version": "not pinned in CI"
+    },
+    "psutil": {
+      "distribution": "separate-install",
+      "license": "Not independently established for resolved distribution",
+      "license_source": "https://pypi.org/project/psutil/",
+      "license_status": "not-established",
+      "source": "https://pypi.org/project/psutil/",
+      "version": ">=5.9"
+    },
+    "python": {
+      "distribution": "separate-install",
+      "license": "PSF License",
+      "license_source": "https://docs.python.org/3/license.html",
+      "license_status": "source-notice",
+      "source": "https://www.python.org/",
+      "version": ">=3.10 project minimum; workflow-selected runtime version"
+    },
+    "ros": {
+      "distribution": "build-only",
+      "license": "Not independently established for resolved distribution",
+      "license_source": "https://docs.ros.org/en/jazzy/",
+      "license_status": "not-established",
+      "source": "https://docs.ros.org/en/jazzy/",
+      "version": "Jazzy ROS base container; exact image digest not recorded in source"
+    },
+    "scipy": {
+      "distribution": "separate-install",
+      "license": "Not independently established for resolved distribution",
+      "license_source": "https://pypi.org/project/scipy/",
+      "license_status": "not-established",
+      "source": "https://pypi.org/project/scipy/",
+      "version": ">=1.10"
+    },
+    "setup-python": {
+      "distribution": "build-only",
+      "license": "Not independently established for resolved distribution",
+      "license_source": "https://github.com/actions/setup-python/tree/v5",
+      "license_status": "not-established",
+      "source": "https://github.com/actions/setup-python/tree/v5",
+      "version": "v5"
+    },
+    "setuptools": {
+      "distribution": "separate-install",
+      "license": "Not independently established for resolved distribution",
+      "license_source": "https://pypi.org/project/setuptools/",
+      "license_status": "not-established",
+      "source": "https://pypi.org/project/setuptools/",
+      "version": ">=64"
+    },
+    "swift": {
+      "distribution": "build-only",
+      "license": "Apache-2.0 with Runtime Library Exception for Swift sources",
+      "license_source": "https://github.com/swiftlang/swift/blob/main/LICENSE.txt",
+      "license_status": "source-notice",
+      "source": "https://www.swift.org/",
+      "version": "Swift 6.2 portable CI container; exact image digest not recorded in source"
+    },
+    "upload-artifact": {
+      "distribution": "build-only",
+      "license": "Not independently established for resolved distribution",
+      "license_source": "https://github.com/actions/upload-artifact/tree/v4",
+      "license_status": "not-established",
+      "source": "https://github.com/actions/upload-artifact/tree/v4",
+      "version": "v4"
+    },
+    "vc-redist": {
+      "distribution": "separate-install",
+      "license": "Microsoft Visual Studio terms constrain redistribution; package not shipped by AeroSpatial",
+      "license_source": "https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files/",
+      "license_status": "vendor-terms",
+      "source": "https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist/",
+      "version": "Microsoft supported v14 x64 redistributable separately installed"
+    },
+    "wheel": {
+      "distribution": "separate-install",
+      "license": "Not independently established for resolved distribution",
+      "license_source": "https://pypi.org/project/wheel/",
+      "license_status": "not-established",
+      "source": "https://pypi.org/project/wheel/",
+      "version": "not pinned in CI"
+    },
+    "win-system": {
+      "distribution": "platform-supplied",
+      "license": "Windows system software terms",
+      "license_source": "https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist/",
+      "license_status": "vendor-terms",
+      "source": "https://learn.microsoft.com/en-us/windows/win32/api/",
+      "version": "Windows x64 system DLLs and UCRT/API sets"
+    },
+    "xcode": {
+      "distribution": "build-only",
+      "license": "Apple Xcode license terms",
+      "license_source": "https://www.apple.com/legal/sla/",
+      "license_status": "vendor-terms",
+      "source": "https://developer.apple.com/xcode/",
+      "version": "release Xcode 27 lane; AppleClang patch recorded by CMake"
+    },
+    "xcodegen": {
+      "distribution": "build-only",
+      "license": "Not independently established for resolved distribution",
+      "license_source": "https://github.com/yonaskolb/XcodeGen",
+      "license_status": "not-established",
+      "source": "https://github.com/yonaskolb/XcodeGen",
+      "version": "runner-resolved; not pinned"
+    }
+  },
+  "external_assets": {
+    "device-field-evidence": {
+      "authorization": "Keep private by default; owner, capture permissions, device/independent reference and sharing grant are external.",
+      "license": "not-established",
+      "redistribution": "not-distributed",
+      "source": "Docs/Safety/DEVICE_TEST_READINESS.md",
+      "version": "operator-captured session and source provenance"
+    },
+    "euroc-asl": {
+      "authorization": "Public research dataset and citation information are available from ETH Zurich ASL; no applicable redistribution grant was confirmed for these bytes. Obtain independently and follow source terms; never bundle.",
+      "license": "not-established",
+      "redistribution": "not-distributed",
+      "source": "https://projects.asl.ethz.ch/datasets/euroc-mav/",
+      "version": "operator-supplied sequence; capture archive hash/version must accompany result"
+    },
+    "host-supplied-models": {
+      "authorization": "Local Core ML, TFLite or native model metadata is user controlled; only authorized operator may provide weights. No license inherited from the inference stack.",
+      "license": "not-established",
+      "redistribution": "not-distributed",
+      "source": "aerospatial_tools/Algorithms/model_catalog.py",
+      "version": "operator selected and content-addressed"
+    },
+    "host-supplied-onnx": {
+      "authorization": "Runtime may accept a local ONNX artifact; require provider, exact bytes, licensing terms and intended use before showing or redistributing weights.",
+      "license": "not-established",
+      "redistribution": "not-distributed",
+      "source": "aerospatial_tools/Algorithms/model_catalog.py",
+      "version": "operator selected and content-addressed"
+    },
+    "scene-detector": {
+      "authorization": "Example catalog metadata; no upstream author, original file, or license supplied. Digest is not permission.",
+      "identifier": "scene-detector",
+      "license": "not-established",
+      "redistribution": "not-distributed",
+      "relativePath": "scene-model.mlmodelc",
+      "revision": "1.2.0",
+      "sha256": "86d9e3dc9ac786174e1d124fe8b10123bb3c554bc890d26f756f830d96c33c11",
+      "source": "Fixtures/models.json",
+      "version": "1.2.0"
+    }
+  },
+  "platforms": {
+    "darwin-arm64": {
+      "build": [
+        "cmake",
+        "xcode"
+      ],
+      "import_rules": {
+        "darwin-runtime": [
+          "/usr/lib/(?:libSystem\\.B|libc\\+\\+\\.1)\\.dylib"
+        ]
+      },
+      "optional": [
+        "python",
+        "opencv-python-headless",
+        "numpy",
+        "psutil",
+        "cryptography",
+        "scipy",
+        "onnxruntime",
+        "numba"
+      ],
+      "runtime": [
+        "aerospatial",
+        "darwin-runtime"
+      ]
+    },
+    "ios-arm64": {
+      "build": [
+        "xcode",
+        "xcodegen",
+        "cocoapods"
+      ],
+      "import_rules": {},
+      "optional": [
+        "DJI-SDK-iOS"
+      ],
+      "runtime": [
+        "aerospatial",
+        "ios-frameworks"
+      ]
+    },
+    "linux-x86_64": {
+      "build": [
+        "cmake",
+        "gcc"
+      ],
+      "import_rules": {
+        "gcc-loader-runtime": [
+          "libgcc_s\\.so\\.1"
+        ],
+        "glibc": [
+          "lib(?:c|m|dl|pthread|rt)\\.so\\.(?:2|6|1)",
+          "ld-linux-x86-64\\.so\\.2"
+        ]
+      },
+      "optional": [
+        "python",
+        "opencv-python-headless",
+        "numpy",
+        "psutil",
+        "cryptography",
+        "scipy",
+        "onnxruntime",
+        "numba",
+        "numba-cuda",
+        "cuda-drive",
+        "ros"
+      ],
+      "runtime": [
+        "aerospatial",
+        "gcc-static-cxx",
+        "gcc-loader-runtime",
+        "glibc"
+      ]
+    },
+    "windows-x86_64": {
+      "build": [
+        "cmake",
+        "msvc"
+      ],
+      "import_rules": {
+        "vc-redist": [
+          "(?:msvcp140(?:_[12]|_atomic_wait|_codecvt_ids)?|vcruntime140(?:_1)?|concrt140)\\.dll"
+        ],
+        "win-system": [
+          "(?:kernel32|kernelbase|ntdll|ucrtbase|advapi32|user32|bcrypt|ws2_32)\\.dll",
+          "api-ms-win-crt-[a-z0-9-]+-l1-[0-9]-[0-9]\\.dll"
+        ]
+      },
+      "optional": [
+        "python",
+        "opencv-python-headless",
+        "numpy",
+        "psutil",
+        "cryptography",
+        "scipy",
+        "onnxruntime",
+        "numba",
+        "numba-cuda",
+        "cuda-drive"
+      ],
+      "runtime": [
+        "aerospatial",
+        "win-system",
+        "vc-redist"
+      ]
+    }
+  },
+  "python_inputs": {
+    "base": [],
+    "build-system": [
+      "setuptools>=64"
+    ],
+    "cuda": [
+      "numpy>=1.24",
+      "numba>=0.60",
+      "numba-cuda>=0.4"
+    ],
+    "mapping": [
+      "numpy>=1.24",
+      "scipy>=1.10",
+      "opencv-python-headless>=4.6",
+      "psutil>=5.9"
+    ],
+    "privacy": [
+      "cryptography>=41"
+    ],
+    "vision": [
+      "opencv-python-headless>=4.6",
+      "numpy>=1.24",
+      "psutil>=5.9"
+    ]
+  },
+  "repository_assets": {
+    "Docs/sample-session.jsonl": {
+      "license": "MIT",
+      "redistribution": "repository-only",
+      "sha256": "3a897940e97407dc498d40203d33330c231771d500f9fa6a25293897238947ea",
+      "source": "Docs/sample-session.jsonl"
+    },
+    "Fixtures/accelerator-evidence-template.json": {
+      "license": "MIT",
+      "redistribution": "repository-only",
+      "sha256": "a065826ed1135fde38548f0068ef05daa27052277978968f2ab983519131f384",
+      "source": "Fixtures/accelerator-evidence-template.json"
+    },
+    "Fixtures/algorithms.json": {
+      "license": "MIT",
+      "redistribution": "repository-only",
+      "sha256": "9bd2599b498aa92f5b783e0a1c572c918402c87a84befc4aacf1d826f461c29d",
+      "source": "Fixtures/algorithms.json"
+    },
+    "Fixtures/field-track-evidence-template.json": {
+      "license": "MIT",
+      "redistribution": "repository-only",
+      "sha256": "280a78fa96ce5b8fcd126df83e785fbb91eb27057018139f63494b57f04d5c13",
+      "source": "Fixtures/field-track-evidence-template.json"
+    },
+    "Fixtures/h264-six-frames.264": {
+      "license": "MIT",
+      "redistribution": "repository-only",
+      "sha256": "5945066abdf1c966ee72c7ed46c9ff5cece1c8e90862309da3f4425221d288ec",
+      "source": "Docs/Development/CPP_VIDEO_RUNTIME.md"
+    },
+    "Fixtures/models.json": {
+      "license": "MIT",
+      "redistribution": "repository-only",
+      "sha256": "bdf9a0ffe45361bf6ce02adad04ea2d632bd6715eb899ceb8d0df1f66dce55e2",
+      "source": "Fixtures/models.json"
+    },
+    "Fixtures/multimodal.jsonl": {
+      "license": "MIT",
+      "redistribution": "repository-only",
+      "sha256": "1d29013c0ec4316349065264063ac178ed9177c6a105a6ec57f57223e0fc552e",
+      "source": "Fixtures/multimodal.jsonl"
+    },
+    "Fixtures/passive-device-evidence-templates.json": {
+      "license": "MIT",
+      "redistribution": "repository-only",
+      "sha256": "ae9fa89d0b73578ef405aad2bd945a031462dfa607788fc295b4d45bd0fdd94b",
+      "source": "Fixtures/passive-device-evidence-templates.json"
+    },
+    "Fixtures/reconnect-evidence-template.json": {
+      "license": "MIT",
+      "redistribution": "repository-only",
+      "sha256": "45ba9bf8d9a0abff81aab229787307c9f61f255cbf80454f7c6239b41999042c",
+      "source": "Fixtures/reconnect-evidence-template.json"
+    },
+    "Fixtures/session.jsonl": {
+      "license": "MIT",
+      "redistribution": "repository-only",
+      "sha256": "78bc7fb44056819e1287b6516a65a3535ece9b5d2490680d4564af96303baf1e",
+      "source": "Fixtures/session.jsonl"
+    },
+    "Fixtures/session.schema.json": {
+      "license": "MIT",
+      "redistribution": "repository-only",
+      "sha256": "087369bf6e1eac1a9511b307e83664f33b7e077ac4a3189cf884c038e529fb72",
+      "source": "Fixtures/session.schema.json"
+    },
+    "Fixtures/traces.jsonl": {
+      "license": "MIT",
+      "redistribution": "repository-only",
+      "sha256": "cb719232f874c5f4509af92332d810872214e45e7f5f82a0ea72532b458ad14c",
+      "source": "Fixtures/traces.jsonl"
+    }
+  },
+  "schema": "aerospatial.software-and-data-manifest/1",
+  "workflow_inputs": [
+    [
+      ".github/workflows/core-tests.yml",
+      "\"$RUNNER_TEMP/wheel-venv/bin/python\" -m pip install \"$RUNNER_TEMP\"/wheels/aerospatial_tools-*.whl"
+    ],
+    [
+      ".github/workflows/core-tests.yml",
+      "- uses: actions/checkout@v4"
+    ],
+    [
+      ".github/workflows/core-tests.yml",
+      "- uses: actions/checkout@v4"
+    ],
+    [
+      ".github/workflows/core-tests.yml",
+      "- uses: actions/checkout@v4"
+    ],
+    [
+      ".github/workflows/core-tests.yml",
+      "- uses: actions/checkout@v4"
+    ],
+    [
+      ".github/workflows/core-tests.yml",
+      "- uses: actions/checkout@v4"
+    ],
+    [
+      ".github/workflows/core-tests.yml",
+      "- uses: actions/checkout@v4"
+    ],
+    [
+      ".github/workflows/core-tests.yml",
+      "- uses: actions/checkout@v4"
+    ],
+    [
+      ".github/workflows/core-tests.yml",
+      "- uses: actions/checkout@v4"
+    ],
+    [
+      ".github/workflows/core-tests.yml",
+      "- uses: actions/checkout@v4"
+    ],
+    [
+      ".github/workflows/core-tests.yml",
+      "- uses: actions/checkout@v4"
+    ],
+    [
+      ".github/workflows/core-tests.yml",
+      "- uses: actions/checkout@v4"
+    ],
+    [
+      ".github/workflows/core-tests.yml",
+      "- uses: actions/checkout@v4"
+    ],
+    [
+      ".github/workflows/core-tests.yml",
+      "- uses: actions/checkout@v4"
+    ],
+    [
+      ".github/workflows/core-tests.yml",
+      "- uses: actions/checkout@v4"
+    ],
+    [
+      ".github/workflows/core-tests.yml",
+      "- uses: actions/checkout@v4"
+    ],
+    [
+      ".github/workflows/core-tests.yml",
+      "- uses: actions/setup-python@v5"
+    ],
+    [
+      ".github/workflows/core-tests.yml",
+      "- uses: actions/setup-python@v5"
+    ],
+    [
+      ".github/workflows/core-tests.yml",
+      "- uses: actions/setup-python@v5"
+    ],
+    [
+      ".github/workflows/core-tests.yml",
+      "- uses: actions/setup-python@v5"
+    ],
+    [
+      ".github/workflows/core-tests.yml",
+      "- uses: actions/setup-python@v5"
+    ],
+    [
+      ".github/workflows/core-tests.yml",
+      "- uses: actions/setup-python@v5"
+    ],
+    [
+      ".github/workflows/core-tests.yml",
+      "- uses: actions/setup-python@v5"
+    ],
+    [
+      ".github/workflows/core-tests.yml",
+      "apt-get install -y --no-install-recommends python3"
+    ],
+    [
+      ".github/workflows/core-tests.yml",
+      "container: ros:jazzy-ros-base"
+    ],
+    [
+      ".github/workflows/core-tests.yml",
+      "container: swift:6.2"
+    ],
+    [
+      ".github/workflows/core-tests.yml",
+      "export MACOSX_DEPLOYMENT_TARGET=27.0"
+    ],
+    [
+      ".github/workflows/core-tests.yml",
+      "python -m pip install \".[mapping,privacy]\""
+    ],
+    [
+      ".github/workflows/core-tests.yml",
+      "python -m pip install \"psutil>=5.9\""
+    ],
+    [
+      ".github/workflows/core-tests.yml",
+      "python -m pip install -e '.[cuda]' 'cuda-bindings>=12.9,<13' 'nvidia-cuda-runtime-cu12>=12.9'"
+    ],
+    [
+      ".github/workflows/core-tests.yml",
+      "python -m pip install playwright \".[mapping,privacy]\""
+    ],
+    [
+      ".github/workflows/core-tests.yml",
+      "python -m playwright install chromium --only-shell"
+    ],
+    [
+      ".github/workflows/core-tests.yml",
+      "run: python -m pip install -e '.[mapping,privacy]'"
+    ],
+    [
+      ".github/workflows/core-tests.yml",
+      "run: python -m pip install -e '.[mapping,privacy]' 'numba>=0.60'"
+    ],
+    [
+      ".github/workflows/core-tests.yml",
+      "run: python -m pip install -e '.[mapping,privacy]' 'numba>=0.60' onnx onnxruntime setuptools wheel"
+    ],
+    [
+      ".github/workflows/core-tests.yml",
+      "run: python -m pip install -e '.[vision,privacy]'"
+    ],
+    [
+      ".github/workflows/core-tests.yml",
+      "run: python -m pip install -e '.[vision,privacy]' onnx onnxruntime"
+    ],
+    [
+      ".github/workflows/core-tests.yml",
+      "runs-on: ${{ matrix.runner == 'macos-latest' && 'xcode-27' || matrix.runner }}"
+    ],
+    [
+      ".github/workflows/core-tests.yml",
+      "runs-on: ubuntu-latest"
+    ],
+    [
+      ".github/workflows/core-tests.yml",
+      "runs-on: ubuntu-latest"
+    ],
+    [
+      ".github/workflows/core-tests.yml",
+      "runs-on: ubuntu-latest"
+    ],
+    [
+      ".github/workflows/core-tests.yml",
+      "runs-on: ubuntu-latest"
+    ],
+    [
+      ".github/workflows/core-tests.yml",
+      "runs-on: ubuntu-latest"
+    ],
+    [
+      ".github/workflows/core-tests.yml",
+      "runs-on: ubuntu-latest"
+    ],
+    [
+      ".github/workflows/core-tests.yml",
+      "runs-on: ubuntu-latest"
+    ],
+    [
+      ".github/workflows/core-tests.yml",
+      "runs-on: ubuntu-latest"
+    ],
+    [
+      ".github/workflows/core-tests.yml",
+      "runs-on: ubuntu-latest"
+    ],
+    [
+      ".github/workflows/core-tests.yml",
+      "runs-on: ubuntu-latest"
+    ],
+    [
+      ".github/workflows/core-tests.yml",
+      "runs-on: ubuntu-latest"
+    ],
+    [
+      ".github/workflows/core-tests.yml",
+      "runs-on: ubuntu-latest"
+    ],
+    [
+      ".github/workflows/core-tests.yml",
+      "runs-on: windows-latest"
+    ],
+    [
+      ".github/workflows/core-tests.yml",
+      "uses: actions/upload-artifact@v4"
+    ],
+    [
+      ".github/workflows/dji-sdk-compile.yml",
+      "- uses: actions/checkout@v4"
+    ],
+    [
+      ".github/workflows/dji-sdk-compile.yml",
+      "pod install --repo-update"
+    ],
+    [
+      ".github/workflows/dji-sdk-compile.yml",
+      "run: brew install xcodegen cocoapods"
+    ],
+    [
+      ".github/workflows/dji-sdk-compile.yml",
+      "runs-on: macos-15"
+    ],
+    [
+      ".github/workflows/ios-manual.yml",
+      "- uses: actions/checkout@v4"
+    ],
+    [
+      ".github/workflows/ios-manual.yml",
+      "run: brew install xcodegen"
+    ],
+    [
+      ".github/workflows/ios-manual.yml",
+      "runs-on: macos-15"
+    ],
+    [
+      ".github/workflows/sdk-publication.yml",
+      "- uses: actions/checkout@v4"
+    ],
+    [
+      ".github/workflows/sdk-publication.yml",
+      "- uses: actions/checkout@v4"
+    ],
+    [
+      ".github/workflows/sdk-publication.yml",
+      "- uses: actions/checkout@v4"
+    ],
+    [
+      ".github/workflows/sdk-publication.yml",
+      "- uses: actions/checkout@v4"
+    ],
+    [
+      ".github/workflows/sdk-publication.yml",
+      "- uses: actions/checkout@v4"
+    ],
+    [
+      ".github/workflows/sdk-publication.yml",
+      "- uses: actions/checkout@v4"
+    ],
+    [
+      ".github/workflows/sdk-publication.yml",
+      "- uses: actions/setup-python@v5"
+    ],
+    [
+      ".github/workflows/sdk-publication.yml",
+      "- uses: actions/setup-python@v5"
+    ],
+    [
+      ".github/workflows/sdk-publication.yml",
+      "- uses: actions/setup-python@v5"
+    ],
+    [
+      ".github/workflows/sdk-publication.yml",
+      "- uses: actions/upload-artifact@v4"
+    ],
+    [
+      ".github/workflows/sdk-publication.yml",
+      "- uses: actions/upload-artifact@v4"
+    ],
+    [
+      ".github/workflows/sdk-publication.yml",
+      "export CC=gcc-11 CXX=g++-11"
+    ],
+    [
+      ".github/workflows/sdk-publication.yml",
+      "export MACOSX_DEPLOYMENT_TARGET=27.0"
+    ],
+    [
+      ".github/workflows/sdk-publication.yml",
+      "runs-on: ${{ matrix.runner == 'macos-latest' && 'xcode-27' || matrix.runner }}"
+    ],
+    [
+      ".github/workflows/sdk-publication.yml",
+      "runs-on: ubuntu-latest"
+    ],
+    [
+      ".github/workflows/sdk-publication.yml",
+      "runs-on: ubuntu-latest"
+    ],
+    [
+      ".github/workflows/sdk-release-assets.yml",
+      "- uses: actions/checkout@v4"
+    ],
+    [
+      ".github/workflows/sdk-release-assets.yml",
+      "- uses: actions/checkout@v4"
+    ],
+    [
+      ".github/workflows/sdk-release-assets.yml",
+      "- uses: actions/setup-python@v5"
+    ],
+    [
+      ".github/workflows/sdk-release-assets.yml",
+      "export CC=gcc-11 CXX=g++-11"
+    ],
+    [
+      ".github/workflows/sdk-release-assets.yml",
+      "export MACOSX_DEPLOYMENT_TARGET=27.0"
+    ],
+    [
+      ".github/workflows/sdk-release-assets.yml",
+      "runs-on: ${{ matrix.runner == 'macos-latest' && 'xcode-27' || matrix.runner }}"
+    ],
+    [
+      ".github/workflows/sdk-release-assets.yml",
+      "set -- \"-DCMAKE_SHARED_LINKER_FLAGS=-static-libstdc++ -Wl,--exclude-libs,libstdc++.a -Wl,--version-script=\\\"$PWD/Scripts/Validation/linux-sdk.exports\\\"\""
+    ],
+    [
+      ".github/workflows/sdk-release-assets.yml",
+      "uses: actions/upload-artifact@v4"
+    ]
+  ]
+}
