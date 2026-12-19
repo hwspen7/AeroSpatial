@@ -6,7 +6,7 @@ export PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}"
 python3 Scripts/check-layout.py
 python3 Scripts/Validation/check-descriptive-naming.py
 cmake -S Kernel -B build-native -DCMAKE_BUILD_TYPE=Release -DAEROSPATIAL_BUILD_BUS_BENCHMARK=ON -DAEROSPATIAL_BUILD_SOAK=ON -DAEROSPATIAL_BUILD_FUZZ_SMOKE=ON -DAEROSPATIAL_SHARED_SDK=ON
-cmake --build build-native --parallel
+cmake --build build-native --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-4}"
 ctest --test-dir build-native --output-on-failure
 ./build-native/aerospatial-fuzz-smoke
 ./build-native/aerospatial-soak 25000
@@ -15,8 +15,9 @@ python3 -m aerospatial_tools.soak ./build-native/aerospatial-bus-bench \
 swift test
 python3 -m aerospatial_tools bus-audit Fixtures/multimodal.jsonl
 swift run aerospatial-replay Fixtures/session.jsonl
-SCENARIO="$(mktemp /tmp/aerospatial-swift-scenario-XXXXXX.jsonl)"
-trap 'rm -f "$SCENARIO"' EXIT
+SCENARIO_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/aerospatial-swift-scenario-XXXXXX")"
+SCENARIO="$SCENARIO_ROOT/output.jsonl"
+trap 'rm -f "$SCENARIO"; rmdir "$SCENARIO_ROOT"' EXIT
 swift run aerospatial-scenario "$SCENARIO" 5 42 2
 case "$(uname -s)" in
   Darwin) sdk="$PWD/build-native/libaerospatial_sdk.dylib" ;;
