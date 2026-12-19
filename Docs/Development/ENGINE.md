@@ -301,3 +301,35 @@ observation. The original graph and bracket entry points retain their
 built-in-only behavior. Registration does not estimate offsets or drift:
 each producer must supply independently calibrated source-to-reference
 mapping and uncertainty, and receipt time must share the reference clock.
+
+#### Reconnect a calibrated observation source
+
+A transport interruption with no device restart still uses
+`discardBuffered()`: buffered joins are invalidated, but source sequence and
+clock high-water marks remain intact. If a device restarts its sequence or
+source clock, the host must perform an explicit source generation change.
+The join does not infer a restart from a low timestamp or new packets.
+
+1. Stop the old producer and keep the generation that was assigned when
+   acquiring its observations. Discard or deliver in-flight work tagged with
+   that original generation; never retag it with the current generation.
+2. Calibrate the replacement clock against the same reference clock and
+   choose a trusted mapped cutover at or beyond its closed watermark and
+   the last admitted timestamp for that source.
+3. Call `restartSource(stream, domain, oldGeneration, reference, cutover)`.
+   Failure leaves the join unchanged. Success returns the next generation,
+   closes the reference timeline through the cutover, discards queued joins,
+   and clears only that source's native-clock and sequence history.
+4. Send subsequent observations with `pushInGeneration` and the generation
+   captured by the new producer. A sample whose event-time uncertainty
+   still overlaps the cutover is late. Untagged and old-generation work from
+   the restarted source is rejected before it reaches the queues; unrelated
+   streams keep their sequence histories.
+
+When using `TemporalBusIngress`, construct the new adapter with a fresh
+transport topic and the new calibrated mapper before starting the new
+producer. Reconnected subscriptions start at the live tail and ignore prior
+retention. An old adapter remains bound to its original generation, including
+when its callback or pending sample completes after the restart. This API
+uses the installed C++ temporal join; existing C ABI layout and calls do not
+change.

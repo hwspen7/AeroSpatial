@@ -35,6 +35,7 @@ struct TemporalJoin::State {
         JoinPort contract{};
         std::vector<Observation> queue;
         uint64_t sequence{}, source_ns{}, mapped_ns{};
+        uint64_t generation{1}, generation_cutover_ns{};
         uint64_t reorder_period{};
         Stamp retired{};
         void retire(const Stamp& stamp) {
@@ -57,6 +58,14 @@ struct TemporalJoin::State {
         port.queue.erase(port.queue.begin(), port.queue.begin()+static_cast<ptrdiff_t>(count));
         report.queued -= count;
         if (expired) report.expired += count;
+    }
+    auto findPort(uint32_t stream) {
+        return std::find_if(ports.begin(),ports.end(),[stream](const Port& p){return p.contract.stream==stream;});
+    }
+    void discard() {
+        ++continuity;
+        report.dropped_anchors+=ports.front().queue.size();
+        for (auto& port:ports) removePrefix(port,port.queue.size(),true);
     }
     void prune() {
         const auto& anchor = ports.front().queue;
@@ -117,13 +126,19 @@ JoinOffer TemporalJoin::pushInContinuity(const Observation& observation,const Po
                                        uint32_t clock,uint64_t expected) {
     return pushImpl(observation,schema,clock,expected);
 }
+JoinOffer TemporalJoin::pushInGeneration(const Observation& observation,const PortSchema& schema,
+                                       uint32_t clock,uint64_t generation,std::optional<uint64_t> expected) {
+    return pushImpl(observation,schema,clock,expected,generation);
+}
 JoinOffer TemporalJoin::pushImpl(const Observation& observation,const PortSchema& schema,uint32_t clock,
-                               std::optional<uint64_t> expected) {
+                               std::optional<uint64_t> expected,std::optional<uint64_t> generation) {
     auto& s=*state_;
     std::lock_guard<std::mutex> guard(s.mutex);
     if (expected && *expected!=s.continuity) return JoinOffer::discontinuity;
     const auto& stamp=observation.stamp;
-    auto it=std::find_if(s.ports.begin(),s.ports.end(),[&](const State::Port& p){return p.contract.stream==stamp.stream;});
+    auto it=s.findPort(stamp.stream);
+    if (it!=s.ports.end() && generation.value_or(1)!=it->generation)
+        return JoinOffer::discontinuity;
     if (clock!=s.limits.reference_clock_id || it==s.ports.end() || stamp.domain!=it->contract.domain ||
         !stamp.sequence || !stamp.source_ns || !stamp.mapped_ns || stamp.mapped_ns>UINT64_MAX-s.limits.window_ns || stamp.arrival_ns<stamp.mapped_ns ||
         stamp.arrival_ns-stamp.mapped_ns>s.limits.max_age_ns || stamp.uncertainty_ns>s.limits.window_ns ||
@@ -137,6 +152,9 @@ JoinOffer TemporalJoin::pushImpl(const Observation& observation,const PortSchema
             ++s.report.reorder_ports[static_cast<size_t>(it-s.ports.begin())].late;
         return JoinOffer::late;
     };
+    if (it->generation_cutover_ns &&
+        (stamp.mapped_ns<=it->generation_cutover_ns ||
+         stamp.mapped_ns-it->generation_cutover_ns<=stamp.uncertainty_ns)) return late();
     if (!it->reorder_period) {
         if (stamp.mapped_ns<=s.watermark) return late();
         if (stamp.sequence<=it->sequence || stamp.source_ns<=it->source_ns || stamp.mapped_ns<=it->mapped_ns)
@@ -287,9 +305,42 @@ JoinStats TemporalJoin::stats() const {
 void TemporalJoin::discardBuffered() {
     auto& s=*state_;
     std::lock_guard<std::mutex> guard(s.mutex);
-    ++s.continuity;
-    s.report.dropped_anchors+=s.ports.front().queue.size();
-    for (auto& port:s.ports) s.removePrefix(port,port.queue.size(),true);
+    s.discard();
+}
+
+std::optional<uint64_t> TemporalJoin::sourceGeneration(uint32_t stream) const {
+    auto& s=*state_;
+    std::lock_guard<std::mutex> guard(s.mutex);
+    const auto it=s.findPort(stream);
+    return it==s.ports.end()?std::nullopt:std::optional<uint64_t>(it->generation);
+}
+
+std::optional<uint64_t> TemporalJoin::restartSource(uint32_t stream,uint32_t domain,uint64_t generation,
+                                                   uint32_t reference,uint64_t cutover) {
+    auto& s=*state_;
+    std::lock_guard<std::mutex> guard(s.mutex);
+    const auto it=s.findPort(stream);
+    if (it==s.ports.end() || it->contract.domain!=domain || it->generation!=generation ||
+        it->generation==UINT64_MAX || s.continuity==UINT64_MAX || reference!=s.limits.reference_clock_id ||
+        !cutover || cutover<s.watermark || cutover<it->mapped_ns ||
+        cutover>=UINT64_MAX-s.limits.window_ns)
+        return std::nullopt;
+    s.discard();
+    s.watermark=cutover;
+    s.frontier=std::max(s.frontier,cutover);
+    it->generation_cutover_ns=cutover;
+    it->sequence=it->source_ns=it->mapped_ns=0;
+    it->retired={};
+    return ++it->generation;
+}
+
+bool TemporalJoin::discardForSource(uint32_t stream,uint64_t generation,uint64_t expected) {
+    auto& s=*state_;
+    std::lock_guard<std::mutex> guard(s.mutex);
+    const auto it=s.findPort(stream);
+    if (it==s.ports.end() || it->generation!=generation || s.continuity!=expected) return false;
+    s.discard();
+    return true;
 }
 
 uint64_t TemporalJoin::continuity() const {
@@ -303,19 +354,28 @@ TemporalBusIngress::TemporalBusIngress(ASBus* bus,TemporalJoin& join,JoinPort po
      map_(std::move(map)),decode_(std::move(decode)) {
     if (!bus || !validPort(port.schema) || !max_payload || max_payload>8u*1024*1024 || !map_ || !decode_)
         throw std::invalid_argument("invalid temporal bus ingress");
-    subscription_.reset(as_bus_subscribe(bus,port.stream,0));
+    const auto generation=join.sourceGeneration(port.stream);
+    if (!generation) throw std::invalid_argument("temporal join stream unavailable");
+    source_generation_=*generation;
+    // Only the initial epoch can consume retained packets. A new
+    // connection has no authority over bytes queued before it bound.
+    subscription_.reset(as_bus_subscribe(bus,port.stream,source_generation_!=1));
     if (!subscription_) throw std::invalid_argument("temporal bus stream unavailable");
 }
 
 BusIngressResult TemporalBusIngress::poll(uint64_t arrival) {
+    if (join_.sourceGeneration(port_.stream)!=source_generation_) {
+        pending_.reset();
+        return BusIngressResult::discontinuity;
+    }
+    const auto continuity=pending_?pending_->continuity:join_.continuity();
     const auto bad=[&](BusIngressResult result){
         pending_.reset();
-        join_.discardBuffered();
-        return result;
+        return join_.discardForSource(port_.stream,source_generation_,continuity)
+            ?result:BusIngressResult::discontinuity;
     };
     if (!arrival) return bad(BusIngressResult::invalid);
     if (!pending_) {
-        const auto generation=join_.continuity();
         ASBusLease* raw=nullptr;
         uint64_t missed=0;
         const auto status=as_bus_acquire(subscription_.get(),&raw,&missed);
@@ -340,10 +400,11 @@ BusIngressResult TemporalBusIngress::poll(uint64_t arrival) {
             Sample sample{};
             if (!clock || !decode_(header,data,bytes,sample)) return bad(BusIngressResult::invalid);
             pending_=Pending{{{header.stream_id,header.clock_domain,header.sequence,header.timestamp_ns,
-                               clock->mapped_ns,arrival,clock->uncertainty_ns},sample},clock->reference_clock_id,generation};
+                               clock->mapped_ns,arrival,clock->uncertainty_ns},sample},clock->reference_clock_id,continuity};
         } catch (...) { return bad(BusIngressResult::invalid); }
     }
-    const auto result=join_.pushInContinuity(pending_->ob,port_.schema,pending_->reference,pending_->continuity);
+    const auto result=join_.pushInGeneration(pending_->ob,port_.schema,pending_->reference,
+                                             source_generation_,pending_->continuity);
     if (result==JoinOffer::full) return BusIngressResult::full;
     pending_.reset();
     switch(result) {

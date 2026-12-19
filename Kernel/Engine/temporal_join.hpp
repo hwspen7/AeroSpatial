@@ -70,8 +70,26 @@ public:
     uint64_t continuity() const;
     JoinOffer pushInContinuity(const Observation&,const PortSchema&,uint32_t reference_clock_id,
                                uint64_t expected_continuity);
+
+    // Generation starts at one per source. Hosts must keep the generation
+    // assigned when the observation is acquired, never read the latest one
+    // at the point of delivery to retag an old observation.
+    std::optional<uint64_t> sourceGeneration(uint32_t stream) const;
+    // Commit a reconnect after the replacement source clock is calibrated
+    // into the same reference epoch. The supplied cutover cannot precede the
+    // closed watermark or latest admitted time for this stream. Failure
+    // leaves generations, timing bounds and pending observations unchanged.
+    std::optional<uint64_t> restartSource(uint32_t stream,uint32_t domain,
+        uint64_t expected_generation,uint32_t reference_clock_id,uint64_t cutover_ns);
+    // Once a source restarts, the legacy untagged push methods reject it.
+    // Optional whole-join continuity also guards retained transport work.
+    JoinOffer pushInGeneration(const Observation&,const PortSchema&,uint32_t reference_clock_id,
+        uint64_t source_generation,std::optional<uint64_t> expected_continuity=std::nullopt);
 private:
-    JoinOffer pushImpl(const Observation&,const PortSchema&,uint32_t,std::optional<uint64_t>);
+    friend class TemporalBusIngress;
+    JoinOffer pushImpl(const Observation&,const PortSchema&,uint32_t,std::optional<uint64_t>,
+                       std::optional<uint64_t> source_generation=std::nullopt);
+    bool discardForSource(uint32_t stream,uint64_t source_generation,uint64_t expected_continuity);
     struct State;
     std::unique_ptr<State> state_;
 };
@@ -85,6 +103,10 @@ public:
     using ClockMap = std::function<std::optional<MappedBusClock>(const ASBusHeader&)>;
     using Decoder = std::function<bool(const ASBusHeader&,const void*,size_t,Sample&)>;
     // Single caller per adapter. Drain inputs before advancing the join watermark.
+    // Bound to the source generation at construction; after restart create a
+    // new adapter on a fresh topic/bus with the replacement clock mapper.
+    // Bind the adapter before starting its producer: reconnected adapters
+    // intentionally ignore everything retained before they subscribed.
     TemporalBusIngress(ASBus*,TemporalJoin&,JoinPort,uint32_t wire_kind,size_t max_payload,
                        ClockMap,Decoder);
     BusIngressResult poll(uint64_t reference_arrival_ns);
@@ -95,6 +117,7 @@ private:
     size_t max_payload_;
     ClockMap map_;
     Decoder decode_;
+    uint64_t source_generation_{};
     std::unique_ptr<ASBusSubscription,decltype(&as_bus_unsubscribe)> subscription_{nullptr,as_bus_unsubscribe};
     struct Pending { Observation ob; uint32_t reference; uint64_t continuity; };
     std::optional<Pending> pending_;
