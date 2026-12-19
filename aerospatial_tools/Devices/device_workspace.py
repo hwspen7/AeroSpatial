@@ -41,7 +41,7 @@ def identity(info):
 
 
 @contextmanager
-def windows_evidence_handle(path, limit):
+def windows_evidence_handle(path, limit, *, include_identity=False):
     # Prior Windows CPython path stat can return zero IDs/link counts while
     # fstat queries the actual handle. Compare native handle identities only.
     import ctypes
@@ -88,8 +88,11 @@ def windows_evidence_handle(path, limit):
         require(file_type(handle) == 1 and not row.attributes & (0x10 | 0x400)
                 and row.links == 1 and file_id != 0 and 0 < size <= limit,
                 f'{path.name}: expected a bounded, nonempty regular evidence file')
-        return (row.volume, file_id, size, row.write.dwHighDateTime, row.write.dwLowDateTime,
-                row.creation.dwHighDateTime, row.creation.dwLowDateTime)
+        # FILETIME is a count of 100 ns ticks since 1601, not Unix time.
+        def unix_ns(value):
+            return (((value.dwHighDateTime << 32) | value.dwLowDateTime) - 116_444_736_000_000_000) * 100
+
+        return (row.volume, file_id, size, unix_ns(row.write), unix_ns(row.creation))
 
     handle = acquire()
     try:
@@ -99,7 +102,7 @@ def windows_evidence_handle(path, limit):
         close(handle)
         raise
     with os.fdopen(fd, 'rb') as file:
-        yield file
+        yield (file, original) if include_identity else file
         observed = fingerprint(msvcrt.get_osfhandle(file.fileno()))
         reopened = acquire()
         try:

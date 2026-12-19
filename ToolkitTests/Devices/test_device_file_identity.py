@@ -27,6 +27,22 @@ class DeviceFileIdentityTests(unittest.TestCase):
             else:
                 self.assertEqual(document(path), {"profile": "fixture"})
 
+    def test_passive_intake_preserves_hash_and_refuses_replacement(self):
+        from hashlib import sha256
+        from aerospatial_tools.Devices.capture_intake import _hash, _observed
+
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "export.dat"
+            path.write_bytes(b"original")
+            observed = _observed(path, 64)
+            self.assertEqual(_hash(path, observed, 64), sha256(b"original").hexdigest())
+            # The independent observation and reading must see the same exact file.
+            replacement = path.with_name("replacement.dat")
+            replacement.write_bytes(b"modified")
+            replacement.replace(path)
+            with self.assertRaisesRegex(ValueError, "changed before reading"):
+                _hash(path, observed, 64)
+
     def test_hardlinks_and_mutating_path_do_not_pass(self):
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / "record.json"

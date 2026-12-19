@@ -16,6 +16,8 @@ import sys
 from time import monotonic,sleep,time_ns
 from uuid import uuid4
 
+from .device_workspace import windows_evidence_handle
+
 ROLE_MAP={
     'video-reconnect':('review','trace'),
     'field-track':('candidate','reference','registration'),
@@ -41,6 +43,9 @@ def _relative(folder,value,missing_ok=False):
 
 
 def _observed(path,limit):
+    if os.name == "nt":
+        with windows_evidence_handle(path, limit, include_identity=True) as (_, fingerprint):
+            return fingerprint
     info=path.stat()
     if not stat.S_ISREG(info.st_mode) or not 0<info.st_size<=limit:
         raise ValueError(f'empty, nonregular or oversized export: {path.name}')
@@ -48,21 +53,33 @@ def _observed(path,limit):
 
 
 def _hash(path,identity,limit):
+    if os.name == "nt":
+        with windows_evidence_handle(path, limit, include_identity=True) as (source, fingerprint):
+            if fingerprint != identity:
+                raise ValueError(f'export changed before reading: {path.name}')
+            return _hash_exact(source, path, fingerprint[2])
     flags=os.O_RDONLY|getattr(os,'O_BINARY',0)|getattr(os,'O_NOFOLLOW',0)|getattr(os,'O_NONBLOCK',0)
-    digest=sha256()
     with os.fdopen(os.open(path,flags),'rb') as source:
         start=os.fstat(source.fileno())
         if (start.st_dev,start.st_ino,start.st_size,start.st_mtime_ns)!=identity or not stat.S_ISREG(start.st_mode):
             raise ValueError(f'export changed before reading: {path.name}')
-        remaining=start.st_size
-        while remaining:
-            block=source.read(min(2**20,remaining))
-            if not block:
-                raise ValueError(f'export truncated during reading: {path.name}')
-            digest.update(block)
-            remaining-=len(block)
-        if source.read(1) or _observed(path,limit)!=identity:
+        result = _hash_exact(source, path, start.st_size)
+        if _observed(path,limit) != identity:
             raise ValueError(f'export changed during reading: {path.name}')
+        return result
+
+
+def _hash_exact(source, path, size):
+    digest = sha256()
+    remaining = size
+    while remaining:
+        block = source.read(min(2**20, remaining))
+        if not block:
+            raise ValueError(f'export truncated during reading: {path.name}')
+        digest.update(block)
+        remaining -= len(block)
+    if source.read(1):
+        raise ValueError(f'export changed during reading: {path.name}')
     return digest.hexdigest()
 
 
@@ -78,6 +95,12 @@ def _wait(paths,limits,seconds,started):
                 seen=_observed(path,limits[role])
             except (FileNotFoundError,ValueError):
                 continue
+            except OSError as error:
+                # A Windows producer may still own a writable handle; wait
+                # for it to close rather than weakening read-share guarantees.
+                if getattr(error, 'winerror', None) in (32, 33):
+                    continue
+                raise
             if seen[3]>=started:
                 current[role]=seen
         if len(current)==len(paths) and current==last:
