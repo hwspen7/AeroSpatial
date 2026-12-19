@@ -42,3 +42,12 @@ retained resource ownership during cancellation.
 Use a high-resolution monotonic performance clock in admission and translate only
 the remaining duration to the native transport clock. Older Windows Python's
 transport timer alone cannot reject sub-tick deadlines without beginning I/O.
+
+On POSIX, a transport wait also checks whether the kernel has marked its
+owned, unreaped child stopped. The probe reuses the existing native poll
+interval and is limited to the same absolute cutoff. A confirmed stop
+initiates the existing kill-and-reap path immediately, rather than spending
+the rest of the execution window on a process that cannot run. Sleeping
+children and unavailable process observations use the ordinary watchdog.
+Reaping and process-group verification still hold the reservation, and
+the public deadline and cleanup reserve stay unchanged.

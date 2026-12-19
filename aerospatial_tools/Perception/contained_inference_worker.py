@@ -12,6 +12,7 @@ from time import monotonic_ns
 
 _LIMIT=65536
 WORKER_CLEANUP_GRACE_SECONDS=.2
+WORKER_WAIT_POLL_NS=50_000_000
 _TARGETS={
     'onnx':'aerospatial_tools.Perception.inference_worker',
     'test':'ToolkitTests.Runtime.test_contained_inference_worker',
@@ -71,14 +72,22 @@ def _thread(fn):
     return results
 
 
-def _get(results,deadline):
-    try:
-        ok,value=results.get(timeout=_time_left(deadline))
-    except queue.Empty as exc:
-        raise TimeoutError('inference worker deadline expired') from exc
-    if not ok:
-        raise WorkerProtocolError('inference worker transport failed') from value
-    return value
+def _get(results,deadline,*,stopped_probe=None):
+    while True:
+        remaining = _time_left(deadline)
+        interval = WORKER_WAIT_POLL_NS / 1e9
+        try:
+            ok,value=results.get(timeout=remaining if stopped_probe is None
+                                 else min(remaining, interval))
+        except queue.Empty as exc:
+            if stopped_probe is None or monotonic_ns() >= deadline:
+                raise TimeoutError('inference worker deadline expired') from exc
+            if stopped_probe():
+                raise TimeoutError('inference worker is externally stopped') from exc
+            continue
+        if not ok:
+            raise WorkerProtocolError('inference worker transport failed') from value
+        return value
 
 
 class ContainedWorker:
@@ -116,9 +125,30 @@ class ContainedWorker:
     def reaped(self):
         return self._reaped
 
+    def _stop_probe(self):
+        # Only observe the unreaped child already owned by this worker. A
+        # status query cannot reap it or transfer its resource reservation.
+        if os.name != 'posix' or self._reaped or self._reap_result is not None:
+            return None
+        try:
+            import psutil
+        except ImportError:
+            return None
+        try:
+            child = psutil.Process(self.pid)
+        except (psutil.Error, OSError):
+            return None
+
+        def stopped():
+            try:
+                return not self._reaped and child.status() == psutil.STATUS_STOPPED
+            except (psutil.Error, OSError):
+                return False
+        return stopped
+
     def ready(self,deadline):
         if not self._ack:
-            if _get(self._ready,deadline)!=b'R':
+            if _get(self._ready,deadline,stopped_probe=self._stop_probe())!=b'R':
                 raise WorkerProtocolError('inference worker did not enter its barrier')
             self._ack=True
 
@@ -157,8 +187,9 @@ class ContainedWorker:
             return output
         writer=_thread(send)
         reader=_thread(receive)
-        _get(writer,deadline)
-        record=_get(reader,deadline)
+        stopped_probe=self._stop_probe()
+        _get(writer,deadline,stopped_probe=stopped_probe)
+        record=_get(reader,deadline,stopped_probe=stopped_probe)
         if len(record)<4 or len(record)>_LIMIT+4 or struct.unpack('!I',record[:4])[0]!=len(record)-4:
             raise WorkerProtocolError('inference worker returned an invalid frame')
         try:

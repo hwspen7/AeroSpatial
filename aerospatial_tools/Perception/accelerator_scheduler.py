@@ -23,7 +23,6 @@ _PROVIDERS={
 _BACKENDS=frozenset(('cpu',*_PROVIDERS))
 _MAX_MODEL_BYTES=64*1024**2
 _MAX_PROFILE_BYTES=16*1024**2
-_PROCESS_WAIT_POLL_NS=50_000_000
 
 
 class _Unavailable(RuntimeError):
@@ -332,7 +331,7 @@ class ScheduledONNXRunner:
     def _run_isolated(self,image,decoded,started,gate):
         import numpy as np
         from aerospatial_tools.Perception.contained_inference_worker import (
-            ContainedWorker, WorkerCleanupPending, WORKER_CLEANUP_GRACE_SECONDS,
+            ContainedWorker, WorkerCleanupPending, WORKER_CLEANUP_GRACE_SECONDS, WORKER_WAIT_POLL_NS,
         )
         from aerospatial_tools.Perception.inference_exchange import open_result, write_input
 
@@ -408,7 +407,7 @@ class ScheduledONNXRunner:
         # Older Windows Python exposes a quantized monotonic clock; use the
         # high-resolution performance clock for the public checks and
         # translate only the remaining duration to the transport stopwatch.
-        reap_ns=int(WORKER_CLEANUP_GRACE_SECONDS*1e9)+_PROCESS_WAIT_POLL_NS
+        reap_ns=int(WORKER_CLEANUP_GRACE_SECONDS*1e9)+WORKER_WAIT_POLL_NS
         remaining=self._remaining(started)-min(self._deadline//5,reap_ns)
         if remaining<=0:
             raise TimeoutError('scheduled ONNX work exceeded its observed deadline')

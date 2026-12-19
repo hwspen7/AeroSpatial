@@ -663,3 +663,18 @@ policy only if useful. Admit the retry only when it retains all previously accep
 exposures, estimates additional original exposures, and its blank-image rollback/retry control succeeds. Calibration
 and ground truth are separate: branch selection sees sensor results only,
 and the selected estimate is sealed before opening the reference member.
+
+### Reject a provably suspended inference child before deadline expiry
+
+A stopped native inference worker cannot produce a pipe response without
+external intervention. Waiting for its full execution window spends the
+time needed by verified teardown even when the kernel already knows that
+progress is suspended. Increasing the cancellation reserve takes execution
+time from every healthy request; waiting for cleanup outside the public
+deadline weakens the wall bound. Use bounded read-only process-state checks
+inside waits on the already owned POSIX child instead. A confirmed stop
+enters the existing kill and reap path immediately. A missing or ambiguous
+state never relaxes the original deadline, and process-state inspection never
+authorizes publication or releases budget. The decision is checked with a
+real stopped child, ordinary blocked work and a transport that cannot
+inspect the child. Existing scheduler and containment tests stay unchanged.
