@@ -992,7 +992,7 @@ native build and isolated dependencies; no field-hardware qualification is claim
 
 | Contract | State | Decision evidence |
 | --- | ---: | --- |
-| Public reference cold start | 0 | `0c45afa`; fixed full sequence executed, no reference initialization. 1,763/2,912 estimated and 1,742 paired (59.82%); first untracked frame index 1763. Four error checks passed on paired observations; whole-sequence coverage failed. |
+| Public reference cold start | 1 | `3ac594d`; 429/429 under the fixed independent optical gate, all original error limits and the loss/retry contract pass. The original EuRoC tracker now estimates 2,912/2,912, with its incomplete-reference rejection preserved. [Exact evidence](#public-optical-cold-start-closure). |
 | Sensor combination contract | 1 | `06492ca`; 8/8, all six capability declarations, supported metric/relative execution, explicit unsupported/malformed rejection and installed capability query. No nonmetric meter position. |
 | Tracking loss and online recovery | 1 | `596789e`; 8/8, distinct malformed data vs visual loss, no valid pose while lost, surveyed reacquisition and reopen, timeout/corrupt proof/refused SQLite write, catalog revocation, pinned metric mode and byte-compatible durable receipt data. |
 | Committed map rollback | 1 | `818e5e1`; 13/13 in the original audit command and unified gate. Exact prior digest and source restored after reopen; stale receipt, downstream dependencies, concurrent locks, read-only, timeout, damaged revision, transaction refusal and process death exercised. |
@@ -1092,3 +1092,69 @@ Stage naming matches: 0
   exercised the deterministic real worker timeout and all 19 containment tests passed.
 - [iPhone simulator compilation and integration](https://github.com/hwspen7/AeroSpatial/actions/runs/50422375677):
   19/19 app integration tests passed on the same source revision.
+
+## Public optical cold-start closure
+
+Verified source `3ac594d2df42590c2df6adbba99895ad34a2dcde`, tree `5080392ac76b5cdade1a04e4b94dd8dc9236cc3c`.
+[Publisher input hashes, calibration and reproduction](Docs/ReleaseEngineering/tumvie-public-sequence.md).
+No reference pose entered estimation. The sealed estimate digest was computed
+before reading the optical measurements. Full coverage, metric uncertainty
+checks, quality limits and the malformed-image loss/retry contract were retained.
+
+The original loss at the exposure step was corrected by monotone luminance
+compensation in the temporal tracker while preserving original stereo pixels
+for independent depth checks. The later low-support tail was corrected by a
+bounded reserve of spatially distributed candidates with the same disparity
+and estimator constraints. Original EuRoC replay estimates all 2,912 exposures
+with no losses. The original reference still has only 2,871 paired measurements,
+so that input continues to reject on reference coverage. It is not the
+qualifying archive.
+
+TUM-VIE mocap-desk2 has complete independent optical reference. Startup and
+batch anchors were selected using calibrated stereo evidence within the same
+bounded estimator window. No frames were omitted, interpolated or filled,
+and no pose score or threshold was used for anchor selection. Other corpus
+trials, including EuRoC Room 1 02 medium, were not counted as a pass.
+
+### Exact full independent qualification
+
+```text
+$ OPENBLAS_NUM_THREADS=1 audit-gate sequence-truth mocap-desk2-vi_gt_data.tar.gz --capture mocap-desk2 --camera-calibration camera-calibrationA.json --marker-calibration mocap-imu-calibrationA.json
+exit 0
+{"attitude_rmse_deg":0.2905880017996119,"camera_calibration_sha256":"fe69f9fc82c43a3fb3f7beac17a7177b4cc397f4c1386003020a7b7a11abcebc","checks":{"attitude":true,"coverage":true,"position":true,"relative_attitude":true,"relative_position":true},"coverage":1,"covered_frames":429,"estimate_sha256_before_reference_access":"4dac3a5d0ed51bd1ca230fe77f00009168614105f30d1703007ee9461f81875c","estimated_frames":429,"expected_frames":429,"failure":null,"first_losses":[],"hardware_attested":false,"input_archive_sha256":"621daebf66d40fbdffc1a0271d45906a2b4f4bb03fd6e872cd94432cbf298640","limits":{"attitude_rmse_deg":5,"coverage":1,"position_rmse_m":0.25,"relative_attitude_p95_deg":4,"relative_position_p95_m":0.15},"loss_recovery":{"passed":true,"reason":"lost tracks","retry_exact":true,"state_unchanged":true},"marker_calibration_sha256":"a2d59e41fc0fa034f4eda3909e434f97e34f7e0b4e1f98ceaf9e9b405917b713","passed":true,"position_rmse_m":0.018941112185844357,"reference_frames":429,"relative_attitude_p95_deg":0.28680216839187,"relative_pair_count":255,"relative_position_p95_m":0.008665823572134957,"sequence":"TUM-VIE mocap-desk2","startup":{"accepted":true,"mode":"metric stereo/inertial motion","stationary_failure":"inertial startup must be stationary; refusing to guess velocity or gravity"}}
+```
+
+### Exact original regression
+
+```text
+$ OPENBLAS_NUM_THREADS=1 audit-gate sequence-truth V1_01_easy.zip
+exit 1 (independent reference coverage only)
+{"attitude_rmse_deg":4.093694188631204,"checks":{"attitude":true,"coverage":false,"position":true,"relative_attitude":true,"relative_position":true},"coverage":0.9859203296703297,"covered_frames":2871,"estimate_sha256_before_reference_access":"d0f4a8e41160760fec40a09c9c6566995b4b9871d39b70d132ccac714af69007","estimated_frames":2912,"expected_frames":2912,"failure":null,"first_losses":[],"gauge":"post-estimation first-frame translation and yaw only, fixed metric scale","hardware_attested":false,"input_archive_sha256":"a920fe5b5e69a6ad19b32f1cfaf90ac2f59d45dfd1ca18cc9722e07684ba45fa","limits":{"attitude_rmse_deg":5,"coverage":1,"position_rmse_m":0.25,"relative_attitude_p95_deg":4,"relative_position_p95_m":0.15},"loss_recovery":{"passed":true,"reason":"lost tracks","retry_exact":true,"state_unchanged":true},"lost_frames":0,"passed":false,"position_rmse_m":0.24337680871078668,"reference_frames":2871,"reference_source":"publisher-vicon-imu-smoother","rejected_right_only_timestamps_ns":[],"relative_attitude_p95_deg":0.9771925956008878,"relative_pair_count":2851,"relative_position_p95_m":0.07936047930639623,"sequence":"Vicon Room 1 01 easy","startup":{"accepted":true,"mode":"metric stereo/inertial motion","stationary_failure":"inertial startup must be stationary; refusing to guess velocity or gravity"}}
+```
+
+### Same-commit clean regression
+
+[Foundation](https://github.com/hwspen7/AeroSpatial/actions/runs/50424903302)
+passed 16/16 jobs. [Native and Python output](https://github.com/hwspen7/AeroSpatial/actions/runs/50424903302/job/155583947933)
+reports 44/44 native, 561 Python tests, and no required skips. The
+[Swift bridge](https://github.com/hwspen7/AeroSpatial/actions/runs/50424903302/job/155583947896)
+reported 159 tests and zero failures. The
+[iPhone simulator](https://github.com/hwspen7/AeroSpatial/actions/runs/50424903362/job/155583947557)
+reported 19 tests with zero failures and `TEST SUCCEEDED`. The same source
+passed the original committed-map rollback command and the separate recorded and
+synthetic scene-scale gate at the declared catalog bounds.
+
+```text
+100% tests passed out of 44
+Ran 561 tests in 130.022s
+OK
+Stage naming matches: 0
+{"discovered": 11, "errors": 0, "expected": 11, "expected_failures": 0, "failures": 0, "passed": true, "run": 11, "skipped": 0}
+{"discovered": 19, "errors": 0, "expected": 19, "expected_failures": 0, "failures": 0, "passed": true, "run": 19, "skipped": 0}
+{"discovered": 2, "errors": 0, "expected": 2, "expected_failures": 0, "failures": 0, "passed": true, "run": 2, "skipped": 0}
+{"discovered": 8, "errors": 0, "expected": 8, "expected_failures": 0, "failures": 0, "passed": true, "run": 8, "skipped": 0}
+{"discovered": 13, "errors": 0, "expected": 13, "expected_failures": 0, "failures": 0, "passed": true, "run": 13, "skipped": 0}
+{"discovered": 5, "errors": 0, "expected": 5, "expected_failures": 0, "failures": 0, "passed": true, "run": 5, "skipped": 0}
+{"discovered": 20, "errors": 0, "expected": 20, "expected_failures": 0, "failures": 0, "passed": true, "run": 20, "skipped": 0}
+{"discovered": 3, "errors": 0, "expected": 3, "expected_failures": 0, "failures": 0, "passed": true, "run": 3, "skipped": 0}
+```
