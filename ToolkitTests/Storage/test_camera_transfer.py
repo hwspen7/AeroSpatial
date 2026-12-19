@@ -112,9 +112,19 @@ class CameraTransferTests(unittest.TestCase):
 
     def test_os_publish_failure_preserves_source_and_cleans_private_stage(self):
         import os
-        if os.name != 'posix':
-            self.skipTest('POSIX filename limit check')
-        limit=os.pathconf(self.root,'PC_NAME_MAX')
+        if os.name == 'nt':
+            import ctypes
+            from ctypes import wintypes
+            limit_value = wintypes.DWORD()
+            query = ctypes.WinDLL('kernel32', use_last_error=True).GetVolumeInformationW
+            query.argtypes = [wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD, wintypes.LPDWORD,
+                              wintypes.LPDWORD, wintypes.LPDWORD, wintypes.LPWSTR, wintypes.DWORD]
+            query.restype = wintypes.BOOL
+            if not query(self.root.anchor, None, 0, None, ctypes.byref(limit_value), None, None, 0):
+                raise ctypes.WinError(ctypes.get_last_error())
+            limit = limit_value.value
+        else:
+            limit = os.pathconf(self.root, 'PC_NAME_MAX')
         before=set(self.root.iterdir())
         data=self.source.read_bytes()
         with self.assertRaises(OSError):

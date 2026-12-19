@@ -261,7 +261,7 @@ swift run aerospatial-scenario /tmp/swift-loop.jsonl 5 42 2
 PYTHONPATH=. python3 -m aerospatial_tools validate /tmp/swift-loop.jsonl
 ```
 
-For Windows, `Scripts/Run-Checks.ps1` runs the **C++ and Python** suites. The native Swift package is supported on Linux/macOS; compiling the iOS app requires a Mac.
+On Windows, run `pwsh -File Scripts/Run-Checks.ps1` with the locked developer dependencies installed. It builds and loads the shared C SDK and all probes, runs the Release C++ and strict Python suites without skips, and owns an isolated temporary workspace. Missing tools, dependencies, or artifacts fail the command. The native Swift package is supported on Linux/macOS; compiling the iOS app requires a Mac.
 
 ### Local spatial observation memory
 

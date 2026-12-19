@@ -170,6 +170,28 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - name: Install locked Windows check dependencies
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r Scripts/Dependencies/runtime.lock
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Exercise the public Windows check command
+        run: pwsh -NoProfile -NonInteractive -File Scripts/Run-Checks.ps1
+      - name: Prove Windows check workspace isolation
+        run: python -m aerospatial_tools.Validation.audit_gate windows-checks-isolation
+      - name: Require missing Windows check prerequisites to fail
+        run: |
+          $env:PYTHONPATH = (Get-Location).Path
+          python Scripts/Distribution/check-windows-prerequisites.py artifacts
+          if ($LASTEXITCODE -eq 0) { throw 'Missing Windows artifacts unexpectedly passed preflight' }
+          python -m venv "$env:RUNNER_TEMP/checks-missing-dependencies"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $emptyPython = "$env:RUNNER_TEMP/checks-missing-dependencies/Scripts/python.exe"
+          pwsh -NoProfile -NonInteractive -File Scripts/Run-Checks.ps1 -Python $emptyPython
+          if ($LASTEXITCODE -eq 0) { throw 'Missing Python dependencies unexpectedly passed the Windows entry' }
+          exit 0
       - name: Compile and test native library
         run: |
           cmake -S Kernel -B build-native
