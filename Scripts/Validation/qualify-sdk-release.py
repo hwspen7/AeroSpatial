@@ -373,7 +373,10 @@ def fetched_release(repo,expected,folder,*,require_prerelease=False):
     assets=info.get('assets',[])
     archive_name,manifest_name=names()
     folder.mkdir(exist_ok=False)
-    for name,limit in ((manifest_name,MANIFEST_LIMIT),(archive_name,ARCHIVE_LIMIT)):
+    signature_name = manifest_name.removesuffix('.json') + '.sigstore.json'
+    from aerospatial_tools.Validation.sdk_release_signatures import SIGNATURE_LIMIT
+    for name,limit in ((manifest_name,MANIFEST_LIMIT),(archive_name,ARCHIVE_LIMIT),
+                       (signature_name,SIGNATURE_LIMIT)):
         candidates=[asset for asset in assets if asset.get('name')==name]
         url=f'https://github.com/{repo}/releases/download/{tag}/{name}'
         require(len(candidates)==1 and candidates[0].get('state')=='uploaded'
@@ -451,6 +454,13 @@ def main():
                     folders=(space/'old-download',space/'new-download')
                     for expected,folder in zip((old,new),folders):
                         fetched_release(args.repo,expected,folder,require_prerelease=args.require_prerelease)
+                    # The new source revision pins the signer for both generations,
+                    # while each attested manifest separately pins its own source.
+                    from aerospatial_tools.Validation.sdk_release_signatures import verify_pair
+                    archive_name, manifest_name = names()
+                    bundle_name = manifest_name.removesuffix('.json') + '.sigstore.json'
+                    for folder in folders:
+                        verify_pair(folder/archive_name, folder/manifest_name, folder/bundle_name, new[1])
                 else:
                     folders=(args.old_assets,args.new_assets)
                 rows=[verify(folder,expected,space/role,args.legacy_probe_dir)

@@ -119,6 +119,8 @@ jobs:
         with:
           python-version: '3.11'
       - name: Compile the old-header client and verify both public downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
