@@ -2137,3 +2137,58 @@ It does not replace the frozen full-frontier contract, define a per-frame
 zero-error requirement, or change the separate strict revisit and coded
 translation results. Medium remains the EuRoC full-frontier acceptance
 benchmark with 1,710 independently scored exposures.
+
+## Surveyed site, host observations and durable route acceptance
+
+Exact code and governance source `7b870455dea63c0cdddecc8632fef9cb8525f7e7`. The existing passive camera, recorder, capture and fusion interfaces remain compatible. Evidence below comes from a fresh checkout, fresh native targets, and a hash-locked dependency environment.
+
+| Local engineering gate | State | Evidence |
+| --- | ---: | --- |
+| Geographic site alignment | 1 | Forward/inverse WGS 84 ENU and explicit ellipsoid/orthometric height; independent IOGP/PROJ control errors 0.171, 0.300, 0.231 mm. Synthetic independent holdout maximum 6.2806e-9 m against 0.02 m. |
+| Pose stream and metric map interchange | 1 | Typed reasons, quality, covariance and separate clocks; actual installed H.264 capture/replay emitted six validated pose records; durable surveyed map export/import and bounded corrupted-input rejection passed. |
+| Optional GNSS, pressure and magnetic observations | 1 | Common estimator with calibrated noise and delay; analytic position RMSE 0.021570 m versus 1.598468 m without raw updates, positive covariance, and negative controls. |
+| Durable long-route map scale | 1 | Incremental commits, merge and reopen measured in separate processes on both workloads within fixed budgets; all landmarks retained. |
+
+| Workload | Unique poses | Route length | Incremental commit p99 / peak RSS | Reopen / peak RSS | Merge / peak RSS | Reopened landmarks |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Analytic route | 161 | 3200.000 m | 3.158 ms / 62.29 MiB | 8.723 ms / 61.43 MiB | 17.273 ms / 77.86 MiB | 2592, 0 missing |
+| Recorded optical route with analytic landmarks | 1710 | 75.602 m | 5.272 ms / 64.63 MiB | 91.688 ms / 65.33 MiB | 58.163 ms / 79.32 MiB | 5472, 0 missing |
+
+Pinned public input: [ETH EuRoC Medium archive](https://doi.org/10.3929/ethz-b-000690084), SHA-256 `0cf5d44baf7aac5d6d705dfb6c5abdd097139bc95aa252dc0c00c66d479ebfc2`, In Copyright - Non-Commercial Use Permitted. The map route uses the original recorded optical motion and analytic landmarks; its maximum geometry error is a fixture correctness check, not a real-scene or physical flight accuracy claim.
+
+The original recorder rejected geographic events and could not publish opt-in pose output. The 800-landmark baseline issued 800 indexed SQL selects; the batched path required four with unchanged recovered pose. Skipping holdout validation in an isolated checkout made the contradictory survey assertion fail. Rehashing a map with oversized control counts originally passed; the regression now rejects it using the existing admission limit. Full integration initially ran 770 tests with one existing governance inventory assertion failing because five actual new boundaries were not registered. The revised inventory verifies all 121 without changing the detector.
+
+The raw-input simulation does not represent DJI hardware availability. Consumer DJI SDK use remains on the fused callback path. Site alignment declares WGS 84 and explicit vertical datum/geoid; the fixture independent data and survey residuals are kept separate from simulated geometry. The installed H.264 replay labels clocks as replay-projected and exposes loss reasons without inventing exposure timing.
+
+### Exact acceptance commands and outputs
+
+```text
+$ audit-gate strict-tests --expected-count 36 ToolkitTests.EngineHost.test_site_recording ToolkitTests.Algorithms.test_site_geodesy ToolkitTests.Observation.test_raw_measurements ToolkitTests.Observation.test_engine_output ToolkitTests.LoopClosure.test_map_exchange ToolkitTests.Mapping.test_long_route_scale
+{"discovered":36,"errors":0,"expected":36,"expected_failures":0,"failures":0,"passed":true,"run":36,"skipped":0}
+$ audit-gate governance-inventory
+{"discovered":121,"documented":true,"drift":[],"missing":[],"passed":true,"platform_contract":true,"registered":121,"stale":[]}
+$ OPENBLAS_NUM_THREADS=1 python -m aerospatial_tools.MapQualification.long_route_scale --recorded-archive /path/to/V1_02_medium.zip
+{"analytic":{"limits":{"commit_max_ns":1000000000,"commit_p99_ns":150000000,"map_error_m":1e-7,"merge_ns":10000000000,"peak_rss_bytes":536870912,"reopen_ns":1000000000},"passed":true,"phases":{"incremental":{"commit_max_ns":5544463,"commit_p99_ns":3158208,"committed_observations":181,"elapsed_ns":473328245,"passed":true,"peak_rss_bytes":65310720,"peak_rss_counter":"linux-vm-hwm","pid":210,"refusals":["stale","nonfinite","disconnected","capacity"]},"merge":{"added_landmarks":1088,"common_landmarks":384,"elapsed_ns":17273194,"passed":true,"peak_rss_bytes":81641472,"peak_rss_counter":"linux-vm-hwm","pid":227,"refusals":["timeout","corrupt-registration","stale-snapshot","capacity"],"snapshot":"5e110a50eb858975b0d004bde3c34fdb09a3e9352768aabef6004343cddcd913"},"reopen":{"elapsed_ns":8723332,"max_map_error_m":4.824010174284328e-12,"max_one_m_axis_error_m":2.5823253078262514e-14,"max_position_error_m":4.835001851585869e-12,"missing_landmarks":0,"passed":true,"peak_rss_bytes":64417792,"peak_rss_counter":"linux-vm-hwm","pid":252,"snapshot":"5e110a50eb858975b0d004bde3c34fdb09a3e9352768aabef6004343cddcd913","verified_frames":161,"verified_landmarks":2592}},"source":{"catalog_cell_m":100,"distance_m":3200,"frames":161,"hardware_attested":false,"kind":"analytic-motion-analytic-geometry"}},"passed":true,"recorded":{"limits":{"commit_max_ns":1000000000,"commit_p99_ns":150000000,"map_error_m":1e-7,"merge_ns":10000000000,"peak_rss_bytes":536870912,"reopen_ns":1000000000},"passed":true,"phases":{"incremental":{"commit_max_ns":38659884,"commit_p99_ns":5271602,"committed_observations":1890,"elapsed_ns":4968968878,"passed":true,"peak_rss_bytes":67768320,"peak_rss_counter":"linux-vm-hwm","pid":281,"refusals":["stale","nonfinite","disconnected","capacity"]},"merge":{"added_landmarks":2400,"common_landmarks":672,"elapsed_ns":58162977,"passed":true,"peak_rss_bytes":83177472,"peak_rss_counter":"linux-vm-hwm","pid":372,"refusals":["timeout","corrupt-registration","stale-snapshot","capacity"],"snapshot":"b7620226d4592bfd3c563dc39b64aed3b6575d1e009e0a47408d291c9530390c"},"reopen":{"elapsed_ns":91688245,"max_map_error_m":1.9455418026387906e-12,"max_one_m_axis_error_m":5.849640731836706e-13,"max_position_error_m":1.887536433910743e-12,"missing_landmarks":0,"passed":true,"peak_rss_bytes":68505600,"peak_rss_counter":"linux-vm-hwm","pid":401,"snapshot":"b7620226d4592bfd3c563dc39b64aed3b6575d1e009e0a47408d291c9530390c","verified_frames":1710,"verified_landmarks":5472}},"source":{"archive_sha256":"0cf5d44baf7aac5d6d705dfb6c5abdd097139bc95aa252dc0c00c66d479ebfc2","catalog_cell_m":9,"dataset":"EuRoC MAV Vicon Room 1 02 medium","distance_m":75.60170191017171,"frames":1710,"hardware_attested":false,"kind":"recorded-optical-motion-analytic-geometry","rights":"In Copyright - Non-Commercial Use Permitted"}}}
+$ OPENBLAS_NUM_THREADS=1 audit-gate sequence-truth /path/to/V1_02_medium.zip
+{"attitude_rmse_deg":3.3574911347146927,"checks":{"attitude":true,"coverage":true,"position":true,"relative_attitude":true,"relative_position":true},"coverage":1,"covered_frames":1710,"estimate_sha256_before_reference_access":"9cf474fb8d05684016e363794c1ecb50c77acf075622da66a68fe879babc9fe5","estimated_frames":1710,"expected_frames":1710,"failure":null,"first_losses":[],"gauge":"post-estimation first-frame translation and yaw only, fixed metric scale","hardware_attested":false,"input_archive_sha256":"0cf5d44baf7aac5d6d705dfb6c5abdd097139bc95aa252dc0c00c66d479ebfc2","limits":{"attitude_rmse_deg":5,"coverage":1,"position_rmse_m":0.25,"relative_attitude_p95_deg":4,"relative_position_p95_m":0.15},"loss_recovery":{"passed":true,"reason":"lost tracks","retry_exact":true,"state_unchanged":true},"lost_frames":0,"passed":true,"position_rmse_m":0.20628202201889892,"reference_frames":1710,"reference_source":"raw-vicon","rejected_right_only_timestamps_ns":["1403715609412143104"],"relative_attitude_p95_deg":1.9775273778283642,"relative_pair_count":1690,"relative_position_p95_m":0.09367689697013315,"sequence":"Vicon Room 1 02 medium","startup":{"accepted":true,"metric_anchor_replay_used":true,"mode":"metric stereo/inertial motion","stationary_failure":"inertial startup must be stationary; refusing to guess velocity or gravity"}}
+$ python Scripts/Validation/run-regression-suite.py all
+{"discovered":770,"errors":0,"expected":770,"expected_failures":0,"failures":0,"passed":true,"run":770,"skipped":0}
+$ ctest --test-dir BUILD --output-on-failure
+100% tests passed out of 44
+$ python Scripts/Validation/check-descriptive-naming.py
+Stage naming matches: 0
+$ audit-gate capability-score
+{"categories":[{"category":"Runtime architecture","passed":8,"score":15,"total":8,"weight":15},{"category":"Fusion and telemetry observations","passed":7,"score":20,"total":7,"weight":20},{"category":"Visual frontend and degradation","passed":13,"score":20,"total":13,"weight":20},{"category":"Backend optimization and loop closure","passed":10,"score":15,"total":10,"weight":15},{"category":"Mapping and geospatial alignment","passed":12,"score":15,"total":12,"weight":15},{"category":"Calibration and time offset","passed":8,"score":10,"total":8,"weight":10},{"category":"Robustness and graceful degradation","passed":7,"score":5,"total":7,"weight":5}],"gates":65,"maximum":100,"mutations_red":16,"passed":true,"total_score":100}
+```
+
+Standalone installed H.264 capture and replay outputs:
+
+```json
+{"events_sha256":"2cf721db54a68cee537d627063e64d708083871cf688acb8d6f852878e27b48d","frames":6,"records":18,"video_sha256":"5945066abdf1c966ee72c7ed46c9ff5cece1c8e90862309da3f4425221d288ec"}
+{"dispositions":{"accepted":12,"initial":1,"lost":5},"evidence_kind":"passive-host-replay","exposure_verified_frames":0,"frames":6,"hardware_attested":false,"pose_clock":"replay-projected-host","pose_output_records":6,"records":18,"site_reference":{"axes":["east","north","up"],"frame_id":"surveyed-site","horizontal_datum":"WGS84","origin":{"ellipsoidal_height_m":100,"geoid_undulation_m":null,"latitude_deg":40,"longitude_deg":-83,"reported_height_m":100,"vertical_datum":"ellipsoid","vertical_reference":null},"unit":"m"}}
+```
+
+### Exact hosted verification
+
+- [iPhone simulator](https://github.com/hwspen7/AeroSpatial/actions/runs/50523697335/job/155894464307): verified checkout of `7b87045`, 23/23 tests, zero failures, `** TEST SUCCEEDED **`.
+- [Foundation CI](https://github.com/hwspen7/AeroSpatial/actions/runs/50523697341): still running at this local receipt; no hosted Foundation pass is credited here.
