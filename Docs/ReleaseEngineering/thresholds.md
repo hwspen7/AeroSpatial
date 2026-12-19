@@ -633,3 +633,15 @@ to separate continuous viewing from revisits. It composes conjunctively
 with the ten-frame minimum and never overrides it. The default adds no
 receipt interval beyond the existing frame separation. The public MAV
 replay supplies its independently specified twenty-second gap.
+
+The global inverted index packs each unique word posting as the
+position-tagged word followed by a keyframe slot. The 1,000-record cap
+requires ten low bits, and the four tag values and 24 descriptor bits
+require 26 high bits. Use 64-bit words. Four descriptor words per
+feature, 1,200 features and 1,000 keyframes bound the complete index at
+4,800,000 postings and 38,400,000 bytes, excluding fixed arrays and
+transient merge or query scratch. Each binary run represents a power-of-two
+number of committed keyframes. At most ten immutable runs exist, and
+merging allocates at most one additional index-sized buffer. Queries scan
+only contiguous ranges of exact matching words in these runs; candidate
+votes and independent two-band admission are unchanged.

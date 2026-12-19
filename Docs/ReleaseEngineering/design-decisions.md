@@ -560,3 +560,11 @@ from a downsampled pixel grid: distinct off-phase resampling coordinates
 can produce locally unique ORB descriptions of an identical periodic
 scene. A size-bounded template search tests for repeated texture in the
 image itself. It is an ambiguity gate rather than a loop ranking input.
+
+Use compact ordered global postings instead of scanning each keyframe
+word list. A Python dictionary with a heap object per word/posting
+has prohibitive memory overhead at the cap. A single sorted dense array
+requires copying the entire active database for every frame. Binary
+sorted runs bound resident storage, amortize insertions and permit
+exact binary lookup without visiting unrelated frames. Stage new runs
+before commit; a timeout or resource failure keeps existing runs intact.
