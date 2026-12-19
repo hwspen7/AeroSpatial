@@ -42,7 +42,7 @@ _CONTRACTS = {
     "tracking-recovery": ("ToolkitTests.Mapping.test_tracking_recovery",),
     "external-host": ("ToolkitTests.ExternalHost.test_headless_installed_host",),
     "studio-diagnostic-history": (
-        "ToolkitTests.StudioContracts.test_diagnostic_history", "Studio.history_check",
+        "ToolkitTests.StudioContracts.test_diagnostic_history", "Studio.Checks.history_check",
     ),
     "studio-session-rotation": ("ToolkitTests.Integration.test_studio_live_device",),
     "focused-test-enforcement": ("ToolkitTests.Transport.test_audit_gate",),
@@ -252,7 +252,7 @@ def main(argv=None):
         if (result.returncode or "testSharedExportSchemaFixture" not in combined
                 or re.search(r"Executed [1-9]\d* tests?, with 0 failures", combined) is None):
             parser.exit(1, "Swift export schema test did not pass\n")
-        return _test_contract(("ToolkitTests.Data.test_safe_export_schema",
+        return _test_contract(("ToolkitTests.Governance.test_safe_export_schema",
                                "ToolkitTests.Data.test_foundation"))
     if args.command == "strict-tests":
         if not all(_TEST_MODULE.fullmatch(name) for name in args.modules):
