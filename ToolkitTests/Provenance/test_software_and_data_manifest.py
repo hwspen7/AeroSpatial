@@ -31,6 +31,9 @@ class OriginInventoryTests(unittest.TestCase):
         commands = [
             "python -m pip --no-cache-dir install --require-hashes -r runtime.lock",
             'swift Scripts/Dependencies/fetch-runtime.swift "$url" "$archive"',
+            'sudo apt-get install -y ffmpeg',
+            'brew install ffmpeg@8',
+            'choco install ffmpeg --version=7.1.1 --yes --no-progress',
         ]
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

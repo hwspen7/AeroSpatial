@@ -27,7 +27,7 @@ DISTRIBUTION = {'sdk-bundled', 'platform-supplied', 'separate-install', 'build-o
 NOTICE_ROOT = 'share/licenses/aerospatial'
 GCC_NOTICES = ('GCC_RUNTIME_GPL.txt', 'GCC_RUNTIME_EXCEPTION.txt', 'TOOLCHAIN_COPYRIGHT.txt')
 ASSET_EXTENSIONS = re.compile(r'\.(np[yz]|onnx|pt|safetensors|mlmodel|tflite|pb|264|h264|hevc|mp4|wav|bag|mcap|parquet|ply|glb|h5|jsonl|zip|tar|tgz|gz)$', re.I)
-WORKFLOW_SELECTOR = re.compile(r'(?:^|\s)(?:uses:|container:|runs-on:|pip (?:--[\w-]+\s+)*install |swift Scripts/Dependencies/fetch-runtime\.swift|playwright install |brew install |apt-get install |pod install |bash Scripts/Dependencies/install-xcodegen\.sh|export CC=|MACOSX_DEPLOYMENT_TARGET=)|-static-libstdc\+\+')
+WORKFLOW_SELECTOR = re.compile(r'(?:^|\s)(?:uses:|container:|runs-on:|pip (?:--[\w-]+\s+)*install |swift Scripts/Dependencies/fetch-runtime\.swift|playwright install |brew install |apt-get install |choco install |pod install |bash Scripts/Dependencies/install-xcodegen\.sh|export CC=|MACOSX_DEPLOYMENT_TARGET=)|-static-libstdc\+\+')
 
 
 def require(condition, reason):

@@ -5,6 +5,8 @@
     "chromium",
     "clang",
     "cuda-bindings",
+    "ffmpeg",
+    "libx264",
     "nvidia-cuda-runtime-cu12",
     "onnx",
     "playwright",
@@ -111,6 +113,14 @@
       "source": "https://developer.apple.com/macos/",
       "version": "macOS 27.0+ libSystem and libc++"
     },
+    "ffmpeg": {
+      "distribution": "build-only",
+      "license": "LGPL-2.1-or-later in default builds; GPL terms apply when built with libx264",
+      "license_source": "https://ffmpeg.org/legal.html",
+      "license_status": "source-notice",
+      "source": "https://ffmpeg.org/download.html",
+      "version": "runner-supplied or distribution package; Chocolatey 7.1.1; Homebrew ffmpeg@8; Ubuntu ffmpeg"
+    },
     "gcc": {
       "distribution": "build-only",
       "license": "Not independently established for resolved distribution",
@@ -150,6 +160,14 @@
       "license_status": "vendor-terms",
       "source": "project.yml",
       "version": "iOS 17.0 deployment target; installed iOS SDK version determined by Xcode"
+    },
+    "libx264": {
+      "distribution": "build-only",
+      "license": "GPL-2.0-or-later upstream; no license or codec binaries distributed with the SDK",
+      "license_source": "https://code.videolan.org/videolan/x264/-/blob/master/COPYING",
+      "license_status": "source-notice",
+      "source": "https://www.videolan.org/developers/x264.html",
+      "version": "FFmpeg package encoder; runner-resolved and never linked into the SDK"
     },
     "msvc": {
       "distribution": "build-only",
@@ -479,17 +497,14 @@
     }
   },
   "python_inputs": {
+    "base": [],
     "build-system": [
       "setuptools==84.2.1"
     ],
-    "base": [],
-    "vision": [
-      "opencv-python-headless>=4.6",
+    "cuda": [
       "numpy>=1.24",
-      "psutil>=5.9"
-    ],
-    "privacy": [
-      "cryptography>=41"
+      "numba>=0.60",
+      "numba-cuda>=0.4"
     ],
     "mapping": [
       "numpy>=1.24",
@@ -497,10 +512,13 @@
       "opencv-python-headless>=4.6",
       "psutil>=5.9"
     ],
-    "cuda": [
+    "privacy": [
+      "cryptography>=41"
+    ],
+    "vision": [
+      "opencv-python-headless>=4.6",
       "numpy>=1.24",
-      "numba>=0.60",
-      "numba-cuda>=0.4"
+      "psutil>=5.9"
     ]
   },
   "repository_assets": {
@@ -691,6 +709,14 @@
     ],
     [
       ".github/workflows/core-tests.yml",
+      "brew install ffmpeg@8"
+    ],
+    [
+      ".github/workflows/core-tests.yml",
+      "choco install ffmpeg --version=7.1.1 --yes --no-progress"
+    ],
+    [
+      ".github/workflows/core-tests.yml",
       "container: ros:jazzy-ros-base@sha256:72ddfbf080e5aa3f12270626523dbfd8f38a2becb494ef19d40850196bf33adb"
     ],
     [
@@ -864,6 +890,10 @@
     [
       ".github/workflows/core-tests.yml",
       "runs-on: windows-latest"
+    ],
+    [
+      ".github/workflows/core-tests.yml",
+      "sudo apt-get install -y ffmpeg"
     ],
     [
       ".github/workflows/core-tests.yml",
