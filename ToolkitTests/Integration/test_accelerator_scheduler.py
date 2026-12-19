@@ -168,28 +168,35 @@ class AcceleratorSchedulerTests(unittest.TestCase):
         expected=runner.infer(self.data)[0]
         if os.name=='posix':
             import psutil
-            with ThreadPoolExecutor(max_workers=1) as executor:
-                underway=executor.submit(runner.infer,self.data)
-                limit=time.monotonic()+1
-                stopped=None
-                while stopped is None and time.monotonic()<limit:
-                    for child in psutil.Process().children():
-                        try:
-                            if 'aerospatial_tools.Perception.inference_worker' in child.cmdline():
-                                os.kill(child.pid,signal.SIGSTOP)
-                                stopped=child.pid
-                                break
-                        except (ProcessLookupError,psutil.NoSuchProcess):
-                            continue
-                    if stopped is None:
-                        time.sleep(.001)
-                self.assertIsNotNone(stopped,'real contained inference worker was not observed')
-                with self.assertRaises(TimeoutError):
-                    underway.result(timeout=4)
+            from unittest.mock import patch
+            from aerospatial_tools.Perception.contained_inference_worker import ContainedWorker
+            real_request=ContainedWorker.request
+            stopped=[]
+
+            def stop_at_request_barrier(worker,payload,deadline_ns):
+                # The real child is ready but cannot compute before receiving
+                # the real request. Stop it at this barrier rather than racing
+                # a small CPU inference from a process-list polling loop.
+                worker.ready(deadline_ns)
+                child=psutil.Process(worker.pid)
+                os.kill(child.pid,signal.SIGSTOP)
+                ready_by=min(time.monotonic()+1.,deadline_ns/1e9)
+                while child.status()!=psutil.STATUS_STOPPED and time.monotonic()<ready_by:
+                    time.sleep(.001)
+                self.assertEqual(child.status(),psutil.STATUS_STOPPED)
+                stopped.append(child.pid)
+                return real_request(worker,payload,deadline_ns)
+
+            with patch.object(ContainedWorker,'request',stop_at_request_barrier):
+                with ThreadPoolExecutor(max_workers=1) as executor:
+                    underway=executor.submit(runner.infer,self.data)
+                    with self.assertRaises(TimeoutError):
+                        underway.result(timeout=4)
+            self.assertEqual(len(stopped),1,'exactly one real inference worker must stop')
             self.assertIsNone(runner.last_dispatch)
             self.assertEqual(budget.reserved_bytes,(0,0))
             with self.assertRaises(ProcessLookupError):
-                os.kill(stopped,0)
+                os.kill(stopped[0],0)
         # Windows runs the actual blocking process test through its Job
         # Object in the containment suite; qualify real inference here too.
         result,_=runner.infer(self.data)
