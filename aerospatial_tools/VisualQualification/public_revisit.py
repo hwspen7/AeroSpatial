@@ -104,7 +104,7 @@ def replay(path):
                              "Scripts/Validation/qualify-sequence-truth.py"))
     cv2.setNumThreads(1)
     cv2.setRNGSeed(0)
-    matcher = PlaceRecognizer(epoch=0)
+    matcher = PlaceRecognizer(epoch=0, minimum_separation_ns=MIN_REVISIT_NS)
     decisions, outcomes, index = [], Counter(), {}
     path = Path(path)
     if path.is_symlink():
