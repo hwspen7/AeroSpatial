@@ -20,9 +20,48 @@ def tracked_files() -> list[str]:
     return [path.decode("utf-8") for path in output.split(b"\0") if path]
 
 
-def check() -> list[str]:
+# Detect CJK ideographs, Kana, Hangul and Bopomofo without rejecting common
+# scientific notation, mathematical symbols, or English typographic punctuation.
+NON_ENGLISH_SCRIPT = re.compile(
+    r"[\u1100-\u11ff\u2e80-\u2fff\u31c0-\u31ef"
+    r"\u3040-\u318f\u31a0-\u31bf\u31f0-\u31ff"
+    r"\u3400-\u4dbf\u4e00-\u9fff\ua960-\ua97f"
+    r"\uac00-\ud7ff\uf900-\ufaff\uff66-\uff9f"
+    r"\U0001aff0-\U0001b16f\U00020000-\U0002ffff"
+    r"\U00030000-\U000323af]"
+)
+
+
+def english_language_issues(paths: list[str]) -> list[str]:
     issues: list[str] = []
+    for name in paths:
+        if NON_ENGLISH_SCRIPT.search(name):
+            issues.append(f"Use English in tracked paths: {name!a}")
+        content = (ROOT / name).read_bytes()
+        encoding = "utf-8-sig"
+        if content.startswith((b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff")):
+            encoding = "utf-32"
+        elif content.startswith((b"\xff\xfe", b"\xfe\xff")):
+            encoding = "utf-16"
+        elif b"\x00" in content:
+            continue  # Not a Unicode text file.
+        try:
+            text = content.decode(encoding)
+        except UnicodeDecodeError:
+            continue  # Non-text assets are reviewed separately.
+        for number, line in enumerate(text.splitlines(), 1):
+            match = NON_ENGLISH_SCRIPT.search(line)
+            if match:
+                issues.append(
+                    f"Use English in tracked text: {name!a}:{number} "
+                    f"(U+{ord(match[0]):04X})"
+                )
+    return issues
+
+
+def check() -> list[str]:
     paths = tracked_files()
+    issues = english_language_issues(paths)
     files = set(paths)
     per_folder = Counter()
     for name in paths:
@@ -123,4 +162,4 @@ if __name__ == "__main__":
     if findings:
         print("\n".join(f"ERROR: {finding}" for finding in findings), file=sys.stderr)
         raise SystemExit(1)
-    print("Layout OK: shallow folders, dynamic C++ registration, Python imports and Markdown links verified.")
+    print("Layout OK: shallow folders, dynamic C++ registration, Python imports, Markdown links and English text checks verified.")
