@@ -537,3 +537,19 @@ frame. The accepted trajectory and map are published by the same backend
 transaction; refusal leaves the most recent admissible map generation.
 Verify live frame, disconnect, projective-only and stale-revision paths,
 then measure and deliberately corrupt the full candidate-to-map route.
+
+Appearance-originated metric evidence also retains bounded structured
+verification data in the same graph ledger transaction. A reference to an
+external file can be lost, and copying a raw match array multiplies persistent
+state by the detector's feature budget. Retain the two image identities, the
+association digest, the selected model, separate fit and holdout counts, and
+a reprojection diagnostic. Independently supplied metric observations retain
+their own source and digest without claiming image-based validation.
+
+The sparse solver keeps its evaluation limit. Raising that limit can hide a
+conditioning problem; feeding dense finite differences scales poorly with
+route length. Use an anchored weighted linear translation initialization at
+the initial rotations, then the existing nonlinear robust objective with
+Jacobian column scaling, keeping the old initialization if the warm start
+has a higher robust cost. Validate on a long route with several returns and
+re-run the original graph tests to preserve previous behavior.

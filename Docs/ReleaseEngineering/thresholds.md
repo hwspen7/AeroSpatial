@@ -587,3 +587,13 @@ same index in 50 seconds. This is a storage/work allocation rather than
 a minimum aircraft speed. A host may configure a different positive
 monotonic interval for a different coverage budget. An expired observation
 does not move the keyframe sampling frontier.
+
+The optional appearance-verification ledger uses three existing 64-digit
+SHA-256 fields and the existing 64-character identifier budget for its model.
+Fit and holdout counts together must fit the visual front end's existing
+5,000-feature bound. Each partition must report at least one inlier and no
+more inliers than its counted matches, and their inlier sum must account for
+the declared geometry support. Reprojection diagnostics must be finite
+and nonnegative; their algorithm-specific gate is owned by the independent
+geometric verifier. No graph iteration, robust loss, or route pass threshold
+changes with numerical preconditioning.
