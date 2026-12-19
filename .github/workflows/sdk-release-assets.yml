@@ -19,6 +19,10 @@ on:
         required: false
         type: boolean
         default: false
+      candidate_revision:
+        description: 'Exact candidate commit from the signed release package receipt'
+        required: false
+        type: string
       old_tag:
         description: Published legacy SDK tag (leave empty for packaging)
         required: false
@@ -71,6 +75,7 @@ jobs:
       BASELINE_REVISION: a0929f934da5e2a516437254f87556d68eeb62e2
       CANDIDATE_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
       RELEASE_REPO: ${{ github.repository }}
+      PUBLIC_CANDIDATE_REVISION: ${{ inputs.candidate_revision }}
       OLD_TAG: ${{ inputs.old_tag }}
       NEW_TAG: ${{ inputs.new_tag }}
       OLD_PIN: ${{ inputs[matrix.old_digest] }}
@@ -118,6 +123,9 @@ jobs:
           fi
           test "$(git -C legacy-source rev-parse HEAD)" = "$BASELINE_REVISION"
           test "$(git rev-parse HEAD)" = "$CANDIDATE_REVISION"
+          if [[ -n "${OLD_TAG}${NEW_TAG}${OLD_PIN}${NEW_PIN}" ]]; then
+            test "$PUBLIC_CANDIDATE_REVISION" = "$CANDIDATE_REVISION"
+          fi
           for role in old new; do
             source=Kernel
             minor=6
@@ -147,7 +155,7 @@ jobs:
           out="$scratch/sdk-release-output"
           mkdir "$out"
           if [[ -n "${OLD_TAG}${NEW_TAG}${OLD_PIN}${NEW_PIN}" ]]; then
-            python Scripts/Validation/qualify-sdk-release.py published "$RELEASE_REPO" "$client/legacy-bin" \
+            python Scripts/Validation/qualify-sdk-release.py published "$RELEASE_REPO" "$client/legacy-bin" --require-prerelease \
               --old "$OLD_TAG" "$BASELINE_REVISION" "$OLD_PIN" 4 \
               --new "$NEW_TAG" "$CANDIDATE_REVISION" "$NEW_PIN" 6 | tee "$out/published-matrix.json"
           else
