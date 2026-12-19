@@ -36,6 +36,9 @@ Run `audit-gate capability-score` from the root of the repository in its publish
 | independent-public-method | `audit-gate sequence-truth-method` | exit 0; passed=true; run=20; skipped=0 |
 | consumer-video-without-exposure | `audit-gate strict-tests --expected-count 1 ToolkitTests.Observation.test_consumer_observations.ConsumerObservationTests.test_compressed_monocular_video_keeps_scale_and_exposure_unproven` | exit 0; passed=true; run=1; skipped=0 |
 | camera-imu-input-quality | `audit-gate exposure-clock-contract` | exit 0; passed=true; run=20; skipped=0 |
+| aerial-coded-motion-matrix | `audit-gate aerial-video-robustness` | exit 0; passed=true; run=13; skipped=0 |
+| aerial-geometric-observability | `audit-gate strict-tests --expected-count 4 ToolkitTests.Observation.test_aerial_frontend` | exit 0; passed=true; run=4; skipped=0 |
+| coded-fixture-provenance | `audit-gate strict-tests --expected-count 6 ToolkitTests.Observation.test_aerial_replay` | exit 0; passed=true; run=6; skipped=0 |
 
 ## Backend optimization and loop closure (15)
 
@@ -58,6 +61,8 @@ Run `audit-gate capability-score` from the root of the repository in its publish
 | map-false-place-rejection | `audit-gate strict-tests --expected-count 1 ToolkitTests.Spatial.test_relocalization.RelocalizationTests.test_visual_similarity_alone_cannot_override_3d_geometry` | exit 0; passed=true; run=1; skipped=0 |
 | map-capacity-and-archive-rejection | `audit-gate strict-tests --expected-count 2 ToolkitTests.Mapping.test_large_map_scale` | exit 0; passed=true; run=2; skipped=0 |
 | map-registration-holdout | `audit-gate strict-tests --expected-count 1 ToolkitTests.DeveloperContracts.test_submap_alignment.SessionAlignmentTests.test_good_training_fit_does_not_overrule_failed_holdout` | exit 0; passed=true; run=1; skipped=0 |
+| certified-low-parallax-ground-scale | `audit-gate strict-tests --expected-count 8 ToolkitTests.Observation.test_ground_scale` | exit 0; passed=true; run=8; skipped=0 |
+| uncertified-plane-fault | `audit-gate capability-mutation ground-reference-certification` | exit 0; baseline_passed=true; mutant_red=true; failures>=1 |
 
 ## Calibration and time offset (10)
 
@@ -69,6 +74,8 @@ Run `audit-gate capability-score` from the root of the repository in its publish
 | clock-confidence-mutation | `audit-gate capability-mutation clock-confidence` | exit 0; baseline_passed=true; mutant_red=true; failures>=1 |
 | clock-discontinuity-mutation | `audit-gate capability-mutation clock-discontinuity` | exit 0; baseline_passed=true; mutant_red=true; failures>=1 |
 | inertial-clock-compatibility | `audit-gate imu-clock-contract` | exit 0; passed=true; run=2; skipped=0 |
+| calibrated-row-scan | `audit-gate strict-tests --expected-count 4 ToolkitTests.Observation.test_rolling_shutter` | exit 0; passed=true; run=4; skipped=0 |
+| rolling-scan-direction-fault | `audit-gate capability-mutation rolling-scan-direction` | exit 0; baseline_passed=true; mutant_red=true; failures>=1 |
 
 ## Robustness and graceful degradation (5)
 
@@ -80,6 +87,7 @@ Run `audit-gate capability-score` from the root of the repository in its publish
 | mount-calibration-mutation | `audit-gate capability-mutation mount-calibration` | exit 0; baseline_passed=true; mutant_red=true; failures>=1 |
 | mount-uncertainty-mutation | `audit-gate capability-mutation mount-uncertainty` | exit 0; baseline_passed=true; mutant_red=true; failures>=1 |
 | bounded-work-on-deadline | `audit-gate scheduler-wall-deadline` | exit 0; passed=true; run=25; skipped=0 |
+| rolling-residual-budget-fault | `audit-gate capability-mutation rolling-residual-budget` | exit 0; baseline_passed=true; mutant_red=true; failures>=1 |
 
 ## Fixed injected faults
 
@@ -97,3 +105,15 @@ Run `audit-gate capability-score` from the root of the repository in its publish
 
 Only additional gates may be appended. Do not replace an existing command, widen an expected output or threshold, or change category weights.
 
+
+
+## Aerial acceptance additions
+
+The frozen rows and seven category weights above remain unchanged. The
+added replay command requires all thirteen cases. The published errors
+are measured against independent pose truth; encoded observations use
+unit-baseline position diagnostics, while the surveyed ground route has
+separate metric displacement acceptance. In new source-fault checks,
+remove the surveyed-plane certification, remove the reverse scan sign,
+or discard the rolling-shutter residual cap. Each corresponding named
+negative assertion must fail rather than skip.

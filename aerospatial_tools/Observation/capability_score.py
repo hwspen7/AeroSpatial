@@ -42,6 +42,16 @@ MUTATIONS = {
                            "body_from_camera = relative", "test_moving_mount_changes_solved_body_heading"),
     "mount-uncertainty": ("moving_mount", "if sigma > self._maximum_sigma:", "if False:",
                            "test_mount_delay_missing_stale_corrupt_and_epoch"),
+    "ground-reference-certification": ("ground_scale",
+                            'if h.plane_certified is not True or not isinstance(h.datum, str) or not h.datum.strip():',
+                            'if not isinstance(h.datum, str) or not h.datum.strip():',
+                            "ToolkitTests.Observation.test_ground_scale.GroundScaleTests.test_missing_or_uncertified_ground_reference_and_orientation"),
+    "rolling-scan-direction": ("rolling_shutter", "line_offsets = -line_offsets",
+                               "line_offsets = line_offsets",
+                               "ToolkitTests.Observation.test_rolling_shutter.RollingShutterTests.test_scan_directions_correct_projected_scene"),
+    "rolling-residual-budget": ("rolling_shutter", "if not math.isfinite(bound) or bound > max_residual_px:",
+                                "if not math.isfinite(bound):",
+                                "ToolkitTests.Observation.test_rolling_shutter.RollingShutterTests.test_translation_bound_and_budget_refusal"),
 }
 ROW = re.compile(r"\| ([a-z][a-z-]+) \| `audit-gate ([^`]+)` \| ([^|]+) \|")
 SUCCESS = re.compile(r"exit 0; passed=true; run=([1-9][0-9]*); skipped=0")
@@ -104,7 +114,8 @@ def load_card(path):
                 (len(argv) != 4 or argv[1:3] != ("--expected-count", str(count))
                  or not re.fullmatch(r"ToolkitTests(?:\.[A-Za-z_][A-Za-z0-9_]*)+", argv[3]))):
                 raise ValueError("invalid strict suite invocation")
-            if argv[0] != "strict-tests" and (len(argv) != 1 or argv[0] not in _CONTRACTS):
+            named = (*_CONTRACTS, "aerial-video-robustness")
+            if argv[0] != "strict-tests" and (len(argv) != 1 or argv[0] not in named):
                 raise ValueError("capability command is outside the allowed test runners")
             gate = Gate(name, argv, False, count)
         slots = categories[active][2]
@@ -154,7 +165,8 @@ def rejects_mutant(status, result):
 
 def mutate(root, name):
     module, original, changed, test = MUTATIONS[name]
-    argv = ("strict-tests", "--expected-count", "1", SUITE+test)
+    test_name = test if test.startswith("ToolkitTests.") else SUITE+test
+    argv = ("strict-tests", "--expected-count", "1", test_name)
     status, baseline, error = _run(root, argv)
     green = _passes(status, baseline, 1)
     evidence = dict(mutation=name, module=module, injection={"from": original, "to": changed},
