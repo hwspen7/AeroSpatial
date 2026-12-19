@@ -712,3 +712,14 @@ one-to-five-frame window and resource limits. Each candidate depth is
 checked by the unchanged reciprocal stereo matcher. The original joint
 inertial/visual acceptance rules apply to the second solve. No pose is
 published from the registration alone.
+
+### Whole-source recovery for offline stereo replay
+
+Preserve the primary incremental trajectory if every expected exposure was
+estimated. When a validated replay completes with tracking losses, make one
+new sensor-only replay using the existing metric-anchor continuity policy.
+Select it only when it has strictly more accepted original exposures and
+passes the unchanged loss/retry control. Keep a single coherent trajectory:
+never union two pose frontiers, alter a timestamp, or read reference poses
+to select either replay. Both attempts retain the original source bounds,
+window size, calibration, inlier and independent-reference criteria.
