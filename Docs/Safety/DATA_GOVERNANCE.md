@@ -49,3 +49,32 @@ operator-initiated local exports. The inventory also reconciles browser
 download bindings and each loopback route with its destination policy.
 App retention requires an authorized read for preview and an explicit
 authorized backup before any source retirement.
+
+## Host-managed publication and recovery
+
+The encrypted host store invokes authorization and approval audits before
+changing a record. It flushes the encrypted stage, atomically publishes
+within the destination directory, and synchronizes the parent on POSIX.
+Windows requests native write-through rename. Create, restore, and export
+do not replace a competing destination; rotation atomically replaces the
+existing generation. This requires a filesystem with the applicable
+durability primitive. Tests inject process death and sync failures;
+they do not claim physical power-loss qualification.
+
+A pre-publication error means no record was published. A
+`PublicationSyncError` means the new name was visible but its durability
+could not be confirmed. Do not blindly retry it as a denied operation.
+A `CommittedReceiptError` means rotation committed and the separate
+host audit callback did not confirm its terminal receipt. The exception
+carries the event so the host can reconcile or replay it idempotently;
+the engine does not undo an already durable rotation.
+
+An approval records a publication identifier derived from the authenticated
+ciphertext. After restart, an authorized host can use
+`recover_publication(subject)` to authenticate the current generation and
+correlate its identifier with an unresolved approval. An older approval
+cannot be reconciled this way after another generation supersedes it.
+The host must retain applicable keys and decide when to retire them, persist
+its audit events, and serialize writers. Neither approval nor presence of an
+encrypted temporary artifact is proof of commit. After a process interruption,
+the host may clean residual encrypted stages once writers are stopped.
