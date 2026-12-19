@@ -474,3 +474,66 @@ visual anchor. Missing optional ground observations suppress metric
 scale without blocking an otherwise valid optical pair. Tests reuse the
 same timestamp after timeout and reconnect and then recover surveyed
 scale after a one-frame absence. This adds no timing or geometric limit.
+
+### Independent visual place retrieval
+
+**Problem.** Track reappearance is unsuitable for finding revisits after
+an independent tracker reset, and repeated agricultural rows, water
+patterns and roof modules can share much of their appearance.
+
+**Alternatives.** Exhaustive binary matching compares every query with
+every stored feature, which does not give bounded per-query geometric work.
+A learned global embedding may encode broader context but adds another
+trained artifact, license, runtime and aerial-domain calibration.
+Choose a compact inverted index over deterministic ORB word slices and
+verify with reciprocal full descriptors, spatial support and held-out
+geometry. This keeps the existing CPU toolchain and exposes why a result
+is accepted or withheld. Its tradeoff is reduced recall for extreme
+viewpoint, appearance and disconnected calibration changes.
+
+Rank similarity without trusting it as geometry. Multiple non-local
+supported candidates, duplicate texture and missing metric authority
+cannot silently update a map. Preserve evidence binding query and map
+frame identities, calibration, image data and the original correspondences.
+Test independently labeled genuine revisits, three repetitive terrain
+families, loss after disconnect, stale and corrupt input, work limits and
+deadline refusal. Verify no accepted metric edge when both inputs cannot
+supply independent metric scale.
+
+## Reversible metric loop optimization
+
+The current covisibility refiner overwrites derived poses and landmark
+positions. Retain that API, and use an observation-owned graph when an
+appearance-verified nonlocal edge is admitted. One option is an undo
+snapshot per constraint; reverting a snapshot discards later observations
+and valid constraints. Another is adding switch variables to a joint
+pose/landmark solve; downweighting an edge cannot provide deterministic,
+auditable removal when independent evidence invalidates it. Use the existing
+anchored sparse SE(3) Huber solver with immutable metric odometry edges and
+landmarks in their camera coordinate frames. Store original evidence,
+independent contradictory evidence, and current pose and map projections
+together under a compare-and-commit revision. To revoke one edge, remove
+that edge from the solve and rebuild from the remaining graph and local
+landmark observations, including any observations accepted later. Recompute
+world landmarks from optimized poses, averaging repeated observations.
+Validate that a revoked solution matches a counterfactual run never given
+the invalid constraint; verify that a simultaneous reader, solver failure,
+old epoch, exhausted capacity, and deadline expiry cannot publish a mixed
+pose, map, or evidence revision. Appearance without independent metric
+geometry is not an edge and never creates metric map coordinates.
+
+### Passive camera linkage and application loop sessions
+
+The consumer camera and the global map have separate observation clocks
+and scale authority. Always appending pure monocular constraints would
+mislabel map metres; keeping only isolated research commands would leave
+the production camera and application SDK routes disconnected. Expose
+opt-in image recognition on the passive frame result and a combined
+application session that accepts independently measured metric odometry
+and optional calibrated depth. Use one source epoch and bind the same
+frame identity and receipt to both stages. Stage a visual proposal before
+the graph frontier changes, and enroll it only after the map accepts the
+frame. The accepted trajectory and map are published by the same backend
+transaction; refusal leaves the most recent admissible map generation.
+Verify live frame, disconnect, projective-only and stale-revision paths,
+then measure and deliberately corrupt the full candidate-to-map route.

@@ -503,3 +503,78 @@ search distance in unit-baseline camera coordinates is
 pinhole first-order displacement of one unit of baseline at depth z
 (`f / z`). The actual post-rotation angular support test must still pass
 the original 2 px floor. No existing raw stereo/inertial gate is changed.
+
+### Binary visual place recognition
+
+Retain the aerial front end's grayscale pixel bound, 1,200 binary features,
+reciprocal 0.72 nearest-neighbor ratio, 25 inliers and 6-by-4 image grid.
+A candidate requires at least six occupied cells spanning two rows and
+two columns in both views; model residuals must be at most one rectified
+pixel. Inlier fraction and frame separation also retain the metric loop
+validator's 0.65 and ten frames. Check host receipt freshness against the
+existing 500 ms age cap when the caller supplies the current host clock.
+A skipped frame number or seek advances no source epoch by itself.
+
+Use eight 12-bit, nonoverlapping deterministic ORB word slices. Two
+distinct agreeing slices contribute independent retrieval votes; eight
+slices at a 12-bit resolution consume only twelve of the 32 descriptor
+bytes in the inverted key. Under an independent uniform-bit reference,
+a random descriptor pair shares at least two slices with probability no
+more than 28 / 4096 squared; real features violate independence, so
+this bound is not used to admit loops. Repeated words contribute reduced
+voting weight and full descriptors provide the geometric association.
+The existing refinement query limit of eight candidates and pose-graph
+capacity of 1,000 records bound work and storage. More plausible candidates
+than can be validated are ambiguous and do not authorize a loop.
+
+Divide correspondences deterministically into two interleaved subsets
+before model fitting. Holdout support must meet the same inlier fraction
+and at least eight inliers (the legacy minimum allowed by the loop
+validator); the combined support retains the stricter 25 inliers.
+Multiple nonlocal supported matches are ambiguous. For positives retain
+the previous compression fixture's 75 percent minimum continuity floor.
+Require zero false accepts in separately evaluated field-row, water
+pattern, and roof-tile hard-negative fixtures and report recall and false
+positive rate with denominators. These are coverage targets for fixed
+test fixtures, not confidence intervals for arbitrary footage.
+
+Appearance geometry yields projective recognition. A metric edge
+requires calibrated source-metric depth in both images, positive depth,
+valid calibration identity, observed timing uncertainty within the existing
+25 ms limit, and an independently checked rigid 3D model. Where the
+surveyed registration applies, retain the existing 0.03 m residual
+tolerance. Independent scale is never inferred from image appearance.
+
+## Reversible metric loop limits
+
+Keep the existing refinement's maximum of 1,000 poses, 3,000 graph edges
+or retained edge events, and metric map's 20,000 camera-local landmark
+observations by default. Each consecutive metric odometry edge consumes one
+edge slot and each retained closure consumes one additional slot, regardless
+of whether it was revoked. Count retained observations (not just unique
+landmarks) to bound projection work. Reuse the existing pose graph's fixed
+anchor, Huber transition 2.5 and 75 evaluations, and existing loop validation
+of at least 20 geometric matches, at least 65% inliers, at least 10 keyframes
+of separation, and at most 25 ms capture uncertainty. For independent
+contradictions compare the Euclidean translation difference in the same
+first-camera coordinates and the geodesic attitude disagreement. Either
+must exceed three times the root-sum-square standard deviations of the two
+independent estimates, reusing the estimator's three-sigma rejection
+principle. The contradicting measurement must be no less precise in either
+channel, use a distinct geometry evidence and source identity, be submitted
+at a newer revision's receipt, and address the same directed pair.
+Finite coordinates and true active-epoch revision equality are hard
+admission requirements. Caller-supplied deadlines use the host monotonic
+clock; no new timing cap is imposed. Reuse the existing 64-character pose
+ID, 128-character calibration ID, 64-hex-character evidence SHA-256 and
+platform SQLite signed timestamp domain.
+
+### Passive and embedded loop entry points
+
+Frame identity, calibration, source epoch, sequence and monotonic receipt
+must agree between recognition and mapping. Reuse the detector and solver
+limits above without translating receipt times into verified exposure.
+There is no new numeric default in the orchestrator. A projectively
+verified image never authorizes a metric constraint without an independent
+scale-bearing observation. Preserve the complete existing scorecard and
+require that both injected shortcuts reach a named negative assertion.
