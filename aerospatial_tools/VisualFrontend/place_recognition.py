@@ -26,6 +26,8 @@ from aerospatial_tools.visual_geometry import _camera_matrix
 
 MAX_RECORDS = 1000
 MAX_CANDIDATES = 8
+SLOT_BITS = (MAX_RECORDS - 1).bit_length()
+SLOT_MASK = (1 << SLOT_BITS) - 1
 MIN_HOLDOUT = 8
 MIN_RATIO = .65
 RATIO = .72
@@ -155,11 +157,50 @@ def _words(desc):
     return np.unique(words)
 
 
-def _band_votes(query, entry):
-    common = np.intersect1d(query.words, entry.words, assume_unique=True)
-    if len(common) < MIN_HOLDOUT or len(np.unique(common >> 24)) < 2:
-        return 0.
-    return float(len(common) ** 2 / (len(query.words) * len(entry.words)))
+def _add_postings(runs, slot, words, deadline):
+    """Build logarithmically many immutable sorted inverted runs off-state."""
+    new = list(runs)
+    carried = (np.asarray(words, dtype=np.uint64) << SLOT_BITS) | np.uint64(slot)
+    level = 0
+    while level < len(new) and new[level] is not None:
+        if _expired(deadline):
+            raise TimeoutError("deadline-during-posting-merge")
+        carried = np.concatenate((new[level], carried))
+        carried.sort(kind="stable")
+        new[level] = None
+        level += 1
+    if level == len(new):
+        new.append(_immutable(carried))
+    else:
+        new[level] = _immutable(carried)
+    return tuple(new)
+
+
+def _candidate_votes(runs, words, size, deadline):
+    """Only visit posting ranges for exact query words, counted by pair band."""
+    counts = np.zeros((4, size), dtype=np.int64)
+    packed = np.asarray(words, dtype=np.uint64)
+    for band in range(4):
+        part = packed[(packed >> 24) == band]
+        if not len(part):
+            continue
+        first = part << SLOT_BITS
+        following = (part + 1) << SLOT_BITS
+        for run in runs:
+            if run is None:
+                continue
+            if _expired(deadline):
+                raise TimeoutError("deadline-during-candidate-retrieval")
+            starts = np.searchsorted(run, first)
+            ends = np.searchsorted(run, following)
+            selected = starts < ends
+            if selected.any():
+                hits = np.concatenate([run[a:b] for a, b in zip(starts[selected], ends[selected])])
+                slots = (hits & SLOT_MASK).astype(np.intp)
+                counts[band] += np.bincount(slots, minlength=size)
+    totals = counts.sum(axis=0)
+    bands = (counts > 0).sum(axis=0)
+    return [(int(s), int(totals[s]), int(bands[s])) for s in np.flatnonzero(totals)]
 
 
 def _alias_distances(points, descriptors, shape):
@@ -399,6 +440,8 @@ class PlaceRecognizer:
         self._lock = RLock()
         self._owner = object()
         self._entries = {}
+        self._slots = [None] * capacity
+        self._postings = ()
         self._generation = 0
         self._sequence = self._receipt = -1
 
@@ -411,9 +454,11 @@ class PlaceRecognizer:
         with self._lock:
             if not _index(epoch) or epoch <= self._epoch:
                 raise ValueError("new-place-source-epoch-required")
+            emptied = [None] * self._capacity
             self._epoch = epoch
             self._generation += 1
             self._entries.clear()
+            self._slots, self._postings = emptied, ()
             self._sequence = self._receipt = -1
 
     def prepare(self, frame, *, now_ns=None, deadline_ns=None):
@@ -442,23 +487,27 @@ class PlaceRecognizer:
                 return make(PlaceResult("timeout", str(error)))
             except OverflowError:
                 return make(PlaceResult("resource-limit", "decoded-pixel-budget"))
+            except MemoryError:
+                return make(PlaceResult("resource-limit", "feature-extraction-allocation"))
             except (ValueError, TypeError, cv2.error, np.linalg.LinAlgError):
                 return make(PlaceResult("invalid", "invalid-image-depth-or-calibration"))
             if query is None:
                 return make(PlaceResult("lost", "insufficient-appearance-features"))
             ranked = []
             try:
-                for candidate in self._entries.values():
+                for slot, votes, bands in _candidate_votes(
+                        self._postings, query.words, len(self._entries), deadline_ns):
                     if _expired(deadline_ns):
                         raise TimeoutError("deadline-during-candidate-retrieval")
-                    if (query.sequence-candidate.sequence < MIN_SEPARATION
+                    candidate = self._slots[slot]
+                    if (votes < MIN_HOLDOUT or bands < 2
+                            or query.sequence-candidate.sequence < MIN_SEPARATION
                             or query.receipt_ns-candidate.receipt_ns < self._minimum_separation_ns
                             or candidate.calibration_id != query.calibration_id or candidate.shape != query.shape
                             or not np.array_equal(candidate.intrinsics, query.intrinsics)):
                         continue
-                    score = _band_votes(query, candidate)
-                    if score:
-                        ranked.append((score, candidate.sequence, candidate))
+                    score = float(votes ** 2 / (len(query.words) * len(candidate.words)))
+                    ranked.append((score, candidate.sequence, candidate))
                 ranked.sort(reverse=True)
                 if len(ranked) > MAX_CANDIDATES and ranked[MAX_CANDIDATES][0] == ranked[MAX_CANDIDATES-1][0]:
                     return make(PlaceResult("ambiguous", "candidate-budget-boundary-tie", len(ranked)), query)
@@ -480,6 +529,8 @@ class PlaceRecognizer:
                     raise TimeoutError("deadline-after-candidate-verification")
             except TimeoutError as error:
                 return make(PlaceResult("timeout", str(error)))
+            except MemoryError:
+                return make(PlaceResult("resource-limit", "candidate-verification-allocation"))
             if supported:
                 oldest = min(e.first_sequence for e in supported)
                 newest = max(e.first_sequence for e in supported)
@@ -495,22 +546,41 @@ class PlaceRecognizer:
                 return make(PlaceResult("rejected", "geometric-verification-failed", len(ranked)), query)
             return make(PlaceResult("lost", "no-nonlocal-appearance-candidate"), query)
 
+    def _admit(self, proposal, deadline):
+        # Caller owns the lock. Nothing advances until compact runs are staged.
+        if (not isinstance(proposal, PlaceProposal) or proposal._owner is not self._owner
+                or proposal._generation != self._generation or proposal._entry is None
+                or (deadline is not None and not _index(deadline))):
+            return "invalid"
+        deadlines = [d for d in (deadline, proposal._deadline_ns) if d is not None]
+        cutoff = min(deadlines) if deadlines else None
+        if _expired(cutoff):
+            return "timeout"
+        entry, slot = proposal._entry, len(self._entries)
+        try:
+            staged = _add_postings(self._postings, slot, entry.words, cutoff)
+            if _expired(cutoff):
+                return "timeout"
+            self._entries[entry.frame_id] = slot
+        except TimeoutError:
+            return "timeout"
+        except MemoryError:
+            return "resource-limit"
+        self._slots[slot] = entry
+        self._postings = staged
+        self._sequence, self._receipt = entry.sequence, entry.receipt_ns
+        self._generation += 1
+        return None
+
     def commit(self, proposal, *, deadline_ns=None):
         with self._lock:
-            if (not isinstance(proposal, PlaceProposal) or proposal._owner is not self._owner
-                    or proposal._generation != self._generation or proposal._entry is None
-                    or (deadline_ns is not None and not _index(deadline_ns))
-                    or _expired(deadline_ns) or _expired(proposal._deadline_ns)):
-                return False
-            entry = proposal._entry
-            self._entries[entry.frame_id] = entry
-            self._sequence, self._receipt = entry.sequence, entry.receipt_ns
-            self._generation += 1
-            return True
+            return self._admit(proposal, deadline_ns) is None
 
     def observe(self, frame, *, now_ns=None, deadline_ns=None):
         with self._lock:
             proposal = self.prepare(frame, now_ns=now_ns, deadline_ns=deadline_ns)
-            if proposal._entry is not None and not self.commit(proposal, deadline_ns=deadline_ns):
-                return PlaceResult("timeout", "deadline-before-index-commit")
+            if proposal._entry is not None:
+                problem = self._admit(proposal, deadline_ns)
+                if problem is not None:
+                    return PlaceResult(problem, "index-commit-" + problem)
             return proposal.result

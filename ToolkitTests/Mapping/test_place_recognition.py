@@ -150,6 +150,7 @@ class AppearanceRecognitionTests(unittest.TestCase):
         recognizer.reset(10)
         self.assertEqual(recognizer.size, 0)
         self.assertEqual(recognizer.observe(frame('post-reset', 0, image, epoch=10)).status, 'lost')
+        self._assert_compact_postings_skip_unrelated_frames()
 
     def test_independent_holdout_rejects_incoherent_permutation(self):
         rng = np.random.default_rng(2)
@@ -164,3 +165,29 @@ class AppearanceRecognitionTests(unittest.TestCase):
         result = recognizer.observe(frame('false-loop', 10, second))
         self.assertGreater(result.candidates, 0)
         self.assertIsNone(result.evidence, result)
+
+    # Exercise exact global inverted retrieval after several insertion merges.
+    def _assert_compact_postings_skip_unrelated_frames(self):
+        from aerospatial_tools.VisualFrontend.place_recognition import _candidate_votes
+        index = PlaceRecognizer(epoch=9, capacity=8)
+        target = corner_scene(800)
+        index.observe(frame('target', 0, target))
+        for i in range(1, 7):
+            index.observe(frame(f'unrelated-{i}', i, corner_scene(900+i)))
+        proposal = index.prepare(frame('query', 20, moved(target)))
+        self.assertEqual(proposal.result.candidates, 1)
+        self.assertEqual(proposal.result.evidence.first_frame, 'target')
+        votes = _candidate_votes(index._postings, proposal._entry.words, index.size, None)
+        independent = [len(set(proposal._entry.words) & set(candidate.words))
+                       for candidate in index._slots[:index.size]]
+        self.assertEqual(dict((slot, count) for slot, count, _ in votes),
+                         {slot: count for slot, count in enumerate(independent) if count})
+        self.assertLessEqual(sum(run.size for run in index._postings if run is not None),
+                             index.size * 4 * 1200)
+        self.assertEqual(sum(run is not None for run in index._postings), index.size.bit_count())
+        with patch("aerospatial_tools.VisualFrontend.place_recognition._add_postings",
+                   side_effect=MemoryError("staged failure")):
+            self.assertFalse(index.commit(proposal))
+        self.assertEqual(index.size, 7)
+        self.assertTrue(index.commit(proposal))
+        self.assertEqual(index.size, 8)
