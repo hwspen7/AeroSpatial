@@ -58,3 +58,22 @@ coverage, retain degradation counts and produce replayed pose, uncertainty,
 and offset records. Capture a separate independent trajectory in the same
 coordinate frame for physical accuracy scoring. See the [field-track
 qualification](field-track.md) for independent ground truth and review.
+
+### Revisit detection in passive recordings
+
+Set `place_calibration_id` to a stable lens-and-rectification identity
+in the existing calibration JSON to enable place recognition in
+`consumer_recording qualify`. The default retains one appearance
+keyframe per second; an application can set a positive
+`place_keyframe_interval_ns` for its chosen survey cadence and index
+capacity. The replay preserves old outputs when recognition is disabled.
+
+A verified monocular result reports projective image overlap and its
+source digests, geometric support, residual and trace identity. It does
+not alter the metric map. An embedding host with independently
+calibrated metric odometry and synchronized depth can use
+`aerospatial_tools.Tracking.loop_session.LoopMappingSession` to publish a
+verified metric closure. The trajectory, landmarks and accepted evidence
+share a durable generation. A later independently verified contradiction
+can revoke the specific closure without dropping subsequent observations.
+Keep input video and location records private.
