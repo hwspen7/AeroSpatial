@@ -120,3 +120,21 @@ or any estimator, inlier, residual, motion, or coverage threshold. Each
 exposure obtains its own validated metric measurement. Select normal replay
 batch endpoints only inside the existing five-frame limit using measured
 stereo support; report any exposure for which there is no valid solve.
+
+## Pose transport deadline and fault envelope
+
+A live pose is valid only within two 20 Hz exposure periods (100 ms,
+using the existing EuRoC exposure fixture), including the declared
+clock-error bound. A request has one exposure period (50 ms) to receive
+a matching response. No default clock authority is assumed; the pairwise
+UTC error bound is supplied by a trusted host and may consume at most
+one tenth of the freshness budget (10 ms). Receive time is not exposure
+time. After an expired/missing request there is no live output; the first
+new properly timed acquisition after reconnect may recover immediately.
+The fault relay drops one response, delays another by three exposure
+periods (150 ms), and disconnects for two request attempts before
+reconnecting. At least one response retained before disconnection must
+be rejected after reconnect. A 1,200-byte payload leaves room for network
+headers within the IPv6 1,280-byte minimum link MTU; oversized datagrams
+are rejected, never partially decoded. These are transport-policy limits
+and fixture inputs, not benchmark measurements or WAN latency guarantees.
