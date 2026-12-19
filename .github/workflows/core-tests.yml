@@ -134,6 +134,16 @@ jobs:
           AEROSPATIAL_QOS_PROBE: ${{ github.workspace }}/build-native/aerospatial-qos-probe
           NUMBA_ENABLE_CUDASIM: '1'
         run: python Scripts/Validation/run-regression-suite.py all
+      - name: Score the frozen engine capability card
+        env:
+          PYTHONPATH: .
+          AEROSPATIAL_NATIVE_PROBE: ${{ github.workspace }}/build-native/aerospatial-native-probe
+          AEROSPATIAL_SDK: ${{ github.workspace }}/build-native/libaerospatial_sdk.so
+          AEROSPATIAL_WIRE_PROBE: ${{ github.workspace }}/build-native/aerospatial-wire-probe
+          AEROSPATIAL_QOS_PROBE: ${{ github.workspace }}/build-native/aerospatial-qos-probe
+          NUMBA_ENABLE_CUDASIM: '1'
+          OPENBLAS_NUM_THREADS: '1'
+        run: python -m aerospatial_tools.Validation.audit_gate capability-score
       - name: Reproduce the documented offline demo and locked Python regression
         env:
           AEROSPATIAL_NATIVE_PROBE: ${{ github.workspace }}/build-native/aerospatial-native-probe
