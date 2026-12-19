@@ -234,7 +234,10 @@ def _repeated_scene(gray):
     interior = gray[y:h-y, x:w-x]
     corr = cv2.matchTemplate(gray, interior, cv2.TM_CCOEFF_NORMED)
     dy, dx = np.ogrid[:corr.shape[0], :corr.shape[1]]
-    return bool(np.any((corr >= PLANAR_SUPPORT) & ((dy-y)**2 + (dx-x)**2 >= (6*shrink)**2)))
+    support = corr >= PLANAR_SUPPORT
+    _, region = cv2.connectedComponents(support.astype(np.uint8))
+    independent_peak = support & (region != region[y, x])
+    return bool(np.any(independent_peak & ((dy-y)**2 + (dx-x)**2 >= (6*shrink)**2)))
 
 
 def _extract(frame, deadline):

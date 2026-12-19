@@ -78,6 +78,10 @@ class AppearanceRecognitionTests(unittest.TestCase):
         self.assertGreaterEqual(accepted/4, .75)
 
     def test_farmland_water_and_roof_aliases_have_no_false_accepts(self):
+        from aerospatial_tools.VisualFrontend.place_recognition import _repeated_scene
+        y, x = np.indices((360, 480), dtype=np.float64)
+        broad_blob = np.uint8(35. + 180. * np.exp(-((x-240.)**2 + (y-180.)**2)/(2*45.**2)))
+        self.assertFalse(_repeated_scene(broad_blob), "a single connected correlation lobe is not periodic")
         rejections = []
         for kind in ('field', 'water', 'roof'):
             with self.subTest(kind=kind):
