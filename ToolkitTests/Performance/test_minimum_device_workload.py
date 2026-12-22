@@ -188,6 +188,45 @@ class MinimumDeviceWorkloadTests(unittest.TestCase):
             with closing(sqlite3.connect(target)) as db:
                 self.assertEqual(db.execute("SELECT serial FROM pose ORDER BY serial").fetchall(), [(0,)])
 
+    def test_bounded_coalescing_uses_one_real_transaction_for_two_ready_poses(self):
+        import sqlite3
+        from time import perf_counter_ns
+        from aerospatial_tools.Performance.minimum_device_store import DurablePoseStore
+
+        groups, finished, transactions = [], [], []
+        # Submit both under the condition before releasing the writer; this is
+        # a deterministic test of batching and post-commit publication.
+        with TemporaryDirectory() as root:
+            target = Path(root) / "pose.db"
+            with DurablePoseStore(target, lambda index, stamp: finished.append((index, stamp)),
+                                  before_commit=groups.append,
+                                  observe_transaction=lambda *entry: transactions.append(entry)) as writer:
+                with writer._condition:
+                    cutoff = perf_counter_ns() + workload.PERIOD_NS
+                    writer.submit((0, 1, bytes(128)), coalesce_until_ns=cutoff)
+                    writer.submit((1, 2, bytes(128)), coalesce_until_ns=cutoff)
+                    self.assertEqual(finished, [])
+                writer.flush()
+            self.assertEqual([[r[0] for r in batch] for batch in groups], [[0, 1]])
+            self.assertEqual([entry[0] for entry in transactions], [2])
+            self.assertTrue(all(stamp >= transactions[0][2] for _, stamp in finished))
+            with closing(sqlite3.connect(target)) as db:
+                self.assertEqual(db.execute("SELECT serial FROM pose ORDER BY serial").fetchall(),
+                                 [(0,), (1,)])
+
+    def test_flush_does_not_wait_for_a_missing_companion(self):
+        from time import perf_counter_ns
+        from aerospatial_tools.Performance.minimum_device_store import DurablePoseStore
+
+        finished = []
+        with TemporaryDirectory() as root:
+            target = Path(root) / "pose.db"
+            with DurablePoseStore(target, lambda index, stamp: finished.append(index)) as writer:
+                writer.submit((0, 1, bytes(128)),
+                              coalesce_until_ns=perf_counter_ns() + 10**9)
+                writer.flush()
+                self.assertEqual(finished, [0])
+
     def test_controlled_timeout_reaps_child(self):
         with self.assertRaises(TimeoutError):
             workload.run_child([sys.executable, "-c", "import time; time.sleep(10)"], timeout=0.1)

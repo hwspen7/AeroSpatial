@@ -149,6 +149,7 @@ def run_workload(inputs, expected, cpu, native):
     timing_rows = [None] * expected if diagnostics else None
     decode_rows = [None] * expected if diagnostics else None
     estimator_rows = [None] * expected if diagnostics else None
+    transactions = [] if diagnostics else None
 
     def observed_frame(index):
         decoding = perf_counter_ns()
@@ -167,7 +168,11 @@ def run_workload(inputs, expected, cpu, native):
                 timing_rows[index] = (start+index*PERIOD_NS, *decode_rows[index],
                                       *estimator_rows[index], durable)
 
-        with DurablePoseStore(target, committed) as writer:
+        def observe_transaction(count, started, durable):
+            transactions.append((count, durable-started))
+
+        with DurablePoseStore(target, committed,
+                              observe_transaction=observe_transaction if diagnostics else None) as writer:
             sensor = PackageTelemetry(Path("/sys"), cpu) if native else None
             before = runtime_counters() if diagnostics else None
             start = perf_counter_ns()
@@ -187,7 +192,11 @@ def run_workload(inputs, expected, cpu, native):
                             raise ValueError("invalid metric pose")
                         if diagnostics:
                             estimator_rows[index] = (estimating, estimated)
-                        writer.submit((index, incoming.exposure_ns, matrix.tobytes()))
+                        # Use the original slot clock; delayed poses cannot extend
+                        # the coalescing window. Leave half a period for the commit.
+                        cutoff = start + index*PERIOD_NS + 3*PERIOD_NS//2
+                        writer.submit((index, incoming.exposure_ns, matrix.tobytes()),
+                                      coalesce_until_ns=cutoff)
                         anchor = incoming
                     if sensor is not None:
                         sensor.update()
@@ -215,7 +224,11 @@ def run_workload(inputs, expected, cpu, native):
                 energy_uj=energy, throttle_events=sensor.total_events if sensor is not None else 0,
                 telemetry_interval_ns=interval)
     if diagnostics:
-        result["timing_diagnostics"] = timing_summary(timing_rows, before, after)
+        report = timing_summary(timing_rows, before, after)
+        report["sqlite_transactions"] = dict(count=len(transactions),
+            rows=sum(count for count, _ in transactions),
+            max_ns=max((duration for _, duration in transactions), default=0))
+        result["timing_diagnostics"] = report
     return result
 
 

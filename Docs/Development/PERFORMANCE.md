@@ -96,3 +96,7 @@ not an independently signed attestation. Save the exact commit, JSON
 receipt, tool versions, and host identification to substantiate a
 claim. The profile does not cover mobile hardware, unattended
 endurance, accelerators, or wall-outlet power.
+
+### Deadline-bounded durable grouping
+
+The desktop fixture may put adjacent ready poses in the same FULL SQLite WAL transaction. The oldest pose uses its original scheduled slot, the wait never exceeds one input period, and the window leaves at least half a period for commit before the existing two-period latency target. Flush and close do not wait for another pose. Each pose is acknowledged only after SQLite commits; deadline, loss, memory, and hardware evidence gates are unchanged. Optional diagnostics expose transaction count and maximum SQLite transaction time separately from queued publication time.
