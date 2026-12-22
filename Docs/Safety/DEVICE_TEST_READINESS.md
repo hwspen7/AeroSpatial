@@ -1,5 +1,7 @@
 # Mavic Air 2 physical test readiness: evidence rather than assumed success
 
+> Historical record for the retired standalone iOS app. These setup steps require a pre-retirement revision and do not apply to the current branch. For the current host boundary, see [platform scope](../Platform/PLATFORM_BOUNDARY.md).
+
 ## What the software release can establish
 
 - Linux Swift, C++, Python, sanitizers and iOS simulator compilation are automated.

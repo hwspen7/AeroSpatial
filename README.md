@@ -8,7 +8,6 @@
 ![Swift](https://img.shields.io/badge/Swift-6%20%2F%205.9%2B-F05138?logo=swift&logoColor=white)
 ![C++](https://img.shields.io/badge/C%2B%2B-17-00599C?logo=cplusplus&logoColor=white)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)
-![iOS](https://img.shields.io/badge/iOS-17%2B-111827?logo=apple)
 ![Tests](https://img.shields.io/badge/Portable_Tests-Verified-16A34A)
 ![Safety](https://img.shields.io/badge/Flight_Commands-Not_Implemented-16A34A)
 ![License](https://img.shields.io/badge/License-MIT-8B5CF6)
@@ -19,16 +18,11 @@ orientation, trajectories, and maps. Third-party applications integrate
 through the SDK; Studio is for viewing results and diagnosing sessions.
 The engine observes and does not issue aircraft flight-control commands.
 
-Consumer DJI aircraft are the primary adapter target, with the current
-passive integration scoped to Mavic Air 2. Its fused telemetry, compressed
-video and host callback times are useful observations. The adapter does not
-expose raw IMU, raw GNSS, barometer, magnetometer, or verified camera exposure
-timestamps. Independently instrumented host platforms can provide their own
+Recorded DJI Mavic Air 2 video and telemetry can be analyzed offline. The DJI consumer SDK does not expose raw IMU, raw GNSS, barometer, magnetometer, or verified camera exposure timestamps. Independently instrumented host platforms can provide their own
 calibrated sensors; the portable core does not depend on DJI.
 
 The C++ runtime provides the native bus, synchronization, and numerical
-primitives behind a C interface. Swift provides the iOS reference app and
-device adapters. The Python toolkit provides visual reconstruction and
+primitives behind a C interface. Swift provides portable sensor contracts and host APIs. The Python toolkit provides visual reconstruction and
 replay, diagnostics, and mapping services. The
 [Linux visual SDK companion](Docs/VisualSDK/README.md) exposes online poses
 and maps to C applications without a system Python installation. The separate
@@ -61,7 +55,7 @@ and explicit overload behavior. C++ subscribers can lease the same native-owned
 payload without per-subscriber copies. Swift owns lifecycle/typed app ingress;
 Python can audit portable metadata envelopes without loading video payloads.
 
-The bus transports encoded observations; the optional iOS decoder consumes
+The portable bus transports encoded observations; host decoders consume
 assembled access units. The bus does not send flight commands. See [bus engineering contract](Docs/Architecture/MULTIMODAL_BUS.md).
 
 
@@ -78,17 +72,9 @@ PYTHONPATH=. python3 -m aerospatial_tools workload --samples 3000 --seed 42
 ```
 
 
-## Runtime and DJI encoded video
+## Recorded DJI data and portable video
 
-The current developer foundation keeps the C++/Swift/Python core aircraft-agnostic.
-DJI **Mavic Air 2** is the initial experimental MSDK V4 adapter; Air 2S and
-other products require their own verified adapters. The source now contains an
-SDK-conditional encoded H.264 callback receiver, fixed-capacity off-main
-transport, and a bounded native Annex-B NAL parser. **NAL units are not decoded
-frames**. SDK linking has a separate CI check. Hardware and capture timestamps require device tests.
-For portable tests and separate physical acceptance gates, see
-[runtime acceptance](Docs/Validation/RUNTIME_ACCEPTANCE.md).
-
+The standalone iOS reference app and live DJI adapter were retired. The engine accepts recorded video and logs as well as observations supplied by a host. Recorded timestamps are not verified exposure times.
 
 ## Spatial estimation and metric geometry
 
@@ -119,9 +105,7 @@ aerospatial spatial-demo --seed 42
 The latest integration track adds actual CPU ONNX inference of content-verified
 trusted models, a decoded-video-to-SQLite visual evidence pipeline, a
 fail-closed image-evidence release gate, an optional ROS 2 observation-only
-publisher, a device-side Core ML loader interface, and an opt-in privacy-safe
-session export in the iOS app. The UI now exposes actual ingress/drop counters
-and device thermal state. These are portable/offline integrations, not
+publisher and privacy-reduced local session export. These are portable/offline integrations, not
 live DJI/AirPods SLAM or a verified physical hardware deployment.
 
 See [offline integration contract](Docs/Development/OFFLINE_INTEGRATION.md) and
@@ -134,44 +118,11 @@ PYTHONPATH=. python -m aerospatial_tools evidence-gate --help
 
 ## C++ video and real-time strengthening
 
-The C++ foundation now assembles H.264 **access units** from arbitrarily split DJI SDK Annex-B callback chunks (with IDR resynchronization and SPS/PPS provenance), rather than treating each NAL as a decoded picture. A bounded native deadline/priority work queue separates optional video work from the SwiftUI run loop. iOS CoreMedia/VideoToolbox receives complete AVCC samples and exposes decoded `CVPixelBuffer` to an optional model consumer. Control cadence uses a dedicated monotonic scheduler and measures delivery jitter; the safety state machine remains separately authorized. See [native video and runtime contract](Docs/Development/CPP_VIDEO_RUNTIME.md). None of these portable tests establish real DJI camera timestamps, device decoding performance or airworthiness.
-
-The native video ingestion and optional CPU execution freeze candidate is
-reviewed in [Native Freeze Review](Docs/Validation/NATIVE_FREEZE_REVIEW.md), including
-explicit remaining hardware acceptance conditions.
+The portable C++ foundation assembles H.264 access units from encoded Annex-B fragments, with IDR resynchronization and SPS/PPS provenance. It does not decode device video or establish a physical capture clock. See the [native video and runtime contract](Docs/Development/CPP_VIDEO_RUNTIME.md).
 
 ## Architecture
 
-```mermaid
-flowchart TD
-    subgraph Devices[Device sources]
-        AP[Compatible AirPods motion]
-        PH[iPhone heading and location]
-        DJI[DJI Mavic Air 2 - unverified adapter]
-        SIM[Built-in simulator]
-    end
-    AP --> Swift[Swift sensor adapters]
-    PH --> Swift
-    DJI --> Swift
-    SIM --> Swift
-    Swift --> Health[Stream quality and watchdog]
-    Health --> Sync[Monotonic time synchronization]
-    Sync --> Frames[C++ WGS84 / quaternion / frame transforms]
-    Frames --> Graph[Swift calibrated frame graph]
-    Sync --> Tracking[Bounded pitch controller]
-    Tracking --> Gate[Command ticket / callback timeout / fail closed]
-    Gate -.->|Simulator or opted-in bench only| DJI
-    Sync --> Bus[C++ bounded multimodal bus]
-    Bus --> Recording[(Versioned JSONL sessions)]
-    Graph --> Awareness[Orientation and awareness]
-    Awareness --> UI[SwiftUI / speech alerts]
-    Recording --> QA[Python integrity / semantic audit / quality gates]
-    QA --> Privacy[Explicit privacy-reduced export]
-    Recording --> Replay[Deterministic Swift replay and control scenarios]
-    QA --> Memory[(Local SQLite memory)]
-```
-
-Swift owns device control and consent. C++ owns deterministic numerical operations and exposes a C ABI. Python supports local analysis, incremental mapping and native cue calls. The portable core and its simulation tests do not depend on DJI SDK binaries or Apple frameworks.
+Host observations and recorded media flow into the Swift/C++ transport and time-alignment layers. Python provides offline reconstruction and validation; Studio inspects exported trajectories and maps.
 
 ## Implemented foundation
 
@@ -187,27 +138,14 @@ Swift owns device control and consent. C++ owns deterministic numerical operatio
 | Replay | JSONL parse/integrity report and bounded, seekable virtual timeline | Offline Swift tests and Python validation |
 | Synthetic sessions | Seeded Python streams plus a Swift virtual-time runner exercising the real head-pitch controller and command gate | Cross-language valid/invalid replay scenarios |
 | Spatial memory | Local SQLite markers, nearby search, idempotent JSONL import | Aircraft camera location only, **not inferred object position** |
-| iOS UI | Modular SwiftUI views, stream-quality counters, pending-command state, simulation and optional recording | Hosted simulator tests in the iOS workflow |
-| DJI MSDK V4 | Experimental telemetry and pitch adapter source, live disconnection delivery and callback interlocks | SDK-linked build in CI. Physical bench acceptance pending |
 | Calibrated frame graph | Explicit directed/inverse rigid transforms, path resolution, no invented frame relationships | Rotation composition, inverse and graph consistency tests |
 | Frame-level perception evidence | Normalized camera-image bounding boxes, confidence and model provenance in a separate SQLite schema | Offline metadata only; **no video ingestion or detector is claimed** |
 | Offline quality and privacy | Declarative quality gates, semantic audit rules, seeded corruption injection, SHA-256 manifests and privacy-reduced exports | Python tests and CLI acceptance; the digest is not a digital signature |
 
-### Validated session archive and initial model target
-
-The app now uses bounded, CRC-protected segmented recording as its source of truth,
-with a validated JSONL export after recording stops. It can recover an incomplete
-final record after restart, but rejects checksum damage or corruption in a prior
-segment. The generic core is aircraft-agnostic; the experimental DJI adapter
-currently targets **Mavic Air 2**, not **DJI Air 2S**. Device compatibility, video
-ingress and gimbal behavior still require real hardware verification. See
-[the runtime acceptance document](Docs/Architecture/RUNTIME_FOUNDATION.md).
-
 ### Deliberately not claimed
 
-The iOS video path includes optional scene classification and a separate horizontal
-headphone cue. Python supports RGB-D mapping, global loop refinement, native IMU replay and indexed mesh export. See the [engine guide](Docs/Development/ENGINE.md) for CPU and optional CUDA geometry. Measured AirPods alignment,
-DJI video timing, scene accuracy and physical performance are still open.
+Python supports RGB-D mapping, loop refinement, native IMU replay and indexed mesh export. Device compatibility and physical accuracy require independent evidence.
+
 No flight commands, navigation or mission execution are included.
 
 ## Repository layout
@@ -218,7 +156,6 @@ The repository enforces a maximum of two directory levels for tracked files. See
 AeroSpatial/
 ├── Core/              # Swift algorithms, state machines and sensor fusion
 ├── Kernel/            # C++ numerical kernel, C ABI, CMake and microbenchmarks
-├── App/               # iOS services and SwiftUI (at most two levels deep)
 ├── aerospatial_tools/ # Grouped, installable offline Python modules
 ├── Tests/             # Swift portable tests
 ├── NativeTests/       # C++ numerical tests
@@ -232,8 +169,6 @@ AeroSpatial/
 ├── Scripts/           # Cross-platform checks
 ├── .github/workflows/ # Automated Linux, Windows and manual macOS builds
 ├── Package.swift      # Swift Package Manager using custom shallow paths
-├── project.yml        # XcodeGen app definition
-└── Podfile            # Opt-in DJI SDK dependency; not redistributed
 ```
 
 The folders are named by **responsibility**, not programming language. No generated build files or version-numbered source filenames are tracked.
@@ -312,7 +247,7 @@ swift run aerospatial-scenario /tmp/swift-loop.jsonl 5 42 2
 PYTHONPATH=. python3 -m aerospatial_tools validate /tmp/swift-loop.jsonl
 ```
 
-On Windows, run `pwsh -File Scripts/Run-Checks.ps1` with the locked developer dependencies installed. It builds and loads the shared C SDK and all probes, runs the Release C++ and strict Python suites without skips, and owns an isolated temporary workspace. Missing tools, dependencies, or artifacts fail the command. The native Swift package is supported on Linux/macOS; compiling the iOS app requires a Mac.
+On Windows, run `pwsh -File Scripts/Run-Checks.ps1` with the locked developer dependencies installed. It builds and loads the shared C SDK and all probes, runs the Release C++ and strict Python suites without skips, and owns an isolated temporary workspace. Missing tools, dependencies, or artifacts fail the command. The native Swift package is supported on Linux/macOS; the standalone iOS app is retired.
 
 ### Local spatial observation memory
 
@@ -363,20 +298,6 @@ with PerceptionStore(Path("observations.sqlite3")) as store:
     print(store.by_session("session-001"))
 ```
 
-## iOS app / simulation
-
-1. On **macOS**, install Xcode 15+ and [XcodeGen](https://github.com/yonaskolb/XcodeGen), then run `xcodegen generate` in the repository root.
-2. Open `AeroSpatial.xcodeproj`, choose a signing team and set your own bundle identifier.
-3. Build the app in **Simulation** mode on the iOS simulator or physical iPhone. This mode does not need DJI SDK or credentials.
-4. Use the demo head sliders, calibrate, and enable simulated pitch assistance. To export JSONL, enable recording before interacting.
-5. On a physical iPhone, optional supported AirPods head motion and phone location/heading can be tried separately, subject to device permission and compatibility.
-
-### DJI adapter: experimental, off by default
-
-DJI Mavic Air 2 is a DJI Mobile SDK V4 family device, but current iOS/Xcode/firmware compatibility is **not independently established** by these source files. To try linking it, provide your own DJI developer App Key and CocoaPods dependencies and open the generated `.xcworkspace`. **The normal build never transmits gimbal pitch commands**. A dedicated compile-time flag `AEROSPATIAL_EXPERIMENTAL_BENCH` is reserved for a supervised **propeller-removed, nonflying** hardware bench experiment and must not be enabled in a shipping build. Follow every gate in [the hardware plan](Docs/Safety/HARDWARE_TEST_PLAN.md). Do not use the bench build in flight.
-
-The included `DJIAdapter.swift` is unverified integration code, not a certification that an Mavic Air 2 firmware version permits all camera axes or accepts the current SDK signatures. Aircraft flight commands are absent.
-
 ## Engineering rules
 
 - **Fail closed:** unauthorized, disconnected, uncalibrated, stale or malformed motion produces no new camera command.
@@ -390,7 +311,7 @@ See [architecture](Docs/Architecture/ARCHITECTURE.md), [extension interfaces](Do
 
 ## Independent project
 
-AeroSpatial is an independent open-source research/development foundation and is not affiliated with or endorsed by Apple or DJI. Apple SDKs and DJI's Mobile SDK are provided under their separate terms, and the DJI binary SDK is **not bundled** in this repository.
+AeroSpatial is an independent open-source research/development foundation and is not affiliated with or endorsed by Apple or DJI. Any external vendor tools are subject to their own terms.
 
 Original project code is MIT-licensed. See [LICENSE](LICENSE).
 
@@ -444,8 +365,7 @@ with trusted video evidence within explicit time uncertainty, but no automatic
 geolocation of visual targets is claimed.
 
 See [all 20 acceptance items](Docs/Validation/INTEGRATION_ACCEPTANCE.md) and
-[wire/storage contracts](Docs/Safety/STORAGE_PROTOCOL.md). Physical hardware and full
-Xcode/iOS integration gates remain open and must be verified before any aircraft use.
+[wire/storage contracts](Docs/Safety/STORAGE_PROTOCOL.md). Physical hardware qualification is separate from portable software validation.
 
 ## Numerical foundation and offline vision
 
@@ -468,8 +388,6 @@ See [Mathematical foundation](Docs/Architecture/MATHEMATICAL_FOUNDATION.md) and
 ## Portable runtime hardening
 
 The observation-only building blocks add a bounded real-time mailbox, native atomic latency histogram, uncertainty-aware clock registry, device-evidence expiration, fail-closed safety assessment, encoded-frame routing, and asynchronous CRC-framed journal writes. See [runtime acceptance and remaining hardware gates](Docs/Architecture/RUNTIME_FOUNDATION.md). These are portable components, **not** a claim of completed DJI/iPhone hardware integration.
-
-The application now forwards head and telemetry publications through `SpatialIngressPublisher` on a utility worker and writes its legacy JSONL sessions through a bounded asynchronous writer. This does not constitute a complete VideoToolbox/DJI hardware integration or a finished segment-journal UI migration.
 
 ## Passive monocular camera and telemetry
 

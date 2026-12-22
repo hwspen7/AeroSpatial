@@ -1,11 +1,6 @@
 # Platform capability boundary
 
-Scope: the current passive DJI Mavic Air 2 mobile SDK adapter, not every
-aircraft or SDK product. The core does not depend on DJI. Independently
-instrumented hosts can use calibrated camera and IMU sources and optional
-GNSS, pressure, and magnetic observations when they provide the required
-clock, calibration, and uncertainty. The following matrix is checked against
-the adapter, the core, and executed software evidence.
+Scope: recorded DJI Mavic Air 2 inputs and observations supplied by host applications. The standalone iOS app and bundled live adapter are retired. The portable core is vendor-neutral.
 
 | Capability | DJI consumer adapter | AeroSpatial behavior and limits |
 | --- | --- | --- |
@@ -22,11 +17,11 @@ the adapter, the core, and executed software evidence.
 | Camera exposure clock | Not exposed | Never promote a callback stamp or estimated offset to a verified exposure timestamp; instrumented hosts can supply independent exposure proof. |
 | Rolling-shutter metadata | Not exposed | Compensation requires independently characterized readout; otherwise report degraded or unverified optical geometry. |
 | Monocular metric translation | Not available from monocular video alone | Refuse metric displacement without admissible independent scale and geometry, such as certified ground constraints and usable parallax. |
-| Aircraft flight commands | Not supported | Engine and SDK remain observational; a separate propeller-removed experimental app build may exercise a guarded bench gimbal operation, disabled in the standard build. |
+| Aircraft flight commands | Not supported | Engine and SDK remain observational; no bundled mobile app or bench command path. |
 | Physical qualification | Requires independent device evidence | Source, SDK compilation, simulation and replay do not verify physical flight, timing, power, or accuracy; use the device evidence gates. |
 
 Run `audit-gate platform-boundary` at the repository root. It checks this
-matrix, README positioning, the Swift callback and video-clock bindings, core
+matrix, README positioning, the portable Swift video-clock contracts, core
 decoupling, and existing executable replay, degradation, sensor and
 provenance probes. It never awards physical qualification.
 See [device acceptance](../Safety/HARDWARE_TEST_PLAN.md) and
@@ -36,5 +31,4 @@ The [DJI flight-controller state documentation](https://developer.dji.com/api-re
 lists the location, relative altitude, attitude, and velocity fields used here.
 The [DJI video listener signature](https://developer.dji.com/api-reference/ios-api/BaseClasses/DJIVideoFeeder_DJIVideoFeed.html)
 delivers encoded data, not an exposure timestamp. These vendor interfaces
-describe the inputs; the checked adapter and evidence above define this
-project's support.
+describe the inputs; host integrations are responsible for device access and independent validation.

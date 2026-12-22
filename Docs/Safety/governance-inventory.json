@@ -1,156 +1,6 @@
 {
   "entrypoints": [
     {
-      "source": "App/Devices/DJIAdapter.swift::attachVideoPublisher",
-      "type": "entrypoint",
-      "flow": "transport-boundary",
-      "responsibility": "Host controls subscriptions and destination consent"
-    },
-    {
-      "source": "App/Devices/DJIAdapter.swift::startVideoFeed",
-      "type": "entrypoint",
-      "flow": "capture-or-receive",
-      "responsibility": "Operator opts in; host owns provenance, permissions and source consent"
-    },
-    {
-      "source": "App/Devices/DJIAdapter.swift::stopVideoFeed",
-      "type": "entrypoint",
-      "flow": "capture-or-receive",
-      "responsibility": "Operator opts in; host owns provenance, permissions and source consent"
-    },
-    {
-      "source": "App/Devices/DJIEncodedVideoReceiver.swift::DJIVideoFeedListener",
-      "type": "platform-binding",
-      "flow": "transport-boundary",
-      "responsibility": "Host controls subscriptions and destination consent"
-    },
-    {
-      "source": "App/Devices/DJIEncodedVideoReceiver.swift::didUpdateVideoData",
-      "type": "platform-binding",
-      "flow": "transport-boundary",
-      "responsibility": "Host controls subscriptions and destination consent"
-    },
-    {
-      "source": "App/Devices/DJIEncodedVideoReceiver.swift::videoFeed",
-      "type": "entrypoint",
-      "flow": "capture-or-receive",
-      "responsibility": "Operator opts in; host owns provenance, permissions and source consent"
-    },
-    {
-      "source": "App/Devices/DroneAdapter.swift::attachVideoPublisher",
-      "type": "entrypoint",
-      "flow": "transport-boundary",
-      "responsibility": "Host controls subscriptions and destination consent"
-    },
-    {
-      "source": "App/Devices/HeadMotionService.swift::startDeviceMotionUpdates",
-      "type": "platform-binding",
-      "flow": "transport-boundary",
-      "responsibility": "Host controls subscriptions and destination consent"
-    },
-    {
-      "source": "App/Devices/PilotLocationService.swift::CLLocationManager",
-      "type": "platform-binding",
-      "flow": "transport-boundary",
-      "responsibility": "Host controls subscriptions and destination consent"
-    },
-    {
-      "source": "App/Devices/PilotLocationService.swift::startUpdatingLocation",
-      "type": "platform-binding",
-      "flow": "transport-boundary",
-      "responsibility": "Host controls subscriptions and destination consent"
-    },
-    {
-      "source": "App/Services/LivePerception.swift::record",
-      "type": "entrypoint",
-      "flow": "local-store",
-      "responsibility": "Operator opts in; host owns local storage, access and retention"
-    },
-    {
-      "source": "App/Services/SessionRecorder.swift::SessionRecorder",
-      "type": "entrypoint",
-      "flow": "local-store",
-      "responsibility": "Operator opts in; host owns local storage, access and retention"
-    },
-    {
-      "source": "App/Services/SpatialBeacon.swift::AVAudioEngine",
-      "type": "platform-binding",
-      "flow": "transport-boundary",
-      "responsibility": "Host controls subscriptions and destination consent"
-    },
-    {
-      "source": "App/Video/LumaCapture.swift::LumaCapture",
-      "type": "entrypoint",
-      "flow": "capture-or-receive",
-      "responsibility": "Operator opts in; host owns provenance, permissions and source consent"
-    },
-    {
-      "source": "App/Video/PhoneClockCapture.swift::PhoneClockCapture",
-      "type": "entrypoint",
-      "flow": "capture-or-receive",
-      "responsibility": "Operator opts in; host owns provenance, permissions and source consent"
-    },
-    {
-      "source": "App/ViewModels/AppModel+Diagnostics.swift::finishPhoneClockCapture",
-      "type": "entrypoint",
-      "flow": "capture-or-receive",
-      "responsibility": "Operator opts in; host owns provenance, permissions and source consent"
-    },
-    {
-      "source": "App/ViewModels/AppModel+Diagnostics.swift::togglePhoneClockCapture",
-      "type": "entrypoint",
-      "flow": "capture-or-receive",
-      "responsibility": "Operator opts in; host owns provenance, permissions and source consent"
-    },
-    {
-      "source": "App/ViewModels/AppModel+Recording.swift::finishRecording",
-      "type": "entrypoint",
-      "flow": "local-store",
-      "responsibility": "Operator opts in; host owns local storage, access and retention"
-    },
-    {
-      "source": "App/ViewModels/AppModel+Recording.swift::prepareSafeExport",
-      "type": "entrypoint",
-      "flow": "local-export",
-      "responsibility": "Host reviews scope and intended recipients before disclosure"
-    },
-    {
-      "source": "App/ViewModels/AppModel+Recording.swift::startRecording",
-      "type": "entrypoint",
-      "flow": "local-store",
-      "responsibility": "Operator opts in; host owns local storage, access and retention"
-    },
-    {
-      "source": "App/ViewModels/AppModel+Recording.swift::stopRecording",
-      "type": "entrypoint",
-      "flow": "local-store",
-      "responsibility": "Operator opts in; host owns local storage, access and retention"
-    },
-    {
-      "source": "App/ViewModels/AppModel+Retention.swift::confirmRecordingRetention",
-      "type": "entrypoint",
-      "flow": "local-store",
-      "responsibility": "Operator explicitly confirms; host authorizes source read, backup, retirement and destination write"
-    },
-    {
-      "source": "App/ViewModels/AppModel+Retention.swift::previewRecordingRetention",
-      "type": "entrypoint",
-      "flow": "local-store",
-      "responsibility": "Host authorizes metadata reads; preview does not write or remove recordings"
-    },
-    {
-      "source": "App/ViewModels/AppModel+Retention.swift::restoreNewestRecordingBackup",
-      "type": "entrypoint",
-      "flow": "local-store",
-      "responsibility": "Host grants backup-folder read and recovery write before restore"
-    },
-    {
-      "source": "App/Views/DashboardView+Interaction.swift::ShareLink",
-      "type": "platform-binding",
-      "flow": "transport-boundary",
-      "responsibility": "Host controls subscriptions and destination consent"
-    },
-    {
       "source": "Core/Algorithms/Models.swift::SessionRecord",
       "type": "entrypoint",
       "flow": "local-store",
@@ -409,6 +259,24 @@
       "responsibility": "Operator opts in; host owns local storage, access and retention"
     },
     {
+      "source": "Scripts/ConsumerResearch/inspect-offline-visual.py::track_recording",
+      "type": "entrypoint",
+      "flow": "capture-or-receive",
+      "responsibility": "Process an operator-selected local recording; no network capture."
+    },
+    {
+      "source": "Scripts/ConsumerResearch/recorded-video-timeline.swift::RecordedVideoTimeline",
+      "type": "entrypoint",
+      "flow": "capture-or-receive",
+      "responsibility": "Read timing from a host-selected video with AVFoundation; do not claim exposure ground truth."
+    },
+    {
+      "source": "Scripts/Dependencies/fetch-runtime.swift::URLSession",
+      "type": "platform-binding",
+      "flow": "transport-boundary",
+      "responsibility": "CI downloads a reviewed public toolchain archive by HTTPS and checks its pinned digest before extraction; no recording or host dataset is uploaded"
+    },
+    {
       "source": "Scripts/Distribution/sdk-pe-contract.py::exports",
       "type": "entrypoint",
       "flow": "local-export",
@@ -425,12 +293,6 @@
       "type": "entrypoint",
       "flow": "transport-boundary",
       "responsibility": "Host controls subscriptions and destination consent"
-    },
-    {
-      "source": "Scripts/Dependencies/fetch-runtime.swift::URLSession",
-      "type": "platform-binding",
-      "flow": "transport-boundary",
-      "responsibility": "CI downloads a reviewed public toolchain archive by HTTPS and checks its pinned digest before extraction; no recording or host dataset is uploaded"
     },
     {
       "source": "Scripts/Validation/qualify-sdk-release.py::check_export_boundary",
@@ -629,6 +491,36 @@
       "type": "entrypoint",
       "flow": "local-store",
       "responsibility": "The authorized host retains original video and callback records locally, pins their digests, and controls destination and retention. No remote upload occurs."
+    },
+    {
+      "source": "aerospatial_tools/Observation/offline_dji_recording.py::export_full_source",
+      "type": "entrypoint",
+      "flow": "local-export",
+      "responsibility": "Create local JSON telemetry only at the destination selected by the operator."
+    },
+    {
+      "source": "aerospatial_tools/Observation/offline_dji_recording.py::inspect_recording",
+      "type": "entrypoint",
+      "flow": "capture-or-receive",
+      "responsibility": "Read operator-supplied video metadata and telemetry locally."
+    },
+    {
+      "source": "aerospatial_tools/Observation/offline_dji_recording.py::parse_record",
+      "type": "entrypoint",
+      "flow": "capture-or-receive",
+      "responsibility": "Parse one record from the selected local input."
+    },
+    {
+      "source": "aerospatial_tools/Observation/offline_dji_recording.py::records",
+      "type": "entrypoint",
+      "flow": "capture-or-receive",
+      "responsibility": "Read the selected local telemetry table."
+    },
+    {
+      "source": "aerospatial_tools/Observation/offline_map_review.py::publish",
+      "type": "entrypoint",
+      "flow": "local-export",
+      "responsibility": "Write the offline review to a locally selected destination; no automatic network upload."
     },
     {
       "source": "aerospatial_tools/Performance/minimum_device_worker.py::recorded_input",

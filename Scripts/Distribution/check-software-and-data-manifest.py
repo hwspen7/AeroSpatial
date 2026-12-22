@@ -168,8 +168,6 @@ def verify(root, inventory):
             package = re.split(r'[\s<>=!~\[;]', value, 1)[0]
             require(package in components, 'unregistered Python input: ' + package)
     require(inventory['workflow_inputs'] == sources(root, paths), 'workflow input declarations differ')
-    pod = re.findall(r"^\s*pod\s+'([^']+)'\s*,\s*'([^']+)'", (root/'Podfile').read_text(), re.M)
-    require(pod == [('DJI-SDK-iOS', components['DJI-SDK-iOS']['version'])], 'unregistered vendor SDK input')
     assets = inventory['repository_assets']
     expected = {p for p in paths if p.startswith('Fixtures/') or ASSET_EXTENSIONS.search(p)
                 or re.search(r'\.mlmodel[cd]/', p)}

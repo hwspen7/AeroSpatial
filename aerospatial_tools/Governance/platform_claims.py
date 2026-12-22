@@ -6,17 +6,13 @@ import re
 
 _DOC = "Docs/Platform/PLATFORM_BOUNDARY.md"
 _README = "README.md"
-_ADAPTER = "App/Devices/DJIAdapter.swift"
-_RECEIVER = "App/Devices/DJIEncodedVideoReceiver.swift"
 _VIDEO = "Observation/Video/VideoPacketPublisher.swift"
-_BENCH = "App/Controls/BenchSafety.swift"
-_CONFIG = "project.yml"
+_RETIRED_APP = ("App", "AppTests", "Podfile", "project.yml")
 _FUSION = "aerospatial_tools/Observation/consumer_fusion.py"
 _MEASUREMENTS = "aerospatial_tools/HostIO/raw_measurements.py"
 _CAM = "aerospatial_tools/Observation/consumer_camera.py"
 
-INPUTS = (_DOC, _README, _ADAPTER, _RECEIVER, _VIDEO, _BENCH, _CONFIG,
-          _FUSION, _MEASUREMENTS, _CAM)
+INPUTS = (_DOC, _README, _VIDEO, _FUSION, _MEASUREMENTS, _CAM)
 _HEADER = "| Capability | DJI consumer adapter | AeroSpatial behavior and limits |"
 _DIVIDER = "| --- | --- | --- |"
 # The public claims are deliberate allow-listed sentences, not arbitrary prose
@@ -35,7 +31,7 @@ _ROWS = (
     ("Camera exposure clock", "Not exposed", "Never promote a callback stamp or estimated offset to a verified exposure timestamp; instrumented hosts can supply independent exposure proof."),
     ("Rolling-shutter metadata", "Not exposed", "Compensation requires independently characterized readout; otherwise report degraded or unverified optical geometry."),
     ("Monocular metric translation", "Not available from monocular video alone", "Refuse metric displacement without admissible independent scale and geometry, such as certified ground constraints and usable parallax."),
-    ("Aircraft flight commands", "Not supported", "Engine and SDK remain observational; a separate propeller-removed experimental app build may exercise a guarded bench gimbal operation, disabled in the standard build."),
+    ("Aircraft flight commands", "Not supported", "Engine and SDK remain observational; no bundled mobile app or bench command path."),
     ("Physical qualification", "Requires independent device evidence", "Source, SDK compilation, simulation and replay do not verify physical flight, timing, power, or accuracy; use the device evidence gates."),
 )
 
@@ -66,23 +62,6 @@ def _squash(text):
     return " ".join(text.split())
 
 
-def _swift_method(source, keyword):
-    start = re.search(r"\bfunc " + keyword + r"\s*\([^\{]+\{", source)
-    if not start:
-        return ""
-    body = start.end()
-    brace = 1
-    for i in range(body, len(source)):
-        brace += (source[i] == "{") - (source[i] == "}")
-        if not brace:
-            return source[body:i]
-    return ""
-
-
-def _state(source):
-    return set(re.findall(r"\bstate\.([A-Za-z_]\w*)\b", source))
-
-
 def _python_symbols(text):
     tree = ast.parse(text)
     names = set()
@@ -108,7 +87,7 @@ _FALSE_PROSE = re.compile(
 def verify(root):
     """Return source/document results; the public gate also runs EVIDENCE."""
     root = Path(root)
-    failures = []
+    failures = ["retired-mobile-app"] if any((root / path).exists() for path in _RETIRED_APP) else []
     contents = {}
     for name in INPUTS:
         try:
@@ -135,41 +114,12 @@ def verify(root):
     )) or _FALSE_PROSE.search(readme):
         failures.append("readme-positioning")
 
-    adapter = _swift(contents[_ADAPTER])
-    flight = _swift_method(adapter, "flightController")
-    mount = _swift_method(adapter, "gimbal")
-    fused = {"aircraftLocation", "altitude", "attitude", "isFlying", "velocityX", "velocityY", "velocityZ"}
-    if not (re.search(r"\bextension DJIAdapter: DJIFlightControllerDelegate\s*\{", adapter)
-            and _state(flight) == fused
-            and "ProcessInfo.processInfo.systemUptime" in flight
-            and "enqueue(fc, received, .flight(" in flight
-            and _state(mount) == {"attitudeInDegrees", "yawRelativeToAircraftHeading"}
-            and "ProcessInfo.processInfo.systemUptime" in mount
-            and "enqueue(gimbal, received, .mount(" in mount):
-        failures.append("fused-callback-fields")
-
-    receiver = _swift(contents[_RECEIVER])
-    callback = _squash(_swift_method(receiver, "videoFeed"))
-    if not ("DJIVideoFeedListener" in receiver
-            and "didUpdateVideoData videoData: Data" in receiver
-            and "publisher.receive(videoData, receivedAtNanoseconds: DispatchTime.now().uptimeNanoseconds)" in callback
-            and not re.search(r"\bvideoFeed\s*\.", callback)):
-        failures.append("video-callback-provenance")
-
     video = _swift(contents[_VIDEO])
     quality = re.findall(r"\b(?:var|let) quality:\s*SpatialQuality\s*=\s*\[([^\]]+)\]", video)
     if (not quality or any(set(item.replace(" ", "").split(",")) != {".valid", ".clockEstimated", ".lowConfidence"}
                            for item in quality)
             or "H264AccessUnitAssembler()" not in video or "clockDomain: receiptClockDomain" not in video):
         failures.append("video-clock-quality")
-
-    bench = _squash(_swift(contents[_BENCH]))
-    guard = "#if AEROSPATIAL_EXPERIMENTAL_BENCH return true #else return false #endif"
-    command = r"\.\s*(?:startTakeoff|startLanding|startGoHome|cancelGoHome|setVirtualStickModeEnabled|sendVirtualStickFlightControlData|setFlightMode|turnOnMotors|turnOffMotors|sendFlightControlData)\s*\("
-    if (guard not in bench or "AEROSPATIAL_EXPERIMENTAL_BENCH" in contents[_CONFIG]
-            or "BenchSafety.allowsExperimentalGimbal" not in adapter
-            or "guard pitchAuthorized," not in adapter or re.search(command, adapter + receiver)):
-        failures.append("passive-control")
 
     try:
         for path, expected_names in (

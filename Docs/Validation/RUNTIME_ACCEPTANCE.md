@@ -15,7 +15,7 @@ is not proof of hardware compatibility. Do not substitute a simulator for a dron
 | Durable recording | CRC-framed segment archive, background admission, validated JSONL export | Swift recovery/corruption tests | Application crash, restart, full storage and retention on an iPhone |
 | Safety supervision | Fail-closed clock, authorization, disconnection, freshness and pitch capability | Portable tests | Propellers-removed stationary gimbal bench, STOP and reconnection tests |
 | Performance governance | Native atomic histogram, bounded overload policies, benchmark harness | CTest runtime metrics, Swift budget tests | Sustained mobile thermals/CPU/RSS/latency profile |
-| Continuous validation | Linux Swift/C++/Python, Windows C++, sanitizer, automatic iOS simulator | CI workflows configured; run results separately | SDK-linked build and signed physical device tests |
+| Continuous validation | Linux Swift/C++/Python, Windows C++, and sanitizer | CI workflows configured; run results separately | Independent hardware evidence |
 
 ## Critical video semantics
 
@@ -29,10 +29,7 @@ camera exposure timestamps are not confirmed on a physical Mavic Air 2.
 Receipt timestamps use the host monotonic clock and carry `clockEstimated` and `lowConfidence` flags.
 Lost chunks set `upstreamGap`, reset the parser and require decoder resync.
 
-DJI SDK symbols are guarded by `#if canImport(DJISDK)`, which means the
-simulation-only iOS build does **not** verify DJI SDK source compatibility.
-Use `.github/workflows/dji-sdk-compile.yml` for the separate manual SDK build.
-This workflow also does not count as real hardware validation.
+The standalone iOS app and DJI SDK build workflow were retired. Historical device notes describe the old collector, not a supported host adapter. Portable video and timestamp checks continue to apply.
 
 ## Reproduce software tests
 

@@ -57,7 +57,7 @@ outside the repository to verify the editable installation.
 - Each module should have a single reason to change. Aim for **fewer than 200 lines per source file**, extracting extensions, adapters, structs and independent tests instead of building monoliths.
 - Source and code comments use English. Prefer precise physical units in names and API contracts.
 - C++ module public functions are exported through `aerospatial_native.h` as a stable C ABI. Do not expose STL types, exceptions, raw pointers to owned memory or hardware dependencies across the Swift boundary.
-- Avoid app-framework imports in the portable `AeroSpatialCore` target. SwiftUI, CoreMotion, CoreLocation and DJI APIs belong under `App` or `App`.
+- Avoid app-framework imports in the portable `AeroSpatialCore` target. SwiftUI, CoreMotion, CoreLocation and DJI APIs belong in the integrating host.
 - Python may consume recording files, but must not become a dependency of the on-device control loop.
 - A new device adapter must declare capabilities, timestamp provenance, simulator support and specific fail-closed behavior.
 - Each new numerical operation needs a native test, a Swift integration test, and a Python parity case when cross-language behavior matters.
@@ -65,21 +65,9 @@ outside the repository to verify the editable installation.
 - Add quality rules through the explicit Python audit protocol without auto-importing executable code from recordings.
 - For any publicly shared sample, use `sanitize` and manually inspect the export for custom location-like fields.
 
-## iOS simulation compilation
+## Mobile application scope
 
-```bash
-brew install xcodegen
-xcodegen generate
-xcodebuild -project AeroSpatial.xcodeproj -scheme AeroSpatial \
-  -configuration Debug -sdk iphonesimulator \
-  -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
-```
-
-The `ios-manual.yml` workflow offers a manual GitHub-hosted macOS compile check after publishing. It is **not evidence of physical accessory or SDK operation**. When linking the optional DJI CocoaPod, generate the `.xcodeproj` before `pod install`, then open the `.xcworkspace`.
-
-## Hardware output safety
-
-The standard iOS binary cannot send live DJI gimbal commands. A developer experimenting with an aircraft **on a bench, without propellers, with motors stopped**, may explicitly add `AEROSPATIAL_EXPERIMENTAL_BENCH` to the Xcode target's `SWIFT_ACTIVE_COMPILATION_CONDITIONS` **for a local dedicated build only**. Do not commit that flag to `project.yml`, distribute such a build or use it in flight. The live path still requires fresh genuine AirPods samples, camera calibration, an operator confirmation, and a nonflying connected aircraft. See `HARDWARE_TEST_PLAN.md` before enabling the flag.
+The standalone iOS app and its build integrations were retired. The repository retains portable Swift libraries; platform adapters belong in the integrating host. No live DJI transport or device commands are bundled.
 
 ## Pull requests
 

@@ -68,16 +68,14 @@ def verify(root):
     stale = sorted(registered.keys() - source.keys())
     drift = sorted(key for key in source.keys() & registered.keys() if source[key]!=registered[key])
     doc = (root / _DOC).read_text(encoding="utf-8")
-    callback = (root/"App/Devices/DJIEncodedVideoReceiver.swift").read_text(encoding="utf-8")
     required = (
-        "optional passive DJI encoded-video callback", "receipt time, not exposure proof",
+        "host-supplied encoded video", "receipt time, not exposure proof",
         "no automatic remote upload", "operator opt-in", "host authorization",
         "[source inventory](governance-inventory.json)",
     )
-    false_claim = re.search(r"(?i)\b(?:never|does not|neither)\b[^.\n]{0,75}\bingest(?:s)?\b[^.\n]{0,35}\b(?:live|camera|video)\b",doc)
-    verified = (all(x in doc for x in required) and not false_claim
-                and "#if canImport(DJISDK)" in callback
-                and "didUpdateVideoData" in callback and "receivedAtNanoseconds:" in callback)
+    verified = all(x in doc for x in required)
+    if not (root / "Observation/Video/VideoPacketPublisher.swift").is_file():
+        verified = False
     described = all(row.get("flow") in {"capture-or-receive", "local-store", "local-export",
                                          "transport-boundary"} and type(row.get("responsibility")) is str and row["responsibility"].strip()
                     for row in rows)

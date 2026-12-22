@@ -1,8 +1,8 @@
 # Controlled SDK publication request
 
 Install the publication workflow on the authorized development branch first
-and wait for the exact prospective source commit to complete Foundation,
-iPhone simulator, DJI compilation and all platform packaging jobs. Package
+and wait for the exact prospective source commit to complete Foundation
+and all platform packaging jobs. Package
 artifacts are release inputs, not publication evidence.
 
 Prepare one new commit whose only changed path is
@@ -14,7 +14,7 @@ JSON schema is:
 - `candidate`: the lowercase forty-digit source commit ID.
 - `prerelease`: a JSON boolean; true requests prereleases, false requests
   formal releases.
-- `runs`: exactly `foundation`, `simulator`, `dji`, and `packaging`, each
+- `runs`: exactly `foundation` and `packaging`, each
   containing the distinct positive GitHub Actions run ID.
 - `tags`: `old` and `new` names exactly as packaged. No existing release,
   draft or ref may use either name.

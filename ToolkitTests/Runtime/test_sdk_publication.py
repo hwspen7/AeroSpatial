@@ -158,7 +158,7 @@ class SDKPublicationTests(unittest.TestCase):
             git('add','script.py');git('commit','-m','initial')
             source=git('rev-parse','HEAD')
             request=dict(schema='aerospatial.sdk-publication-request/1',candidate=source,prerelease=True,
-                runs=dict(foundation=1,simulator=2,dji=3,packaging=4),tags=dict(old='legacy',new='current'),
+                runs=dict(foundation=1,packaging=4),tags=dict(old='legacy',new='current'),
                 platforms={runner:dict(artifact_id=i+1,zip_sha256='a'*64,architecture='x86_64',
                     **{role:{key:'b'*64 for key in ('manifest_sha256','archive_sha256','library_sha256')}
                        for role in ('old','new')}) for i,runner in enumerate(self.gate.RUNNERS)})

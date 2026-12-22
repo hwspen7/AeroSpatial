@@ -49,27 +49,11 @@ class PlatformClaimsTests(unittest.TestCase):
                 path.write_text(original.replace(row, replacement), encoding="utf-8")
                 self.refused("platform-matrix")
 
-    def test_video_source_cannot_claim_hardware_exposure(self):
-        self.alter("App/Devices/DJIEncodedVideoReceiver.swift",
-                   "receivedAtNanoseconds: DispatchTime.now().uptimeNanoseconds",
-                   "captureAtNanoseconds: videoFeed.hardwareExposureTime")
-        self.refused("video-callback-provenance")
-
     def test_video_clock_quality_cannot_be_upgraded(self):
         self.alter("Observation/Video/VideoPacketPublisher.swift",
                    "var quality: SpatialQuality = [.valid, .clockEstimated, .lowConfidence]",
                    "var quality: SpatialQuality = [.valid]")
         self.refused("video-clock-quality")
-
-    def test_telemetry_callback_cannot_gain_an_unreviewed_raw_sensor(self):
-        self.alter("App/Devices/DJIAdapter.swift", "let location = state.aircraftLocation",
-                   "let location = state.aircraftLocation\n        let gps = state.rawGnssPacket")
-        self.refused("fused-callback-fields")
-
-    def test_an_unreviewed_flight_command_fails(self):
-        self.alter("App/Devices/DJIAdapter.swift", "let location = state.aircraftLocation",
-                   "fc.startTakeoff()\n        let location = state.aircraftLocation")
-        self.refused("passive-control")
 
     def test_readme_cannot_claim_physical_qualification(self):
         path = self.root / "README.md"
@@ -80,8 +64,16 @@ class PlatformClaimsTests(unittest.TestCase):
             doc.write("\nDJI consumer SDK provides verified camera exposure timestamps.\n")
         self.refused("platform-prose")
 
-    def test_bench_cannot_be_enabled_in_release_configuration(self):
-        path = self.root / "project.yml"
-        with path.open("a", encoding="utf-8") as config:
-            config.write("\nAEROSPATIAL_EXPERIMENTAL_BENCH\n")
-        self.refused("passive-control")
+    def test_standalone_mobile_targets_stay_retired(self):
+        for name in ("App", "AppTests", "Podfile", "project.yml"):
+            with self.subTest(name=name):
+                path = self.root / name
+                path.touch()
+                self.refused("retired-mobile-app")
+                path.unlink()
+
+    def test_host_clock_cannot_be_claimed_as_exposure(self):
+        self.alter("Docs/Platform/PLATFORM_BOUNDARY.md",
+                   "| Callback time | Host monotonic receipt |",
+                   "| Callback time | Verified exposure |")
+        self.refused("platform-matrix")

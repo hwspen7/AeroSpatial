@@ -27,19 +27,19 @@ class InventoryTests(unittest.TestCase):
             root = Path(work)
             relpaths = ("Docs/Safety/governance-inventory.json",
                         "Docs/Safety/DATA_GOVERNANCE.md",
-                        "App/Devices/DJIEncodedVideoReceiver.swift")
+                        "Observation/Video/VideoPacketPublisher.swift")
             for name in relpaths:
                 dest = root/name
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 copyfile(ROOT/name, dest)
             subprocess.run(["git", "init", "-q"], cwd=root, check=True)
-            new = root/"App/Devices/Unexpected.swift"
+            new = root/"Observation/Video/Unexpected.swift"
             new.write_text("func startCapture() {}\n")
             receipt = verify(root)
             self.assertFalse(receipt["passed"])
-            self.assertIn("App/Devices/Unexpected.swift::startCapture", receipt["missing"])
+            self.assertIn("Observation/Video/Unexpected.swift::startCapture", receipt["missing"])
             doc = root/relpaths[1]
-            doc.write_text(doc.read_text()+"\nThe app does not ingest live camera video.\n")
+            doc.write_text(doc.read_text().replace("host-supplied encoded video", "device source"))
             self.assertFalse(verify(root)["platform_contract"])
 
 

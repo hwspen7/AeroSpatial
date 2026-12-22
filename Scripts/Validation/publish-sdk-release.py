@@ -21,7 +21,7 @@ OLD_REVISION='a0929f934da5e2a516437254f87556d68eeb62e2'
 SHA=re.compile(r'[0-9a-f]{40}')
 DIGEST=re.compile(r'[0-9a-f]{64}')
 RUNNERS={'ubuntu-22.04':'Linux','windows-latest':'Windows','macos-latest':'Darwin'}
-GATES={'foundation':'core-tests.yml','simulator':'ios-manual.yml','dji':'dji-sdk-compile.yml',
+GATES={'foundation':'core-tests.yml',
        'packaging':'sdk-release-assets.yml'}
 LIMIT=512*1024**2
 JSON_LIMIT=2*1024**2
@@ -57,7 +57,7 @@ def load_request(doc,previous):
     publication_path(doc)
     require(isinstance(doc.get('runs'),dict) and set(doc['runs'])==set(GATES)
             and all(type(x) is int and 0<x<2**63 for x in doc['runs'].values())
-            and len(set(doc['runs'].values()))==4,'invalid required workflow runs')
+            and len(set(doc['runs'].values()))==len(GATES),'invalid required workflow runs')
     require(isinstance(doc.get('tags'),dict) and set(doc['tags'])=={'old','new'},'invalid release tags')
     tags=doc['tags']
     require(all(isinstance(tag,str) and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,79}',tag)
@@ -204,8 +204,6 @@ def verify_workflows(api,request):
     candidate=request['candidate']
     jobs={
         'foundation': [('Local map editor and read-only export',('Exercise desktop and mobile map flows',))],
-        'simulator': [('build-simulation',('Run application integration tests on an installed iPhone simulator',))],
-        'dji': [('dji-sdk-ios',('Compile the DJI-linked application without signing',))],
         'packaging': [(f'SDK release assets on {runner}',('Build SDK assets and test the exact release bundles',
                           'Upload verified inputs or public download evidence')) for runner in RUNNERS],
     }

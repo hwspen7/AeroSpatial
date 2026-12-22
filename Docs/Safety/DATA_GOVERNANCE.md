@@ -1,19 +1,10 @@
 # Data governance and privacy
 
-AeroSpatial supports an **optional passive DJI encoded-video callback** when
-the iOS build includes the compatible DJI SDK and the operator enables
-the source. Its fragments use **receipt time, not exposure proof**. A
-supported decoder can derive local frames. A build without DJI support
-does not install that callback. No microphone recording is provided.
-There is **no automatic remote upload** of recordings. Sensitive files
-can contain coordinates, route geometry, viewing direction, timestamps,
-identifiers and visual details; local storage alone is not encryption.
+AeroSpatial accepts **host-supplied encoded video**. Callback arrival is receipt time, not exposure proof. The standalone iOS collector is retired; the integrating host is responsible for operator opt-in, permissions, and host authorization. There is no automatic remote upload.
 
 | Boundary | Data and destination | Responsibility |
 | --- | --- | --- |
-| iOS device observations | DJI encoded fragments and passive telemetry, optional head pose/location, and local decoded video pixels; not flight control | operator opt-in, device OS permissions, and deployment host authorization |
 | In-process observation | Receipt clocks, head/aircraft/phone observations, decoding and local model inputs; temporary memory and bus | Host selects inputs and downstream subscribers; preserve timestamps and restrict access |
-| App local recording | Segment recorder, explicitly enabled luma capture and endurance logs are separate local destinations | Keep recording off unless authorized, review app-container access and retention |
 | External/offline intake | Calibrated camera/IMU batches, file replay, device-kit import, and installed host adapters | Host reviews provenance and permission; replay is not a physical verification |
 | Local storage | Observations, optional perception metadata, maps, SQLite, logs and authorized snapshots | Host manages storage security, retention, deletion and authorized backups |
 | Local export | Sanitized JSONL, luma evidence, scenes/PLY, diagnostic bundles and archive/export commands | Host authorization before preparing an export; review file contents and scope before disclosure |
