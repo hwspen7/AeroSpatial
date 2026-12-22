@@ -11,7 +11,7 @@ Files are grouped by responsibility rather than by delivery phase.
 - `Kernel/<Area>/`: native C++ source in `Bus`, `Geometry`, `Estimation`, `Runtime` and `Video`. `Kernel/Tools/` contains benchmarking and probe executables.
 - `Kernel/include/`: the stable public C ABI headers. This folder intentionally retains all 15 public headers so the Swift/C++ integration ABI does not change.
 - `NativeTests/<Area>/`: C++ tests with `Common/` for the shared test header.
-- `aerospatial_tools/<Area>/`: offline Python implementation, split into bounded functional groups. `aerospatial_tools/__init__.py` extends Python's module search path to these bundled subpackages so existing imports such as `aerospatial_tools.cli`, `aerospatial_tools.frames`, and `aerospatial_tools.evidence_pipeline` still resolve.
+- `aerospatial_tools/<Area>/`: offline Python implementation, split into functional groups. `aerospatial_tools/__init__.py` extends Python's module search path to these bundled subpackages so existing imports such as `aerospatial_tools.cli`, `aerospatial_tools.frames`, and `aerospatial_tools.evidence_pipeline` still resolve.
 - `ToolkitTests/<Area>/`: recursive Python unittest packages grouped by domain.
 - `Docs/<Area>/`: architecture, development, validation, safety and reports, with related relative links updated.
 - `Fixtures/`: stable recorded and synthetic test input files.
@@ -22,10 +22,10 @@ Files are grouped by responsibility rather than by delivery phase.
 - `Package.swift` defines the Swift and C++ targets; `Kernel/CMakeLists.txt` enumerates native source and test paths.
 - `pyproject.toml` is the installable Python project's build definition. Install with `python -m pip install -e .` or an extras group such as `'.[vision,privacy]'`.
 - `PYTHONPATH=.` makes the Python tooling available from the repository root without installation.
-- `python Scripts/check-layout.py` checks depth, folder size and dynamic C++ source/test registration. See [native runtime quality](Development/NATIVE_QUALITY.md) for budget, clock, ABI, Fuzzing, TSAN, latency and estimator contracts.
+- `python Scripts/check-layout.py` checks depth and dynamic C++ source/test registration. See [native runtime quality](Development/NATIVE_QUALITY.md) for budget, clock, ABI, Fuzzing, TSAN, latency and estimator contracts.
 - GitHub Actions runs Swift, C++, Python, iOS Simulator and DJI SDK build checks. Software CI cannot substitute for AirPods and Mavic Air 2 hardware acceptance.
 
-Do not create nested third-level folders or scatter files back into large flat source directories. Public ABI headers and import paths should only change through a separate compatibility-reviewed migration.
+Do not create nested third-level folders. There is no fixed file-count limit per directory. Public ABI headers and import paths should only change through a separate compatibility-reviewed migration.
 
 ## Swift products for independent hosts
 

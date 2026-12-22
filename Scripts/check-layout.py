@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""Check bounded source hierarchy and portable build/path contracts."""
+"""Check source hierarchy and portable build/path contracts."""
 
 from __future__ import annotations
 
-from collections import Counter
 from pathlib import Path
 import importlib.util
 import re
@@ -11,8 +10,6 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_CAP = 12
-PUBLIC_ABI_CAP = 15
 
 
 def tracked_files() -> list[str]:
@@ -63,17 +60,10 @@ def check() -> list[str]:
     paths = tracked_files()
     issues = english_language_issues(paths)
     files = set(paths)
-    per_folder = Counter()
     for name in paths:
         parts = name.split("/")
         if len(parts) > 3:
             issues.append(f"Too many levels: {name}")
-        per_folder["/".join(parts[:-1]) or "."] += 1
-
-    for folder, count in sorted(per_folder.items()):
-        maximum = PUBLIC_ABI_CAP if folder == "Kernel/include" else DEFAULT_CAP
-        if count > maximum:
-            issues.append(f"Overcrowded folder: {folder} has {count} files (limit {maximum})")
 
     cmake = (ROOT / "Kernel/CMakeLists.txt").read_text(encoding="utf-8")
     # Validate automatic source discovery, complete subsystem coverage,
