@@ -1,18 +1,8 @@
 # AeroSpatial
 
-**Spatial perception and mapping for civilian robotics.**
+**A spatial perception engine for real-world mapping.**
 
-AeroSpatial is a local-first spatial sensing engine for recorded and host-provided observations. Its SDK supports trajectory estimation, geometric reconstruction, and reproducible validation. The engine is observational: it does not command aircraft or other vehicles.
-
-## Capabilities
-
-**Multisensor estimation.** Calibrated visual and inertial observations can be combined with available depth and telemetry data.
-
-**Geometric reconstruction.** Camera trajectories, sparse landmarks, and map connectivity are reconstructed and assessed with explicit quality checks.
-
-**Auditable results.** Held-out measurements, reproducible regression checks, and documented sensor limitations distinguish supported estimates from provisional outputs.
-
-**Embeddable architecture.** A C++17 core exposes a C ABI, with Python tooling, Swift integration, and local Studio diagnostics.
+AeroSpatial reconstructs spatial structure from recorded sensor observations. Its local-first engine supports camera motion estimation and geometric mapping, with reproducible evaluation through an embeddable SDK. Vehicle control remains outside its scope.
 
 ## Recorded-flight research
 
@@ -48,16 +38,16 @@ Clock alignment and held-out reprojection analysis. The 95th-percentile local fi
 
 ![Clock alignment and held-out reprojection validation](Assets/05_timing_and_validation.png)
 
-## Getting started
+## Install
 
-Python 3.10 or later is required for the offline tools.
+Requires Python 3.10+ for the offline tools. Clone the repository and run the commands from the checkout containing this README.
 
 ```sh
 git clone https://github.com/hwspen7/AeroSpatial.git
 cd AeroSpatial
 ```
 
-**Linux / macOS**
+**Linux and macOS**
 
 ```sh
 python3 -m venv .venv
@@ -67,7 +57,7 @@ aerospatial --help
 aerospatial-device-kit --help
 ```
 
-**Windows PowerShell**
+**Windows (PowerShell)**
 
 ```powershell
 py -3 -m venv .venv
@@ -77,18 +67,27 @@ aerospatial --help
 aerospatial-device-kit --help
 ```
 
-### Offline example
+### No-extras offline demo
 
-The bundled fixture can be validated without optional dependencies.
+Run from the repository root with Python's standard library alone.
+
+Linux and macOS:
 
 ```sh
 python -m aerospatial_tools validate Fixtures/session.jsonl
 python -m aerospatial_tools report Fixtures/session.jsonl
 ```
 
-### Regression suite
+Windows:
 
-Use Python 3.11 in a clean environment. On Linux or macOS:
+```powershell
+python -m aerospatial_tools validate Fixtures/session.jsonl
+python -m aerospatial_tools report Fixtures/session.jsonl
+```
+
+### Full strict regression
+
+Use Python 3.11 in a fresh environment:
 
 ```sh
 python -m pip install --require-hashes --only-binary=:all: -r Scripts/Dependencies/runtime.lock
@@ -96,11 +95,11 @@ python -m pip install --no-deps --no-build-isolation -e .
 ./Scripts/run-checks.sh
 ```
 
-On Windows, use the same installation commands followed by `pwsh -File Scripts/Run-Checks.ps1`.
+On Windows, run the same installation commands, then `pwsh -File Scripts/Run-Checks.ps1`.
 
 ## Native SDK
 
-The native library requires CMake 3.16 or later and a C++17 compiler.
+Requires CMake 3.16+ and a C++17 compiler. Build and install the native library and C ABI on Linux, macOS, or Windows:
 
 ```sh
 cmake -S Kernel -B build-native -DCMAKE_BUILD_TYPE=Release -DAEROSPATIAL_SHARED_SDK=ON
@@ -108,25 +107,27 @@ cmake --build build-native --config Release
 cmake --install build-native --config Release --prefix sdk
 ```
 
-Swift integration requires Swift 5.9 or later. Published macOS SDK binaries target Apple silicon on macOS 27 or later. Archive qualification requires Python tarfile extraction filters (CPython 3.10.12+ with the backport).
+Swift integration requires Swift 5.9+. Published macOS SDK binaries target Apple silicon, macOS 27+. Archive qualification requires Python tarfile extraction filters (CPython 3.10.12+ with the backport).
 
-For local inspection, open [Studio](Studio/index.html) or start `python Studio/serve.py`.
+Open [Studio](Studio/index.html) or run `python Studio/serve.py` for local diagnostics.
 
-### Linux visual SDK
+## Visual SDK
 
-The Linux x86-64 visual SDK includes an isolated worker and Python runtime. The C host does not need a Python installation.
+The Linux x86-64 visual SDK ships its own isolated worker and Python runtime. The C host does not install Python.
 
 ```sh
 cc -std=c11 -O2 -I PACKAGE/include PACKAGE/share/aerospatial/host.c PACKAGE/lib/libaerospatial_visual.a -lm -o visual-sdk-host
 ./visual-sdk-host /absolute/PACKAGE /absolute/writable-empty-directory
 ```
 
-Use the packaged `aerospatial_visual.h` interface. Supported modes are `depth`, `depth-imu`, `stereo-imu`, and `passive`. Operations are synchronous and single-owner. After a timeout, reopen the worker and inspect the durable frontier before retrying. Live inertial continuation requires independent reinitialization. Preserve SQLite sidecars during recovery and export a logical snapshot rather than copying an open database. Depth acknowledgements follow FULL WAL durability. Passive input alone does not guarantee a metric map.
+- Use the installed `aerospatial_visual.h`. Supported modes: `depth`, `depth-imu`, `stereo-imu`, and `passive`. Supply calibrated host timing; receipt time is not exposure proof.
+- Calls are synchronous and single-owner. After a timeout, reopen and inspect the durable frontier before retrying. Live inertial continuation requires independent reinitialization. Preserve SQLite sidecar files during recovery; export a logical snapshot rather than copying an open database.
+- The depth route acknowledges only after FULL WAL durability. Passive consumer input alone does not promise a metric visual map. Package-specific notices remain with the SDK.
 
-## Platform boundaries
+## Platform and privacy
 
-The standalone iOS application is retired. DJI consumer telemetry does not provide raw IMU, raw GNSS, barometer, magnetometer, or verified camera exposure timestamps. Receipt timestamps must not be treated as exposure timestamps. See the [platform boundary](platform-boundary.json).
+The standalone iOS app is retired. Recorded DJI data can be used offline. The DJI consumer SDK does not expose raw IMU, raw GNSS, barometer, magnetometer, or verified camera exposure timestamps. See [platform limits](platform-boundary.json).
 
-Processing is local by default, with no automatic remote upload. Input access requires operator opt-in and host authorization. Report security or privacy concerns privately to the repository owner.
+The SDK accepts host-supplied encoded video. Arrival is receipt time, not exposure proof. There is no automatic remote upload. Inputs require operator opt-in and host authorization. Report security or privacy issues privately to the repository owner.
 
-[Engine scorecard](engine-capability-scorecard.json) · [SDK provenance](software-and-data-manifest.json) · [Source inventory](governance-inventory.json) · [MIT license](LICENSE)
+[Engine scorecard](engine-capability-scorecard.json) · [SDK provenance](software-and-data-manifest.json) · [source inventory](governance-inventory.json) · [MIT license](LICENSE)
