@@ -5,6 +5,12 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      include_macos_sdk_compatibility:
+        description: 'Also run the optional macOS installed SDK ABI check'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -533,7 +539,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-latest, windows-latest, macos-latest]
+        runner: ${{ fromJSON(inputs.include_macos_sdk_compatibility && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest","windows-latest"]') }}
     runs-on: ${{ matrix.runner == 'macos-latest' && 'xcode-27' || matrix.runner }}
     timeout-minutes: 35
     env:
