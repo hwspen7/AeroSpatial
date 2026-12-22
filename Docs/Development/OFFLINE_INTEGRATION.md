@@ -1,8 +1,7 @@
 # Offline integration and delivery contracts
 
 Offline integration was not a previously defined scope in the AeroSpatial roadmap. This
-engineering release defines this scope narrowly as an **offline integration and
-mobile-observability milestone**. It does not assert completion of unresolved
+engineering release defines this scope narrowly as an **offline integration milestone**. It does not assert completion of unresolved
 hardware acceptance gates for the engine, estimation and developer platform.
 
 ## 1. Verified local inference
@@ -15,12 +14,7 @@ model loading is not an OS sandbox, post-return deadline detection is not
 hard real-time, SHA-256 is not a signature, and neural outputs are not
 implicitly geolocated or routed to drone control.
 
-`App/Services/CoreMLModelRunner.swift` provides an optional iOS-only **Core ML** loader
-for a verified `.mlmodel` file. It compiles and loads the model, then calls
-Core ML prediction on caller-supplied `MLFeatureProvider` inputs. iOS builds
-must exercise this source in Xcode, and an actual compatible `.mlmodel`, target
-iPhone, compute-unit profile and latency measurement are required for model
-acceptance. This adapter is not wired to the aircraft.
+A host may supply independently validated inference outputs. The standalone iOS model loader is retired.
 
 ## 2. Video-to-spatial-evidence pipeline
 
@@ -86,7 +80,6 @@ The publisher exposes observation data only, never aircraft commands.
 4. Reject blank-scene matches, invalid paths, missing evidence and invalid
    provenance.
 5. Test privacy-safe export and malformed/oversized session rejection.
-6. Build iOS simulator in Xcode, including the optional Core ML source.
 7. Verify that no integration module changes the bench-only command authorization.
 
 Hardware acceptance remains separate and must contain measured source clock

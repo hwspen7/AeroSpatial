@@ -1,15 +1,9 @@
 # iPhone endurance and durable recovery acceptance kit
 
-Use a development-authorized physical iPhone that meets the app's deployment target, a signed build of the exact candidate, and a paired macOS/Xcode environment. Independently observe events against one reference clock and record archive digests. Read only the test app's private data with authorization. Run on battery; do not fill storage by force, delete personal data, or ignore thermal warnings. Prepare a private test directory and record exact OS and build information. See the [required physical originals](../Safety/DEVICE_TEST_READINESS.md#iphone-endurance-and-durable-recovery).
+Use a development-authorized physical iPhone running an explicitly versioned signed host build, and a paired macOS/Xcode environment. Independently observe events against one reference clock and record archive digests. Read only the test app's private data with authorization. Run on battery; do not fill storage by force, delete personal data, or ignore thermal warnings. Prepare a private test directory and record exact OS and build information. See the [required physical originals](../Safety/DEVICE_TEST_READINESS.md#iphone-endurance-and-durable-recovery).
 
 - Self-check: `aerospatial-device-kit selfcheck iphone-endurance --host-collector iphone`.
-- Capture: enable session recording and **Local iPhone endurance evidence**. Copy only the independent session resource trace from its protected app container, not personal data. For one completed raw file, use Apple's documented read-only application-container export:
-
-```sh
-xcrun devicectl device copy from --device "$DEVICE_ID" --domain-type appDataContainer --domain-identifier "$BUNDLE_ID" --source "Library/Application Support/AeroSpatialEndurance/$RESOURCE_FILE" --destination "$PRIVATE_NEW_FILE"
-```
-
-See [Apple's instructions](https://developer.apple.com/documentation/xcode/interacting-with-devices-using-the-command-line) for pairing and permitted domains. `$RESOURCE_FILE` must be the `resources-…jsonl` file shown by the app. Write to a new file in the private session directory. Never treat copy time as capture time.
+- Capture: collect the resource trace using a separate authorized instrumented host. This repository provides the offline trace validator but does not ship a phone App or collector. Preserve the original raw files and never use copy time as capture time.
 
 A restart resets the process time origin and counters. Preserve the unmodified raw files from before and after the restart; do not splice them. Have an independent witness record the device-relative and common reference timestamps of the first, middle, and last events in each fragment, with at most 2 ms uncertainty. Bind every restart boundary to both raw-trace hashes, the independent restart timestamp, before/after committed-checkpoint hashes, and the recovery record. Count only observed new records between original samples, not the restart gap.
 

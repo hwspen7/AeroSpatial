@@ -5,7 +5,7 @@ not command the aircraft, control the gimbal, or establish physical
 acceptance. Retain precise geolocation and imagery privately. See
 [the DJI callback fields](https://developer.dji.com/api-reference/ios-api/Components/FlightController/DJIFlightController_DJIFlightControllerCurrentState.html)
 and [mount callback fields](https://developer.dji.com/api-reference/ios-api/Components/Gimbal/DJIGimbal_GimbalState.html)
-for platform quantities. The app's passive telemetry stream preserves
+for platform quantities. An external host can preserve
 fused ENU velocity, body attitude, reported mount angles and the separate
 mount callback clock when they are available. Altitude is relative to
 takeoff on that platform and must use an independently declared offset.
@@ -21,7 +21,7 @@ order rather than packet order; reject an ambiguous match.
 
 Use `DJIInput.convert` in
 `aerospatial_tools.Observation.consumer_recording` to convert connected
-SDK snapshots from the app telemetry bus. Supply surveyed latitude and
+vendor snapshots supplied by an authorized host. Supply surveyed latitude and
 longitude, the takeoff-to-local height offset, verified camera mount sign
 conventions, an incrementing event sequence and per-connection epoch.
 The converter emits telemetry and the optional nonduplicate mount record;

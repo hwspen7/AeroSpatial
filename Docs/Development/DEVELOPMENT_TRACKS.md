@@ -21,7 +21,7 @@ This register separates delivered portable interfaces from production and hardwa
 
 ## Hardware-dependent tasks not represented as complete
 
-Real Mavic Air 2 video decoding, optical calibration, object recognition, real-time inference, camera/body/world transformation measurement, live sensor synchronization, iOS App compilation, AirPods motion capture, and propeller-off DJI control bench tests remain hardware and data acceptance milestones. No aircraft flight commands are added by this track.
+Real Mavic Air 2 video decoding, optical calibration, object recognition, real-time inference, camera/body/world transformation measurement, live sensor synchronization, AirPods motion capture, and propeller-off DJI control bench tests remain hardware and data acceptance milestones. No aircraft flight commands are added by this track.
 
 ## Integration principle
 

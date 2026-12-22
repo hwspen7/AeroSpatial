@@ -44,8 +44,7 @@ remaining boundary. No physical tests are inferred from software tests.
 ## Release checks
 
 - Foundation CI runs portable Swift, native, browser, Python, sanitizer and mapping checks.
-- iOS simulator compilation installs the application and runs its XCTest target.
-- DJI SDK iOS integration compilation checks the CocoaPods device target with signing disabled.
+- The standalone iOS app was retired; mobile collection requires a separate host.
 - Physical sign-off is tracked in [device readiness](../Safety/DEVICE_TEST_READINESS.md).
   Bench authorization is separate from diagnostics, source code and simulated input.
 

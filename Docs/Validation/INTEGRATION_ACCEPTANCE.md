@@ -23,16 +23,11 @@ The source is a **portable software foundation**, not an aircraft-certified flig
 | Spatial memory association | Source-checked observation/frame matching with timestamp uncertainty | Offline verified; real video/map localization pending |
 | Physical AirPods and aircraft | Hardware checklist in `HARDWARE_TEST_PLAN.md` | **Not tested; iPhone, Mac and actual aircraft required** |
 | Directory depth | Source directories kept shallow; only required C header/Python package nesting | Verified |
-| Long-running observability | Bounded online latency histogram, memory and drop thresholds, native multi-producer stress | Offline verified; 24-hour iOS instrumentation pending |
+| Long-running observability | Bounded online latency histogram, memory and drop thresholds, native multi-producer stress | Offline verified; independent device endurance pending |
 
-## Required hardware gates
+## Required hardware evidence
 
-1. Compile and install the iOS application on a signed physical iPhone with Xcode. The portable Linux Swift package is insufficient.
-2. Verify actual headset sensor rate, axis signs, timestamp drift, restart behavior and disconnect watchdog.
-3. Validate Mavic Air 2 passive telemetry with the actual controller and firmware; no live-flight controls are shipped.
-4. With propellers removed, independently verify opt-in gimbal test commands and all cancellation/interlock paths.
-5. Record CPU, RSS, p95/p99 end-to-end frame latency, observed loss provenance and session recovery during at least a long-running bench soak.
-6. Run a controlled reconnection and corrupted-record recovery exercise. A hardware gate must not be marked passed until measured.
+The standalone iOS collector was retired. Run only passive, authorized experiments using an independent host or instrument. The evidence gates remain unchanged. Record device identities, clock provenance, sensor rates, physical reconnection, resource use and durable recovery. Software replay is not physical qualification. See the [physical device runbook](../DeviceAcceptance/physical-acceptance-runbook.md).
 
 ## Architectural boundaries
 

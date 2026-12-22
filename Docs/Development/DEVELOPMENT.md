@@ -5,7 +5,6 @@
 - C++17 with CMake 3.16+ (Linux/macOS/MSVC Windows)
 - Swift toolchain 5.9+ for the portable core (CI uses Swift 6.2)
 - Python 3.10+ (offline tooling intentionally has no runtime package dependencies)
-- Xcode 15+ and XcodeGen on macOS for native iOS application compilation
 - Optional, separately licensed DJI MSDK iOS V4 + DJI App Key for experimental hardware integration
 
 ## Quick checks

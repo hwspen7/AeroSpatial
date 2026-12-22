@@ -346,7 +346,7 @@ normalization with uncertainty-aware alignment. Offline stream audits distinguis
 initial subscriber gaps from later transport gaps. See
 [Engineering audit](Docs/Validation/ENGINEERING_AUDIT.md) for resolved and outstanding risks.
 
-UI source files live directly under `App/`. Native public headers remain under
+Native public headers remain under
 `Kernel/include/` because Swift Package Manager requires that public header path.
 The Python package remains under `aerospatial_tools/` for importability.
 Neither the bus nor the timeline issues flight commands. Hardware validation is pending.

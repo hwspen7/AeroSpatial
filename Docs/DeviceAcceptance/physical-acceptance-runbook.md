@@ -8,7 +8,7 @@ Use only attended, civilian, passive test benches. Remove DJI propellers and kee
 |---|---|---|---:|
 | First | [Fixed camera orientation](passive-camera.md) | Passive metadata, independent digital inclinometer, and read access | 5–10 minutes |
 | Next | [AirPods orientation and reconnect](airpods.md) | Physical iPhone, compatible AirPods, independent angle reference, blind-test observer, and Bluetooth access | 15–25 minutes |
-| Next | [DJI video and telemetry](video-reconnect.md) | Stationary DJI with propellers removed, compatible remote, signed iPhone app, SDK registration, and read access | 15–30 minutes |
+| Next | [DJI video and telemetry](video-reconnect.md) | Stationary DJI with propellers removed, compatible remote, an independently authorized passive collector, and read access | 15–30 minutes |
 | Next | [Independent trajectory ground truth](field-track.md) | Ground rig, independent optical measurement or survey-grade RTK, and a measured shared clock | 20–40 minutes |
 | Next | [Acceleration, power, and allocation limits](accelerator.md) | NVIDIA host, Apple Silicon, real drivers, independent execution and power records; separate NPU allocation read access | 20–35 minutes per platform |
 | Last | [iPhone endurance and durable recovery](iphone-endurance.md) | Test iPhone, signed app, paired Mac/Xcode, independent clock and checkpoint witness | 75–100 minutes |
@@ -24,7 +24,7 @@ python -m pip install '.[privacy]'
 aerospatial-device-kit selfcheck
 ```
 
-Build the signed iPhone app from this exact commit. On an Apple bench, install full Xcode, select its toolchain, and pair the developer-authorized phone. Record real model, OS, driver, and SDK versions; do not guess unknown versions. Keep files in a private directory outside the repository, such as `../bench/camera/`. `REV` is the exact commit. On Windows, run the examples in Git Bash or substitute actual values for paths and variables in PowerShell.
+The repository does not ship an iPhone App. Where a gate needs an instrumented phone, use an independently authorized host and record its build provenance. Record real model, OS, driver, and SDK versions; do not guess unknown versions. Keep files in a private directory outside the repository, such as `../bench/camera/`. `REV` is the exact commit. On Windows, run the examples in Git Bash or substitute actual values for paths and variables in PowerShell.
 
 ```sh
 REV=$(git rev-parse HEAD)

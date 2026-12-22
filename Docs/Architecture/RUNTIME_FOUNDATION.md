@@ -8,10 +8,9 @@ The observation-only runtime includes the following independent, small modules.
 | Video and sensor pipeline | `DeviceVideoPipeline`, `VideoSensorPipeline` | Encoded video published into native bus; strict three-stream metadata join | DJI SDK callbacks, VideoToolbox decoding, buffer lifetime on device |
 | Online clock model | `OnlineClockRegistry` using bounded robust C++ fit | Domain separation, outlier rejection, reset, explicit uncertainty | Paired AirPods/video/drone hardware timestamps |
 | Capability discovery | `DeviceEvidence` + `DeviceDiscovery` | Expiry and unverified fail-closed behavior | Actual MSDK firmware/gimbal capability interrogation |
-| Persistence | `AsyncJournalWriter` + existing `SegmentJournal` | Actor-serialized CRC-framed durable writes and recovery | App `SessionRecorder` now writes the CRC-framed `SessionArchive` through a bounded background worker, and exports validated JSONL on completion. Retention automation and device storage profiling remain pending |
-| Supervision | `SafetySupervisor` | Stale head/telemetry, disconnection, flying, authorization gates | Wire as independent safety check in actual bench app |
+| Persistence | `AsyncJournalWriter` + existing `SegmentJournal` | Actor-serialized CRC-framed durable writes and recovery | The integrating host owns recorder policy, retention, and device storage profiling |
+| Supervision | `SafetySupervisor` | Stale head/telemetry, disconnection, flying, authorization gates | Host-side safety integration is separate |
 | Performance | C++ `runtime_metrics.cpp` atomic log histogram, Swift facade | Multithreaded metrics and native C ABI tests | Thermal/energy/I/O load on iPhone; p99 SLO based on real data |
-| Device CI | `ios-manual.yml` now runs on pushes and PRs | macOS simulator build gate configured | Observe GitHub CI result; physical tests always separate |
 
 ## Safety boundaries
 
@@ -20,33 +19,20 @@ The observation-only runtime includes the following independent, small modules.
 * The histogram uses log2 duration buckets. Reported p95/p99 are **upper bucket bounds**, not precise quantiles.
 * `OnlineClockRegistry` is intended for low-rate clock calibration anchor pairs, not each raw IMU/video sample. Uncertainty is an estimate, not a certified bound.
 * The real camera adapter, CVPixelBuffer sharing, `VideoToolbox` decoder, and DJI MSDK interop are **not completed or validated** here. The pipeline only consumes already encoded frames.
-* The UI now stores authoritative CRC-framed segments through a bounded worker and exports validated JSONL on successful stop. Archive recovery is available after app restart. Automatic retention, disk quota management and physical-device testing are **not** complete.
 * Tests run on Linux/Windows are not a substitute for signed iOS, AirPods and propeller-off DJI hardware verification.
 
 ## Test gates
 
 Run `swift test`, `ctest --test-dir build-native`, and `PYTHONPATH=. python3 -m unittest discover -s ToolkitTests`.
-A macOS iOS-simulator workflow now triggers automatically. Results must be confirmed from GitHub Actions, and any failure must be investigated rather than assumed to be infrastructure.
 
-## App integration
+## Host integration
 
-`SpatialIngressPublisher` runs accepted head and aircraft observations through a bounded `AsyncStream` into a single Swift worker, publishing to the native C++ bus without JSON serialization in the UI callback. When its buffer is full, it rejects new observations rather than blocking the UI. This does not remove the main-actor state machine used for display and the experimental gimbal authorization.
-
-The application JSONL writer now uses a 512-slot admission semaphore and serial background writes. The session-completion callback runs only after disk synchronization/close. Queue backpressure causes the recorder to stop, not to silently grow without a bound.
-
-## Airframe target and reuse
-
-The numerical kernel, time alignment, event bus, journal, vision metadata and algorithm
-interfaces are aircraft-agnostic. `Core/Devices/AircraftProfile.swift` recognizes DJI Mavic Air 2
-and DJI Air 2S as **different** models. The experimental DJI SDK adapter accepts only
-the initial Mavic Air 2 target and does not infer a verified gimbal capability merely
-from the model. Other aircraft require a separately validated adapter. A successful
-SDK connection is not equivalent to physical flight or gimbal acceptance.
+The standalone iOS app is retired. An integrating host can use `SpatialIngressPublisher` to publish accepted observations to the native bus; backpressure is explicit. The engine does not directly connect to or control an aircraft.
 
 ## Archive recovery and integrity
 
-`SessionArchive` is the authoritative, bounded CRC-framed session record. The app
-exports the original session JSONL format **after** the worker has drained and the
+`SessionArchive` is the authoritative, bounded CRC-framed session record. A host
+can export the original session JSONL format **after** the worker has drained and the
 archive passes record-order, checksum and schema validation. It returns a failure
 instead of reporting an unverified export as saved. On restart, callers can invoke
 `SessionArchive.recover(directory:to:)` for a previous session. Only an incomplete

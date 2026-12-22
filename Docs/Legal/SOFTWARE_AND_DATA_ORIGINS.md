@@ -2,7 +2,7 @@
 
 [The machine-readable inventory](software-and-data-manifest.json) records the
 declared source, version constraint or resolution policy, evidence for license
-terms, and distribution boundary of the desktop SDK and iPhone app. Development
+terms, and distribution boundary of the desktop SDK and portable Swift source package. Development
 and test tools are separate from packaged SDK content. A runner image label or a
 minimum Python requirement is a declaration, not a resolved dependency version.
 Source-level license notices are not a legal opinion about an arbitrary wheel,
@@ -13,7 +13,7 @@ third-party dependency tree, or customer deployment.
 | Linux x86_64 | AeroSpatial MIT notice, shared and static project libraries, and the GCC 11 C++ runtime linked into the shared SDK with the two GCC license notices and toolchain copyright document | glibc and dynamically imported GCC runtime from the host; libstdc++ must not be a separate shared-library import of the published SDK |
 | Windows x86_64 | AeroSpatial MIT notice and project SDK binaries/headers | Windows system/UCRT and the Microsoft-supported x64 Visual C++ Redistributable; the SDK does not ship Microsoft's installer or DLLs |
 | macOS arm64 | AeroSpatial MIT notice and project SDK libraries/headers | System libraries provided by macOS 27 or newer within that supported major line; presentation of a linker floor does not certify a running target |
-| iPhone arm64 | Source application built separately, not a desktop SDK archive | Device/Apple frameworks; opt-in CocoaPods lane fetches the pinned DJI Mobile SDK separately. A successful compile does not authorize redistribution of an app with that binary embedded |
+| iPhone arm64 | Portable Swift source only; no standalone app or iPhone binary archive | Host application, Apple toolchain and device frameworks |
 
 Optional Python extras, inference backends, vendor SDKs, CUDA driver/runtime
 and external model weights are not in the base desktop SDK install. Merely

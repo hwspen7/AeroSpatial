@@ -7,21 +7,19 @@ The real-time video foundation contains two independent, explicitly bounded nati
 ### 1. Encoded video to decoded pixels
 
 ```
-DJI MSDK V4 encoded callback
+Host-supplied encoded fragment
     -> VideoPacketPublisher (reception clock explicitly estimated)
     -> C++ ASWorkQueue (deadline, bounded events/bytes, priority)
     -> one serial Swift worker
     -> C++ Annex-B incremental NAL parser
     -> C++ access-unit assembly (AUD / first_mb_in_slice boundaries)
     -> AVCC picture + SPS / PPS
-    -> iOS CoreMedia CMSampleBuffer
-    -> VideoToolbox VTDecompressionSession
-    -> CVPixelBuffer callback for a trusted optional model consumer
+    -> Host-owned decoder or recorded-video pipeline
 ```
 
 The C++ assembler exports a stable C ABI in `Kernel/include/aerospatial_access_unit.h`. NAL units remain available on the existing native bus for diagnostics and backwards compatibility. Graceful EOS emits the last NAL and access unit, while a disconnect or forced
 close explicitly discards the unverified tail. Assemblers require SPS, PPS,
-and a new IDR after resets; they never silently treat one SDK callback as one picture. Parameter changes recreate the VideoToolbox format/session. Native callbacks borrow their storage only while executing; Swift copies access units before asynchronous use. The VideoToolbox bridge is Apple-specific and must remain in Swift; portable C++ cannot directly use iOS frameworks.
+and a new IDR after resets; they never silently treat one SDK callback as one picture. Parameter changes are reported to the host decoder. Native callbacks borrow their storage only while executing; Swift copies access units before asynchronous use. The standalone iOS decoder is retired. A host owns decoding and platform APIs.
 
 The encoded stream uses an **estimated SDK callback receipt timestamp**, not a DJI-provided camera exposure timestamp, verified PTS/DTS, or real time. PTS is provisionally monotonic and appropriate for basic streams without complex reordering. The parser uses AUD or `first_mb_in_slice` to delimit pictures; interlaced, field-coded, partitioned and other exotic H.264 configurations are **not** production-validated. Support for B-frame reorder, true capture timestamps, complex slice-header picture identity, AV1, H.265 and arbitrary codec switching is outside this implementation. A decoder-ready packet alone does not prove that a physical DJI controller supplied a valid stream.
 
@@ -31,15 +29,11 @@ The encoded stream uses an **estimated SDK callback receipt timestamp**, not a D
 
 `VideoPacketPublisher` uses this native queue with coalesced Swift wakeups instead of a separate Swift data-envelope queue per callback. The producer checks timestamp monotonicity, sends the physical receipt value inside the payload, and always marks the next accepted fragment as discontinuous after a rejected packet. The C++ queue uses **host dispatch monotonic clock values**, which must not be confused with source capture times. The video worker uses a reusable 2 MiB scratch buffer to minimize per-frame temporary allocations.
 
-`App/Controls/ControlCadence.swift` schedules the 150 ms control tick on its own monotonic Dispatch timer. It coalesces outstanding ticks instead of unbounded MainActor enqueues; execution of the safety state machine remains on MainActor. Its C++ latency histogram separately measures dispatch-to-actor completion. This mitigates UI timer stalls but does **not** make the control loop real-time or bypass hardware failsafes. The existing command gate, explicit bench-only authorization and physical remote remain authoritative.
-
 ### Quality signals
 
 - Raw video callbacks admitted/rejected, native deadline-expired samples and native queue occupancy
 - Per-stage native p95 bucket **upper bounds** for queue and processing latency
 - NAL units published and complete access units emitted
-- VideoToolbox accepted/decoded/rejected/queue-dropped units
-- Control-loop execution and scheduling p95 upper bounds, coalesced tick count
 - Faults fail closed, drop optional work and demand an IDR resynchronization
 
 The fixed-bin log2 histogram is intentionally approximate. Use Instruments plus actual AirPods, iPhone and Mavic Air 2 logs before setting production p95/p99 and thermal targets.
