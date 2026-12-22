@@ -20,7 +20,7 @@ concurrency:
 
 jobs:
   preflight:
-    if: github.repository == 'hwspen7/AeroSpatial' && github.ref == 'refs/heads/refactor/organized-source-layout' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    if: github.repository == 'hwspen7/AeroSpatial' && github.ref == 'refs/heads/refactor/organized-source-layout' && ((github.event_name == 'push' && github.event.forced == false && github.event.created == false && github.event.deleted == false) || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -53,7 +53,7 @@ jobs:
           python Scripts/Validation/publish-sdk-release.py "$mode"
 
   publish:
-    if: github.repository == 'hwspen7/AeroSpatial' && github.ref == 'refs/heads/refactor/organized-source-layout' && github.event_name == 'push'
+    if: github.repository == 'hwspen7/AeroSpatial' && github.ref == 'refs/heads/refactor/organized-source-layout' && github.event_name == 'push' && github.event.forced == false && github.event.created == false && github.event.deleted == false
     needs: preflight
     runs-on: ubuntu-latest
     timeout-minutes: 15
