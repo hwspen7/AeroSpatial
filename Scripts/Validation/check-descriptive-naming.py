@@ -20,7 +20,6 @@ VERSION_HEADING = re.compile(r"(?i)^#{1,6}\s+[v][0-9]+(?:[ :–—-]|$)")
 OBSOLETE_REVIEW_ROW = re.compile(r"^\| [EA][0-9]{2} \|")
 LENS_COMPATIBILITY = {
     "Core/Geometry/CameraLens.swift",
-    "Docs/Architecture/MATHEMATICAL_FOUNDATION.md",
     "Kernel/Estimation/calibration.cpp",
     "Kernel/include/aerospatial_calibration.h",
     "Tests/Geometry/CameraLensTests.swift",

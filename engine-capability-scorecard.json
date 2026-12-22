@@ -1,0 +1,392 @@
+{
+  "schema": "aerospatial.capability-scorecard/1",
+  "categories": [
+    {
+      "name": "Runtime architecture",
+      "weight": 15,
+      "gates": [
+        {
+          "name": "installed-interface-identity",
+          "command": "installed-import-identity",
+          "expected": "exit 0; passed=true; run=1; skipped=0"
+        },
+        {
+          "name": "camera-service-contract",
+          "command": "camera-service-boundaries",
+          "expected": "exit 0; passed=true; run=44; skipped=0"
+        },
+        {
+          "name": "host-sensor-contract",
+          "command": "sensor-mode-matrix",
+          "expected": "exit 0; passed=true; run=8; skipped=0"
+        },
+        {
+          "name": "durable-host-example",
+          "command": "external-host",
+          "expected": "exit 0; passed=true; run=1; skipped=0"
+        },
+        {
+          "name": "required-suite-enforcement",
+          "command": "focused-test-enforcement",
+          "expected": "exit 0; passed=true; run=9; skipped=0"
+        },
+        {
+          "name": "independent-clock-ownership",
+          "command": "strict-tests --expected-count 1 ToolkitTests.Transport.test_bus.BusEventTests.test_bad_clock_domain_and_order",
+          "expected": "exit 0; passed=true; run=1; skipped=0"
+        },
+        {
+          "name": "passive-pose-interchange",
+          "command": "strict-tests --expected-count 6 ToolkitTests.Observation.test_engine_output",
+          "expected": "exit 0; passed=true; run=6; skipped=0"
+        },
+        {
+          "name": "sealed-site-host-recording",
+          "command": "strict-tests --expected-count 6 ToolkitTests.EngineHost.test_site_recording",
+          "expected": "exit 0; passed=true; run=6; skipped=0"
+        },
+        {
+          "name": "supported-platform-boundary",
+          "command": "platform-boundary",
+          "expected": "exit 0; passed=true; run=19; skipped=0"
+        },
+        {
+          "name": "fused-data-provenance-fault",
+          "command": "capability-mutation platform-fused-as-raw",
+          "expected": "exit 0; baseline_passed=true; mutant_red=true; failures>=1"
+        },
+        {
+          "name": "isolated-installed-visual-sdk",
+          "command": "installed-visual-sdk",
+          "expected": "exit 0; passed=true; run=1; skipped=0"
+        }
+      ]
+    },
+    {
+      "name": "Fusion and telemetry observations",
+      "weight": 20,
+      "gates": [
+        {
+          "name": "telemetry-joint-observation",
+          "command": "strict-tests --expected-count 1 ToolkitTests.Observation.test_consumer_observations.ConsumerObservationTests.test_telemetry_observations_affect_pose_and_uncertainty",
+          "expected": "exit 0; passed=true; run=1; skipped=0"
+        },
+        {
+          "name": "telemetry-delay-and-faults",
+          "command": "strict-tests --expected-count 1 ToolkitTests.Observation.test_consumer_observations.ConsumerObservationTests.test_telemetry_delay_stale_duplicate_corrupt_and_jump",
+          "expected": "exit 0; passed=true; run=1; skipped=0"
+        },
+        {
+          "name": "telemetry-receipt-and-recovery",
+          "command": "strict-tests --expected-count 1 ToolkitTests.Observation.test_consumer_observations.ConsumerObservationTests.test_generation_timeout_capacity_and_recovery",
+          "expected": "exit 0; passed=true; run=1; skipped=0"
+        },
+        {
+          "name": "telemetry-innovation-mutation",
+          "command": "capability-mutation telemetry-innovation",
+          "expected": "exit 0; baseline_passed=true; mutant_red=true; failures>=1"
+        },
+        {
+          "name": "telemetry-clock-mutation",
+          "command": "capability-mutation telemetry-clock",
+          "expected": "exit 0; baseline_passed=true; mutant_red=true; failures>=1"
+        },
+        {
+          "name": "telemetry-order-mutation",
+          "command": "capability-mutation telemetry-order",
+          "expected": "exit 0; baseline_passed=true; mutant_red=true; failures>=1"
+        },
+        {
+          "name": "independent-raw-observations",
+          "command": "strict-tests --expected-count 8 ToolkitTests.Observation.test_raw_measurements",
+          "expected": "exit 0; passed=true; run=8; skipped=0"
+        }
+      ]
+    },
+    {
+      "name": "Visual frontend and degradation",
+      "weight": 20,
+      "gates": [
+        {
+          "name": "tracked-visual-suppression",
+          "command": "tracking-recovery",
+          "expected": "exit 0; passed=true; run=8; skipped=0"
+        },
+        {
+          "name": "visual-weak-texture",
+          "command": "strict-tests --expected-count 4 ToolkitTests.Mapping.test_photometric_tracking",
+          "expected": "exit 0; passed=true; run=4; skipped=0"
+        },
+        {
+          "name": "visual-parser-bounds",
+          "command": "strict-tests --expected-count 3 ToolkitTests.Algorithms.test_video_vision",
+          "expected": "exit 0; passed=true; run=3; skipped=0"
+        },
+        {
+          "name": "independent-public-method",
+          "command": "sequence-truth-method",
+          "expected": "exit 0; passed=true; run=20; skipped=0"
+        },
+        {
+          "name": "consumer-video-without-exposure",
+          "command": "strict-tests --expected-count 1 ToolkitTests.Observation.test_consumer_observations.ConsumerObservationTests.test_compressed_monocular_video_keeps_scale_and_exposure_unproven",
+          "expected": "exit 0; passed=true; run=1; skipped=0"
+        },
+        {
+          "name": "camera-imu-input-quality",
+          "command": "exposure-clock-contract",
+          "expected": "exit 0; passed=true; run=20; skipped=0"
+        },
+        {
+          "name": "aerial-coded-motion-matrix",
+          "command": "aerial-video-robustness",
+          "expected": "exit 0; passed=true; run=13; skipped=0"
+        },
+        {
+          "name": "aerial-geometric-observability",
+          "command": "strict-tests --expected-count 4 ToolkitTests.Observation.test_aerial_frontend",
+          "expected": "exit 0; passed=true; run=4; skipped=0"
+        },
+        {
+          "name": "coded-fixture-provenance",
+          "command": "strict-tests --expected-count 6 ToolkitTests.Observation.test_aerial_replay",
+          "expected": "exit 0; passed=true; run=6; skipped=0"
+        },
+        {
+          "name": "visual-place-retrieval",
+          "command": "strict-tests --expected-count 6 ToolkitTests.LoopClosure.test_place_recognition",
+          "expected": "exit 0; passed=true; run=6; skipped=0"
+        },
+        {
+          "name": "public-revisit-truth-isolation",
+          "command": "strict-tests --expected-count 3 ToolkitTests.LoopClosure.test_public_revisit_relevance",
+          "expected": "exit 0; passed=true; run=3; skipped=0"
+        },
+        {
+          "name": "loop-repetitive-appearance",
+          "command": "capability-mutation loop-repetitive-appearance",
+          "expected": "exit 0; baseline_passed=true; mutant_red=true; failures>=1"
+        },
+        {
+          "name": "loop-permuted-geometry",
+          "command": "capability-mutation loop-permuted-geometry",
+          "expected": "exit 0; baseline_passed=true; mutant_red=true; failures>=1"
+        },
+        {
+          "name": "ordered-visual-worker-fault",
+          "command": "capability-mutation worker-stale-receipt",
+          "expected": "exit 0; baseline_passed=true; mutant_red=true; failures>=1"
+        }
+      ]
+    },
+    {
+      "name": "Backend optimization and loop closure",
+      "weight": 15,
+      "gates": [
+        {
+          "name": "loop-reduces-residual",
+          "command": "strict-tests --expected-count 1 ToolkitTests.Spatial.test_surface.RefinementTests.test_online_revisit_decreases_residual_and_rebuilds_landmarks",
+          "expected": "exit 0; passed=true; run=1; skipped=0"
+        },
+        {
+          "name": "invalid-loop-rollback",
+          "command": "strict-tests --expected-count 1 ToolkitTests.Spatial.test_surface.RefinementTests.test_sql_failure_rolls_back_and_no_false_loop_with_few_features",
+          "expected": "exit 0; passed=true; run=1; skipped=0"
+        },
+        {
+          "name": "optimizer-error-isolation",
+          "command": "strict-tests --expected-count 1 ToolkitTests.Spatial.test_surface.RefinementTests.test_optimizer_error_preserves_original_registration",
+          "expected": "exit 0; passed=true; run=1; skipped=0"
+        },
+        {
+          "name": "loop-baseline-preservation",
+          "command": "strict-tests --expected-count 1 ToolkitTests.Spatial.test_surface.RefinementTests.test_no_revisit_for_continuous_visibility_and_no_silent_truncation",
+          "expected": "exit 0; passed=true; run=1; skipped=0"
+        },
+        {
+          "name": "optimizer-stale-results",
+          "command": "strict-tests --expected-count 1 ToolkitTests.Spatial.test_surface.RefinementTests.test_worker_does_not_lock_writer_and_stale_revision_is_discarded",
+          "expected": "exit 0; passed=true; run=1; skipped=0"
+        },
+        {
+          "name": "map-transaction-rollback",
+          "command": "map-revision-rollback",
+          "expected": "exit 0; passed=true; run=13; skipped=0"
+        },
+        {
+          "name": "durable-loop-and-revocation",
+          "command": "strict-tests --expected-count 4 ToolkitTests.LoopClosure.test_global_loop",
+          "expected": "exit 0; passed=true; run=4; skipped=0"
+        },
+        {
+          "name": "fixed-origin-long-route-drift",
+          "command": "strict-tests --expected-count 1 ToolkitTests.LoopClosure.test_long_route_closure",
+          "expected": "exit 0; passed=true; run=1; skipped=0"
+        },
+        {
+          "name": "loop-counterfeit-proof",
+          "command": "capability-mutation loop-counterfeit-proof",
+          "expected": "exit 0; baseline_passed=true; mutant_red=true; failures>=1"
+        },
+        {
+          "name": "loop-retained-revocation",
+          "command": "capability-mutation loop-retained-revocation",
+          "expected": "exit 0; baseline_passed=true; mutant_red=true; failures>=1"
+        }
+      ]
+    },
+    {
+      "name": "Mapping and geospatial alignment",
+      "weight": 15,
+      "gates": [
+        {
+          "name": "surveyed-cross-rig-alignment",
+          "command": "cross-rig-map",
+          "expected": "exit 0; passed=true; run=5; skipped=0"
+        },
+        {
+          "name": "metric-map-closure",
+          "command": "strict-tests --expected-count 1 ToolkitTests.Spatial.test_metric_map.MetricMapTests.test_noisy_closed_trajectory",
+          "expected": "exit 0; passed=true; run=1; skipped=0"
+        },
+        {
+          "name": "map-catalog-ambiguity",
+          "command": "strict-tests --expected-count 1 ToolkitTests.DeveloperContracts.test_submap_catalog.SubmapTests.test_two_independent_sessions_with_the_same_scene_never_choose_by_score",
+          "expected": "exit 0; passed=true; run=1; skipped=0"
+        },
+        {
+          "name": "map-false-place-rejection",
+          "command": "strict-tests --expected-count 1 ToolkitTests.Spatial.test_relocalization.RelocalizationTests.test_visual_similarity_alone_cannot_override_3d_geometry",
+          "expected": "exit 0; passed=true; run=1; skipped=0"
+        },
+        {
+          "name": "map-capacity-and-archive-rejection",
+          "command": "strict-tests --expected-count 2 ToolkitTests.Mapping.test_large_map_scale",
+          "expected": "exit 0; passed=true; run=2; skipped=0"
+        },
+        {
+          "name": "map-registration-holdout",
+          "command": "strict-tests --expected-count 1 ToolkitTests.DeveloperContracts.test_submap_alignment.SessionAlignmentTests.test_good_training_fit_does_not_overrule_failed_holdout",
+          "expected": "exit 0; passed=true; run=1; skipped=0"
+        },
+        {
+          "name": "certified-low-parallax-ground-scale",
+          "command": "strict-tests --expected-count 8 ToolkitTests.Observation.test_ground_scale",
+          "expected": "exit 0; passed=true; run=8; skipped=0"
+        },
+        {
+          "name": "uncertified-plane-fault",
+          "command": "capability-mutation ground-reference-certification",
+          "expected": "exit 0; baseline_passed=true; mutant_red=true; failures>=1"
+        },
+        {
+          "name": "passive-and-embedded-closure-session",
+          "command": "strict-tests --expected-count 4 ToolkitTests.LoopClosure.test_loop_session",
+          "expected": "exit 0; passed=true; run=4; skipped=0"
+        },
+        {
+          "name": "surveyed-geodetic-site-controls",
+          "command": "strict-tests --expected-count 7 ToolkitTests.Algorithms.test_site_geodesy",
+          "expected": "exit 0; passed=true; run=7; skipped=0"
+        },
+        {
+          "name": "durable-metric-map-interchange",
+          "command": "strict-tests --expected-count 6 ToolkitTests.LoopClosure.test_map_exchange",
+          "expected": "exit 0; passed=true; run=6; skipped=0"
+        },
+        {
+          "name": "bounded-durable-route-workload",
+          "command": "strict-tests --expected-count 3 ToolkitTests.Mapping.test_long_route_scale",
+          "expected": "exit 0; passed=true; run=3; skipped=0"
+        }
+      ]
+    },
+    {
+      "name": "Calibration and time offset",
+      "weight": 10,
+      "gates": [
+        {
+          "name": "clock-offset-and-jitter",
+          "command": "strict-tests --expected-count 1 ToolkitTests.Observation.test_consumer_observations.ConsumerObservationTests.test_offset_fixed_drift_and_jitter",
+          "expected": "exit 0; passed=true; run=1; skipped=0"
+        },
+        {
+          "name": "clock-step-and-ambiguity",
+          "command": "strict-tests --expected-count 1 ToolkitTests.Observation.test_consumer_observations.ConsumerObservationTests.test_offset_step_flat_and_timeout",
+          "expected": "exit 0; passed=true; run=1; skipped=0"
+        },
+        {
+          "name": "clock-excitation-mutation",
+          "command": "capability-mutation clock-excitation",
+          "expected": "exit 0; baseline_passed=true; mutant_red=true; failures>=1"
+        },
+        {
+          "name": "clock-confidence-mutation",
+          "command": "capability-mutation clock-confidence",
+          "expected": "exit 0; baseline_passed=true; mutant_red=true; failures>=1"
+        },
+        {
+          "name": "clock-discontinuity-mutation",
+          "command": "capability-mutation clock-discontinuity",
+          "expected": "exit 0; baseline_passed=true; mutant_red=true; failures>=1"
+        },
+        {
+          "name": "inertial-clock-compatibility",
+          "command": "imu-clock-contract",
+          "expected": "exit 0; passed=true; run=2; skipped=0"
+        },
+        {
+          "name": "calibrated-row-scan",
+          "command": "strict-tests --expected-count 4 ToolkitTests.Observation.test_rolling_shutter",
+          "expected": "exit 0; passed=true; run=4; skipped=0"
+        },
+        {
+          "name": "rolling-scan-direction-fault",
+          "command": "capability-mutation rolling-scan-direction",
+          "expected": "exit 0; baseline_passed=true; mutant_red=true; failures>=1"
+        }
+      ]
+    },
+    {
+      "name": "Robustness and graceful degradation",
+      "weight": 5,
+      "gates": [
+        {
+          "name": "moving-extrinsic-solves-body-orientation",
+          "command": "strict-tests --expected-count 1 ToolkitTests.Observation.test_consumer_observations.ConsumerObservationTests.test_moving_mount_changes_solved_body_heading",
+          "expected": "exit 0; passed=true; run=1; skipped=0"
+        },
+        {
+          "name": "moving-extrinsic-gap-and-reconnect",
+          "command": "strict-tests --expected-count 1 ToolkitTests.Observation.test_consumer_observations.ConsumerObservationTests.test_mount_delay_missing_stale_corrupt_and_epoch",
+          "expected": "exit 0; passed=true; run=1; skipped=0"
+        },
+        {
+          "name": "mount-staleness-mutation",
+          "command": "capability-mutation mount-staleness",
+          "expected": "exit 0; baseline_passed=true; mutant_red=true; failures>=1"
+        },
+        {
+          "name": "mount-calibration-mutation",
+          "command": "capability-mutation mount-calibration",
+          "expected": "exit 0; baseline_passed=true; mutant_red=true; failures>=1"
+        },
+        {
+          "name": "mount-uncertainty-mutation",
+          "command": "capability-mutation mount-uncertainty",
+          "expected": "exit 0; baseline_passed=true; mutant_red=true; failures>=1"
+        },
+        {
+          "name": "bounded-work-on-deadline",
+          "command": "scheduler-wall-deadline",
+          "expected": "exit 0; passed=true; run=25; skipped=0"
+        },
+        {
+          "name": "rolling-residual-budget-fault",
+          "command": "capability-mutation rolling-residual-budget",
+          "expected": "exit 0; baseline_passed=true; mutant_red=true; failures>=1"
+        }
+      ]
+    }
+  ]
+}

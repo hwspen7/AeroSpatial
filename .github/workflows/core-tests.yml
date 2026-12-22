@@ -51,7 +51,7 @@ jobs:
           python3 -m aerospatial_tools.Validation.audit_gate strict-swift --expected-count 1 --filter StudioDeviceDiagnosticTests
           python3 -m aerospatial_tools.Validation.audit_gate strict-swift --expected-count 2 --filter PassiveCaptureClockTests
       - name: Replay legacy fixture
-        run: swift run aerospatial-replay Docs/sample-session.jsonl
+        run: swift run aerospatial-replay sample-session.jsonl
       - name: Replay schema v1 fixture
         run: swift run aerospatial-replay Fixtures/session.jsonl
       - name: Swift ring benchmark smoke test
@@ -213,7 +213,7 @@ jobs:
         env:
           PYTHONPATH: .
         run: |
-          python -m aerospatial_tools validate Docs/sample-session.jsonl
+          python -m aerospatial_tools validate sample-session.jsonl
           python -m aerospatial_tools report Fixtures/session.jsonl
           python -m aerospatial_tools simulate "$RUNNER_TEMP/aerospatial.jsonl" --seconds 5 --seed 42
           python -m aerospatial_tools validate "$RUNNER_TEMP/aerospatial.jsonl"

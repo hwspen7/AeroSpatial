@@ -18,7 +18,7 @@ except ModuleNotFoundError:  # The package still supports Python 3.10.
     tomllib = None
 
 ROOT = Path(__file__).resolve().parents[2]
-MANIFEST = 'Docs/Legal/software-and-data-manifest.json'
+MANIFEST = 'software-and-data-manifest.json'
 SCHEMA = 'aerospatial.software-and-data-manifest/1'
 PLATFORMS = {'linux-x86_64', 'windows-x86_64', 'darwin-arm64', 'ios-arm64'}
 EXTERNAL = {'euroc-asl', 'scene-detector', 'host-supplied-onnx',
@@ -295,7 +295,7 @@ def inspect(root, inventory, target, prefix, build, license_source=None):
     require(actual == expected and all((notice/name).is_file() and (notice/name).stat().st_size > 0
                                    for name in actual), 'SDK notice coverage differs')
     if target == 'linux-x86_64':
-        require(all(digest(notice/name) == digest(root/'Docs/Legal'/name) for name in GCC_NOTICES[:2]),
+        require(all(digest(notice/name) == digest(root/name) for name in GCC_NOTICES[:2]),
                 'GCC notice content differs')
     return {'target': target, 'sdk_sha256': digest(library), 'toolchain': compiler[1], 'toolchain_version': version[1],
             'cmake_version': '.'.join(piece[1] for piece in cmake_parts),

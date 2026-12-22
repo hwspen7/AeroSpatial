@@ -15,7 +15,7 @@ class EditableDocTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[2]
         with TemporaryDirectory() as directory:
             bad = Path(directory)/"development.md"
-            text = (root/"Docs/Development/DEVELOPMENT.md").read_text(encoding="utf-8")
+            text = (root/"README.md").read_text(encoding="utf-8")
             bad.write_text(text.replace(".venv\\Scripts\\Activate.ps1", "activation missing"), encoding="utf-8")
             with self.assertRaises(ValueError):
                 verify_document(root, document=bad)

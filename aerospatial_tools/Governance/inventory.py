@@ -4,8 +4,8 @@ from pathlib import Path
 import re
 import subprocess
 
-_REGISTRY = Path("Docs/Safety/governance-inventory.json")
-_DOC = Path("Docs/Safety/DATA_GOVERNANCE.md")
+_REGISTRY = Path("governance-inventory.json")
+_DOC = Path("README.md")
 _TERMS = re.compile(r"capture|export|record|sanitize|redact|publish|share|upload|backup|restore|ingest|videoFeed|didUpdateVideoData|startUpdatingLocation|startDeviceMotionUpdates|ReceiveVideo", re.I)
 _DECL = re.compile(r"\b(?:def|func|class|struct|enum)\s+([A-Za-z_]\w*)\s*(?:\(|:|\{|<)")
 _BINDING = re.compile(r"\b(AVCaptureSession|AVCaptureDeviceInput|AVAudioRecorder|AVAudioEngine|didUpdateVideoData|startUpdatingLocation|startDeviceMotionUpdates|ShareLink|UIActivityViewController|URLSession|CLLocationManager|DJIVideoFeedListener)\b")

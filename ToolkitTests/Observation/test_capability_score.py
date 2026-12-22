@@ -1,3 +1,5 @@
+from copy import deepcopy
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -5,9 +7,9 @@ import unittest
 
 class CapabilityScoreTests(unittest.TestCase):
     def test_frozen_card_has_exact_weights_and_mutation_fraction(self):
-        from aerospatial_tools.Observation.capability_score import load_card
+        from aerospatial_tools.Observation.capability_score import CARD, load_card
 
-        card = Path("Docs/ReleaseEngineering/engine-capability-scorecard.md")
+        card = CARD
         categories = load_card(card)
         self.assertEqual(tuple(category.weight for category in categories), (15, 20, 20, 15, 15, 10, 5))
         self.assertGreaterEqual(sum(len(c.gates) for c in categories), 42)
@@ -19,9 +21,9 @@ class CapabilityScoreTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             shadow = Path(temp) / card.name
             for broken in (text.replace("run=44", "run=1", 1),
-                           text.replace("Runtime architecture (15)", "Runtime architecture (16)", 1),
-                           text.replace("audit-gate installed-import-identity", "bash echo passes", 1),
-                           text.replace("| calibrated-row-scan |", "| uncalibrated-row-scan |", 1)):
+                           text.replace('"weight": 15', '"weight": 16', 1),
+                           text.replace('"installed-import-identity",\n          "expected"', '"bash echo passes",\n          "expected"', 1),
+                           text.replace('"calibrated-row-scan"', '"uncalibrated-row-scan"', 1)):
                 shadow.write_text(broken, encoding="utf-8")
                 with self.assertRaises(ValueError):
                     load_card(shadow)
@@ -37,12 +39,17 @@ class CapabilityScoreTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             card = Path(directory) / CARD.name
             for name in rows:
-                row = next(line for line in original.splitlines()
-                           if line.startswith(f"| {name} |"))
-                for broken in (original.replace(row + "\n", "", 1),
-                               original.replace(row, row.replace(name, name + "-edited", 1), 1)):
-                    with self.subTest(gate=name):
-                        card.write_text(broken, encoding="utf-8")
+                for edit in (False, True):
+                    updated = deepcopy(json.loads(original))
+                    category = next(c for c in updated["categories"]
+                                    if any(row["name"] == name for row in c["gates"]))
+                    position = next(i for i, row in enumerate(category["gates"]) if row["name"] == name)
+                    if edit:
+                        category["gates"][position]["name"] = name + "-edited"
+                    else:
+                        category["gates"].pop(position)
+                    with self.subTest(gate=name, edited=edit):
+                        card.write_text(json.dumps(updated), encoding="utf-8")
                         with self.assertRaisesRegex(ValueError, "frozen baseline rows changed"):
                             load_card(card)
 

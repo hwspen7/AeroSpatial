@@ -25,8 +25,8 @@ class InventoryTests(unittest.TestCase):
     def test_unregistered_source_and_false_video_claim_fail(self):
         with TemporaryDirectory() as work:
             root = Path(work)
-            relpaths = ("Docs/Safety/governance-inventory.json",
-                        "Docs/Safety/DATA_GOVERNANCE.md",
+            relpaths = ("governance-inventory.json",
+                        "README.md",
                         "Observation/Video/VideoPacketPublisher.swift")
             for name in relpaths:
                 dest = root/name

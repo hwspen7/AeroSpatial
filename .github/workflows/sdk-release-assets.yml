@@ -162,7 +162,7 @@ jobs:
             # Canonical Git bytes avoid checkout-specific newline conversions.
             git -C "$(dirname "$source")" cat-file blob HEAD:LICENSE > "$notices/LICENSE"
             if [[ "$RUNNER_OS" == Linux ]]; then
-              install -m 0644 Docs/Legal/GCC_RUNTIME_EXCEPTION.txt Docs/Legal/GCC_RUNTIME_GPL.txt "$notices/"
+              install -m 0644 GCC_RUNTIME_EXCEPTION.txt GCC_RUNTIME_GPL.txt "$notices/"
               install -m 0644 /usr/share/doc/libstdc++-11-dev/copyright "$notices/TOOLCHAIN_COPYRIGHT.txt"
             fi
             python Scripts/Distribution/check-software-and-data-manifest.py \

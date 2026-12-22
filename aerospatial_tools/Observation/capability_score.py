@@ -12,7 +12,7 @@ import subprocess
 import sys
 import tempfile
 
-CARD = Path("Docs/ReleaseEngineering/engine-capability-scorecard.md")
+CARD = Path("engine-capability-scorecard.json")
 CATEGORIES = (("Runtime architecture", 15), ("Fusion and telemetry observations", 20),
               ("Visual frontend and degradation", 20), ("Backend optimization and loop closure", 15),
               ("Mapping and geospatial alignment", 15), ("Calibration and time offset", 10),
@@ -23,7 +23,7 @@ ENTRY = ("-m", "aerospatial_tools.Validation.audit_gate")
 SUITE = "ToolkitTests.Observation.test_consumer_observations.ConsumerObservationTests."
 MUTATION_FILES = {
     "platform-fused-as-raw": (
-        "Docs/Architecture/PLATFORM_BOUNDARY.md", "README.md",
+        "platform-boundary.json", "README.md",
         "Observation/Video/VideoPacketPublisher.swift",
     ),
 }
@@ -104,6 +104,29 @@ class Category:
     gates: tuple[Gate, ...]
 
 
+def _card_lines(path):
+    card = json.loads(path.read_text(encoding="utf-8"))
+    if (not isinstance(card, dict) or set(card) != {"schema", "categories"}
+            or card["schema"] != "aerospatial.capability-scorecard/1"
+            or not isinstance(card["categories"], list) or len(card["categories"]) != len(CATEGORIES)):
+        raise ValueError("invalid capability card schema")
+    for category in card["categories"]:
+        if (not isinstance(category, dict) or set(category) != {"name", "weight", "gates"}
+                or type(category["name"]) is not str or type(category["weight"]) is not int
+                or not isinstance(category["gates"], list)):
+            raise ValueError("invalid capability category")
+        yield f"## {category['name']} ({category['weight']})"
+        for gate in category["gates"]:
+            if (not isinstance(gate, dict) or set(gate) != {"name", "command", "expected"}
+                    or any(type(value) is not str or "\n" in value or "\r" in value for value in gate.values())):
+                raise ValueError("invalid capability gate")
+            # Preserve the exact historical row identity used by the frozen digest.
+            line = f"| {gate['name']} | `audit-gate {gate['command']}` | {gate['expected']} |"
+            if not ROW.fullmatch(line):
+                raise ValueError("invalid capability gate")
+            yield line
+
+
 def load_card(path):
     categories = []
     first_rows = []
@@ -112,7 +135,7 @@ def load_card(path):
         categories.append((name, weight, []))
     active = None
     entered = 0
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for line in _card_lines(path):
         if line.startswith("## "):
             if entered < len(categories):
                 name, weight, _ = categories[entered]

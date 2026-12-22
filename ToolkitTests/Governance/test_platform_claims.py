@@ -1,4 +1,5 @@
 """Negative controls for the checked platform boundary."""
+import json
 from pathlib import Path
 import shutil
 from tempfile import TemporaryDirectory
@@ -36,17 +37,27 @@ class PlatformClaimsTests(unittest.TestCase):
         self.assertFalse(report["hardware_attested"])
 
     def test_a_fused_gps_value_cannot_be_claimed_as_raw_gnss(self):
-        self.alter("Docs/Architecture/PLATFORM_BOUNDARY.md",
-                   "| Raw GNSS | Not exposed |", "| Raw GNSS | Available |")
+        path = self.root / "platform-boundary.json"
+        contract = json.loads(path.read_text())
+        next(row for row in contract["rows"] if row[0] == "Raw GNSS")[1] = "Available"
+        path.write_text(json.dumps(contract))
         self.refused("platform-matrix")
 
     def test_missing_duplicate_and_unreviewed_matrix_rows_are_rejected(self):
-        path = self.root / "Docs/Architecture/PLATFORM_BOUNDARY.md"
-        original = path.read_text(encoding="utf-8")
-        row = next(line for line in original.splitlines() if line.startswith("| Raw GNSS |"))
-        for replacement in ("", row + "\n" + row, row + "\n| Surveyed flight | Verified | None |"):
-            with self.subTest(replacement=replacement):
-                path.write_text(original.replace(row, replacement), encoding="utf-8")
+        path = self.root / "platform-boundary.json"
+        original = path.read_text()
+        for action in ("missing", "duplicate", "unreviewed"):
+            with self.subTest(action=action):
+                contract = json.loads(original)
+                rows = contract["rows"]
+                row = next(row for row in rows if row[0] == "Raw GNSS")
+                if action == "missing":
+                    rows.remove(row)
+                elif action == "duplicate":
+                    rows.append(row)
+                else:
+                    rows.append(["Surveyed flight", "Verified", "None"])
+                path.write_text(json.dumps(contract))
                 self.refused("platform-matrix")
 
     def test_video_clock_quality_cannot_be_upgraded(self):
@@ -60,8 +71,7 @@ class PlatformClaimsTests(unittest.TestCase):
         with path.open("a", encoding="utf-8") as doc:
             doc.write("\nPhysical DJI flight is verified.\n")
         self.refused("readme-positioning")
-        with (self.root / "Docs/Architecture/PLATFORM_BOUNDARY.md").open("a", encoding="utf-8") as doc:
-            doc.write("\nDJI consumer SDK provides verified camera exposure timestamps.\n")
+        self.change_scope("DJI consumer SDK provides verified camera exposure timestamps.")
         self.refused("platform-prose")
 
     def test_standalone_mobile_targets_stay_retired(self):
@@ -73,9 +83,10 @@ class PlatformClaimsTests(unittest.TestCase):
                 path.unlink()
 
     def test_host_clock_cannot_be_claimed_as_exposure(self):
-        self.alter("Docs/Architecture/PLATFORM_BOUNDARY.md",
-                   "| Callback time | Host monotonic receipt |",
-                   "| Callback time | Verified exposure |")
+        path = self.root / "platform-boundary.json"
+        contract = json.loads(path.read_text())
+        next(row for row in contract["rows"] if row[0] == "Callback time")[1] = "Verified exposure"
+        path.write_text(json.dumps(contract))
         self.refused("platform-matrix")
 
     def test_missing_portable_video_contract_is_rejected(self):
@@ -83,7 +94,12 @@ class PlatformClaimsTests(unittest.TestCase):
         (self.root / source).unlink()
         self.refused("missing-or-damaged:" + source)
 
+    def change_scope(self, claim):
+        path = self.root / "platform-boundary.json"
+        contract = json.loads(path.read_text())
+        contract["scope"] += " " + claim
+        path.write_text(json.dumps(contract))
+
     def test_aircraft_command_claim_is_rejected(self):
-        path = self.root / "Docs/Architecture/PLATFORM_BOUNDARY.md"
-        path.write_text(path.read_text() + "\nThe engine sends aircraft flight-control commands.\n")
+        self.change_scope("The engine sends aircraft flight-control commands.")
         self.refused("platform-prose")

@@ -124,7 +124,7 @@
     "gcc-static-cxx": {
       "distribution": "sdk-bundled",
       "license": "GPL-3.0-or-later with GCC Runtime Library Exception 3.1",
-      "license_source": "Docs/Legal/GCC_RUNTIME_EXCEPTION.txt",
+      "license_source": "GCC_RUNTIME_EXCEPTION.txt",
       "license_status": "source-notice",
       "source": ".github/workflows/sdk-release-assets.yml",
       "version": "GCC 11 libstdc++.a selected by release linker"
@@ -327,7 +327,7 @@
       "authorization": "Keep private by default; owner, capture permissions, device/independent reference and sharing grant are external.",
       "license": "not-established",
       "redistribution": "not-distributed",
-      "source": "Docs/Safety/DEVICE_TEST_READINESS.md",
+      "source": "aerospatial_tools/Devices/device_profiles.json",
       "version": "operator-captured session and source provenance"
     },
     "euroc-asl": {
@@ -494,11 +494,11 @@
     ]
   },
   "repository_assets": {
-    "Docs/sample-session.jsonl": {
+    "sample-session.jsonl": {
       "license": "MIT",
       "redistribution": "repository-only",
       "sha256": "3a897940e97407dc498d40203d33330c231771d500f9fa6a25293897238947ea",
-      "source": "Docs/sample-session.jsonl"
+      "source": "sample-session.jsonl"
     },
     "Fixtures/accelerator-evidence-template.json": {
       "license": "MIT",
@@ -528,7 +528,7 @@
       "license": "MIT",
       "redistribution": "repository-only",
       "sha256": "5945066abdf1c966ee72c7ed46c9ff5cece1c8e90862309da3f4425221d288ec",
-      "source": "Docs/Development/CPP_VIDEO_RUNTIME.md"
+      "source": "Kernel/Video/access_unit.cpp"
     },
     "Fixtures/models.json": {
       "license": "MIT",

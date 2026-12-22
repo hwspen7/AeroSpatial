@@ -1,10 +1,11 @@
 """Verify a closed, source-backed consumer adapter claim matrix."""
 
 import ast
+import json
 from pathlib import Path
 import re
 
-_DOC = "Docs/Architecture/PLATFORM_BOUNDARY.md"
+_DOC = "platform-boundary.json"
 _README = "README.md"
 _VIDEO = "Observation/Video/VideoPacketPublisher.swift"
 _RETIRED_APP = ("App", "AppTests", "Podfile", "project.yml")
@@ -13,8 +14,6 @@ _MEASUREMENTS = "aerospatial_tools/HostIO/raw_measurements.py"
 _CAM = "aerospatial_tools/Observation/consumer_camera.py"
 
 INPUTS = (_DOC, _README, _VIDEO, _FUSION, _MEASUREMENTS, _CAM)
-_HEADER = "| Capability | DJI consumer adapter | AeroSpatial behavior and limits |"
-_DIVIDER = "| --- | --- | --- |"
 # The public claims are deliberate allow-listed sentences, not arbitrary prose
 # interpreted by a keyword heuristic. Source and behavior are checked separately.
 _ROWS = (
@@ -95,13 +94,19 @@ def verify(root):
         except (OSError, UnicodeError):
             failures.append(f"missing-or-damaged:{name}")
             contents[name] = ""
-    doc = contents[_DOC]
-    table = tuple(line.strip() for line in doc.splitlines() if line.lstrip().startswith("|"))
-    expected = (_HEADER, _DIVIDER, *("| " + " | ".join(row) + " |" for row in _ROWS))
-    if table != expected:
+    try:
+        contract = json.loads(contents[_DOC])
+    except json.JSONDecodeError:
+        contract = None
+    if not isinstance(contract, dict):
+        contract = {}
+    table = contract.get("rows")
+    if (set(contract) != {"schema", "scope", "rows"}
+            or contract.get("schema") != "aerospatial.platform-boundary/1"
+            or table != [list(row) for row in _ROWS]):
         failures.append("platform-matrix")
-    prose = _squash("\n".join(line for line in doc.splitlines() if not line.startswith("|")))
-    if _FALSE_PROSE.search(prose):
+    scope = contract.get("scope")
+    if not isinstance(scope, str) or not scope.strip() or _FALSE_PROSE.search(_squash(scope)):
         failures.append("platform-prose")
     readme = _squash(contents[_README])
     if not all(part in readme for part in (
@@ -110,7 +115,7 @@ def verify(root):
         "orientation, trajectories, and maps", "through the SDK; Studio is for viewing",
         "observes and does not issue aircraft flight-control commands",
         "does not expose raw IMU, raw GNSS, barometer, magnetometer, or verified camera exposure timestamps",
-        "(Docs/Architecture/PLATFORM_BOUNDARY.md)",
+        "(platform-boundary.json)",
     )) or _FALSE_PROSE.search(readme):
         failures.append("readme-positioning")
 
@@ -132,5 +137,5 @@ def verify(root):
                 failures.append(f"neutral-engine:{path}")
     except SyntaxError:
         failures.append("neutral-engine:invalid-source")
-    return dict(passed=not failures, failed=failures, rows=max(0, len(table) - 2),
+    return dict(passed=not failures, failed=failures, rows=len(table) if isinstance(table, list) else 0,
                 hardware_attested=False)

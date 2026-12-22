@@ -39,6 +39,15 @@ def wheel_lock():
     return "".join(entries)
 
 
+def visual_sdk_guide(readme):
+    _, marker, body = readme.partition("## Visual SDK\n")
+    content, next_heading, _ = body.partition("\n## ")
+    if (not marker or not next_heading or "PACKAGE/include" not in content
+            or "PACKAGE/share/aerospatial/host.c" not in content):
+        raise ValueError("README visual SDK usage is missing or incomplete")
+    return "# Installed visual SDK\n\n" + content.strip() + "\n"
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("archive", type=Path)
@@ -111,7 +120,8 @@ def main():
         docs = release / "share/aerospatial"
         docs.mkdir(parents=True)
         shutil.copy(ROOT / "LICENSE", docs / "LICENSE")
-        shutil.copy(ROOT / "Docs/Development/VISUAL_SDK.md", docs / "VISUAL_SDK.md")
+        guide = visual_sdk_guide((ROOT / "README.md").read_text(encoding="utf-8"))
+        (docs / "VISUAL_SDK.md").write_text(guide, encoding="utf-8")
         shutil.copy(ROOT / "Examples/SDKLanguage/visual_sdk_host.c", docs / "host.c")
         shutil.copy(lock, docs)
         (docs / "worker-inputs.json").write_text(json.dumps(dict(

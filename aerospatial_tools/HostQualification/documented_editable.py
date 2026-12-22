@@ -24,7 +24,7 @@ def exact_block(text, language, lines):
 
 
 def shell_recipe(root, *, windows, document=None):
-    p = document or Path(root)/"Docs/Development/DEVELOPMENT.md"
+    p = document or Path(root)/"README.md"
     text = p.read_text(encoding="utf-8")
     language, setup = (
         ("powershell", ("py -3 -m venv .venv", r".\.venv\Scripts\Activate.ps1")) if windows else
