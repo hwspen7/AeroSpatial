@@ -77,7 +77,7 @@ class HostStudioBrowser(unittest.TestCase):
     def test_host_map_coordinates_are_validated_and_imported(self):
         from copy import deepcopy
         from hashlib import sha256
-        from Studio.coordinate_check import host_scene
+        from Studio.Checks.coordinate_check import host_scene
 
         with TemporaryDirectory() as directory:
             path = Path(directory) / "snapshot.json"

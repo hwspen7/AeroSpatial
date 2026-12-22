@@ -26,7 +26,7 @@ _CONTRACTS = {
     ),
     "host-data-policy": ("ToolkitTests.ExternalHost.test_host_data_policy",),
     "regional-policy": ("ToolkitTests.Governance.test_regional",),
-    "studio-external-source": ("ToolkitTests.StudioContracts.test_external_sources", "Studio.host_live_check"),
+    "studio-external-source": ("ToolkitTests.StudioContracts.test_external_sources", "Studio.Checks.host_live_check"),
     "studio-host-replay-frontier": ("Studio.Checks.host_frontier_check",),
     "cross-rig-map": ("ToolkitTests.Mapping.test_cross_rig_map",),
     "scheduler-wall-deadline": (
@@ -374,7 +374,7 @@ def main(argv=None):
         return _app_retention()
     if args.command == "studio-host-coordinate-import":
         try:
-            receipt = runpy.run_path(str(checkout / "Studio" / "coordinate_check.py"))["check"]()
+            receipt = runpy.run_path(str(checkout / "Studio" / "Checks" / "coordinate_check.py"))["check"]()
         except Exception as error:
             parser.exit(1, f"Studio coordinate import qualification failed: {error}\n")
         print(json.dumps(receipt, sort_keys=True))

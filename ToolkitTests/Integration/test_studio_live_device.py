@@ -101,7 +101,7 @@ class TrustedStudioSessionsTests(unittest.TestCase):
             includes_exposure_time=False,hardware_attested=False,**options)
 
     def test_trusted_camera_rotations_stay_bounded_and_reject_old_samples(self):
-        from Studio.device_diagnostics import DeviceConsole, TrustedSession
+        from Studio.Diagnostics.device_diagnostics import DeviceConsole, TrustedSession
         console=DeviceConsole(trusted=True)
         wall=time.time_ns()//1_000_000
         def update(record,enrollment):
@@ -135,7 +135,7 @@ class TrustedStudioSessionsTests(unittest.TestCase):
         self.assertEqual(update(dict(sample,decoded_frames=111),enrollment),'replayed')
 
     def test_unenrolled_console_preserves_bounded_retired_identifiers(self):
-        from Studio.device_diagnostics import DeviceConsole
+        from Studio.Diagnostics.device_diagnostics import DeviceConsole
         console=DeviceConsole()
         wall=time.time_ns()//1_000_000-2000
         first=self.sample(str(uuid4()),wall)

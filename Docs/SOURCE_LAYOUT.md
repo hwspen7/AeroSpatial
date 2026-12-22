@@ -14,6 +14,11 @@ Files are grouped by responsibility rather than by delivery phase.
 - `ToolkitTests/<Area>/`: recursive Python unittest packages grouped by domain.
 - `Docs/<Area>/`: architecture, development, validation, safety and reports, with related relative links updated.
 - `Compatibility/`: the separate SwiftPM umbrella target that preserves the public `AeroSpatialCore` import.
+- `Studio/Sources/`: host ingestion and replay frontiers.
+- `Studio/Diagnostics/`: device admission, clock binding, and diagnostic history.
+- `Studio/Checks/`: browser and data-contract checks. Public pages and the server launcher stay at the Studio root.
+- `Core/Estimation/`: inertial estimation, separate from transforms and event contracts.
+- `Demo/`: separate simulation, perception, cueing, and tracking examples.
 - `Commands/`: the replay, scenario and benchmark executable entry points.
 - `Fixtures/`: stable recorded and synthetic test input files.
 - `Scripts/`: cross-platform test scripts and layout verification.

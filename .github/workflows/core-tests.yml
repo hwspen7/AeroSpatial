@@ -662,11 +662,11 @@ jobs:
         env:
           AEROSPATIAL_SDK: ${{ github.workspace }}/build-studio-native/libaerospatial_sdk.so
         run: |
-          PYTHONPATH=. python Studio/check.py
+          PYTHONPATH=. python Studio/Checks/map_check.py
           PYTHONPATH=. python -m aerospatial_tools.Validation.audit_gate studio-host-coordinate-import
-          PYTHONPATH=. python Studio/graph_check.py
-          PYTHONPATH=. python Studio/live_check.py -v
-          PYTHONPATH=. python Studio/device_live_check.py -v
+          PYTHONPATH=. python Studio/Checks/graph_check.py
+          PYTHONPATH=. python Studio/Checks/live_check.py -v
+          PYTHONPATH=. python Studio/Checks/device_live_check.py -v
           PYTHONPATH=. python -m aerospatial_tools.Validation.audit_gate studio-diagnostic-history
           PYTHONPATH=. python -m aerospatial_tools.Validation.audit_gate studio-external-source
           PYTHONPATH=. python -m aerospatial_tools.Validation.audit_gate studio-host-replay-frontier

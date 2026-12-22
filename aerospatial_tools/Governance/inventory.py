@@ -35,7 +35,7 @@ def discover(root, paths=None):
                 continue
         if ("Governance/" in name or name.endswith("/audit_gate.py")
                 or name.startswith("Studio/Checks/")
-                or name.startswith("Studio/") and (name.endswith("_check.py") or name=="Studio/check.py")):
+                or name.startswith("Studio/") and (name.endswith("_check.py") or name=="Studio/Checks/map_check.py")):
             continue
         for line in path.read_text(encoding="utf-8").splitlines():
             if line.lstrip().startswith(("#", "//", "/*", "*")):

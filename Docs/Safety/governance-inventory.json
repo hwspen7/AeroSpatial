@@ -1,7 +1,7 @@
 {
   "entrypoints": [
     {
-      "source": "Core/Events/Models.swift::SessionRecord",
+      "source": "Core/Events/SessionRecord.swift::SessionRecord",
       "type": "entrypoint",
       "flow": "local-store",
       "responsibility": "Operator opts in; host owns local storage, access and retention"

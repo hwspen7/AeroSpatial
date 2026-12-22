@@ -5,7 +5,7 @@ import tempfile
 import time
 import unittest
 
-from Studio.host_sources import HostSources
+from Studio.Sources.host_sources import HostSources
 
 
 class HostDiagnostics(unittest.TestCase):
@@ -73,7 +73,7 @@ class HostDiagnostics(unittest.TestCase):
         info, _ = self.sources.get("scanner", 3)
         self.assertEqual(info["state"], "current")
         from unittest.mock import patch
-        with patch("Studio.host_sources.time.time_ns", return_value=(self.now + 5000)*1_000_000):
+        with patch("Studio.Sources.host_sources.time.time_ns", return_value=(self.now + 5000)*1_000_000):
             info, scene = self.sources.get("scanner", 3)
         self.assertEqual(info["state"], "stale")
         self.assertIsNone(scene)

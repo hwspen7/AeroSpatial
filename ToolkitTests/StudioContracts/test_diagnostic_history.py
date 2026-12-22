@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from uuid import uuid4
 
-from Studio.diagnostic_history import HISTORY_LIMIT, ClockBinding, DiagnosticHistory, read_clock_binding
+from Studio.Diagnostics.diagnostic_history import HISTORY_LIMIT, ClockBinding, DiagnosticHistory, read_clock_binding
 
 
 class DiagnosticTimelineTests(unittest.TestCase):

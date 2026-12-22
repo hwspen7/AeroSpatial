@@ -77,3 +77,13 @@ class PlatformClaimsTests(unittest.TestCase):
                    "| Callback time | Host monotonic receipt |",
                    "| Callback time | Verified exposure |")
         self.refused("platform-matrix")
+
+    def test_missing_portable_video_contract_is_rejected(self):
+        source = "Observation/Video/VideoPacketPublisher.swift"
+        (self.root / source).unlink()
+        self.refused("missing-or-damaged:" + source)
+
+    def test_aircraft_command_claim_is_rejected(self):
+        path = self.root / "Docs/Architecture/PLATFORM_BOUNDARY.md"
+        path.write_text(path.read_text() + "\nThe engine sends aircraft flight-control commands.\n")
+        self.refused("platform-prose")

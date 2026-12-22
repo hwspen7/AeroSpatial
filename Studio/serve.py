@@ -9,23 +9,14 @@ import re
 import stat
 import time
 
-try:
-    from .device_diagnostics import DeviceConsole, MARKER, read_trusted_session
-    from .host_sources import HostSources
-except ImportError:
-    if __package__:
-        raise
-    if __name__ == '__main__':
-        from device_diagnostics import DeviceConsole, MARKER, read_trusted_session
-        from host_sources import HostSources
-    else:
-        from Studio.device_diagnostics import DeviceConsole, MARKER, read_trusted_session
-        from Studio.host_sources import HostSources
+if __name__ == "__main__" and not __package__:
+    # Keep the documented direct script entry point usable from any directory.
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-if __name__ == '__main__' and not __package__:
-    from diagnostic_history import DiagnosticHistory, read_clock_binding
-else:
-    from Studio.diagnostic_history import DiagnosticHistory, read_clock_binding
+from Studio.Diagnostics.device_diagnostics import DeviceConsole, MARKER, read_trusted_session
+from Studio.Diagnostics.diagnostic_history import DiagnosticHistory, read_clock_binding
+from Studio.Sources.host_sources import HostSources
 
 
 TAIL_LIMIT=256*1024
