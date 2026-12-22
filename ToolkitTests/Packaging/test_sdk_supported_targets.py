@@ -87,6 +87,23 @@ class SupportedTargetsTests(unittest.TestCase):
             self.assertEqual(result["verified_archives"], 6)
             self.assertEqual(result["other_targets"], "unsupported")
 
+    def test_current_ci_scope_never_claims_the_full_release_matrix(self):
+        import shutil
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.fixture(root)
+            shutil.rmtree(root / f"sdk-release-evidence-macos-latest-{CURRENT}")
+            with self.assertRaisesRegex(ValueError, "target directories"):
+                self.gate(root)
+            result = gate.verify_matrix(root, LEGACY, CURRENT, ci_active_targets=True)
+            self.assertEqual(result["verified_targets"], 2)
+            self.assertEqual(result["verified_archives"], 4)
+            self.assertEqual(result["source"], "ci-active-targets-only")
+            self.assertEqual(result["other_targets"], "not-verified-in-this-ci-run")
+            shutil.rmtree(root / f"sdk-release-evidence-windows-latest-{CURRENT}")
+            with self.assertRaisesRegex(ValueError, "target directories"):
+                gate.verify_matrix(root, LEGACY, CURRENT, ci_active_targets=True)
+
     def test_missing_and_surplus_targets_fail(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

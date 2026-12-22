@@ -102,12 +102,19 @@ def verify_archive(folder, run, revision, system, arch, verifier, abi, extract_t
                 revision=revision, abi_minor=minor, tag=manifest["release_tag"])
 
 
-def verify_matrix(evidence, legacy_revision, current_revision):
+def selected_targets(ci_active_targets=False):
+    """CI retirement scope; full release verification is still the default."""
+    if ci_active_targets:
+        return {name: TARGETS[name] for name in ("ubuntu-22.04", "windows-latest")}
+    return TARGETS
+
+
+def verify_matrix(evidence, legacy_revision, current_revision, *, ci_active_targets=False):
     require(REVISION.fullmatch(legacy_revision) and REVISION.fullmatch(current_revision)
             and legacy_revision != current_revision, "two distinct pinned source revisions required")
     root = Path(evidence)
     expected = {f"sdk-release-evidence-{runner}-{current_revision}": target
-                for runner, target in TARGETS.items()}
+                for runner, target in selected_targets(ci_active_targets).items()}
     require(root.is_dir() and not root.is_symlink()
             and set(p.name for p in root.iterdir()) == set(expected),
             "SDK target directories differ from the declared support contract")
@@ -142,4 +149,5 @@ def verify_matrix(evidence, legacy_revision, current_revision):
                     "unsupported generation pairing")
             rows.append(row)
     return dict(status="passed", verified_targets=len(rows), verified_archives=2*len(rows), targets=rows,
-                other_targets="unsupported", source="unpublished-ci-artifacts")
+                other_targets="not-verified-in-this-ci-run" if ci_active_targets else "unsupported",
+                source="ci-active-targets-only" if ci_active_targets else "unpublished-ci-artifacts")

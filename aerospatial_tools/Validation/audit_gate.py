@@ -233,10 +233,14 @@ def main(argv=None):
     targets.add_argument("evidence", type=Path)
     targets.add_argument("--legacy-revision", required=True)
     targets.add_argument("--current-revision", required=True)
+    targets.add_argument("--ci-active-targets", action="store_true",
+                        help="Check Linux and Windows CI evidence only; not full release qualification")
     origin = commands.add_parser("software-and-data-manifest", help="Validate third-party and asset origins")
     origin.add_argument("--evidence", type=Path)
     origin.add_argument("--legacy-revision")
     origin.add_argument("--current-revision")
+    origin.add_argument("--ci-active-targets", action="store_true",
+                        help="Check Linux and Windows CI evidence only; not full release qualification")
     for name in ("clean-install-upgrade-rollback", "sdk-export-allowlist"):
         command = commands.add_parser(name, help="Verify both pinned SDK generations on this host")
         command.add_argument("old_assets", type=Path)
@@ -253,6 +257,8 @@ def main(argv=None):
     languages.add_argument("evidence", type=Path)
     languages.add_argument("--legacy-revision", required=True)
     languages.add_argument("--current-revision", required=True)
+    languages.add_argument("--ci-active-targets", action="store_true",
+                        help="Check Linux and Windows CI evidence only; not full release qualification")
     languages.add_argument("--public-support-receipt", type=Path)
     signed = commands.add_parser("signed-release", help="Verify every pinned SDK archive and manifest signature")
     signed.add_argument("evidence", type=Path)
@@ -491,7 +497,8 @@ def main(argv=None):
         from aerospatial_tools.Distribution.sdk_origins_evidence import verify_origins
 
         try:
-            receipt = verify_origins(args.evidence, args.legacy_revision, args.current_revision)
+            receipt = verify_origins(args.evidence, args.legacy_revision, args.current_revision,
+                                     ci_active_targets=args.ci_active_targets)
         except (ValueError, KeyError, OSError, TypeError, subprocess.SubprocessError, tarfile.TarError) as error:
             parser.exit(1, f"SDK software/data manifest failed: {error}\n")
         print(json.dumps(receipt, sort_keys=True))
@@ -550,7 +557,8 @@ def main(argv=None):
 
         try:
             receipt = verify_language_matrix(
-                args.evidence, args.legacy_revision, args.current_revision, args.public_support_receipt)
+                args.evidence, args.legacy_revision, args.current_revision, args.public_support_receipt,
+                ci_active_targets=args.ci_active_targets)
         except (ValueError, KeyError, OSError, TypeError, subprocess.SubprocessError, tarfile.TarError) as error:
             parser.exit(1, f"SDK language matrix failed: {error}\n")
         print(json.dumps(receipt, sort_keys=True))
@@ -568,7 +576,8 @@ def main(argv=None):
         from aerospatial_tools.Distribution.sdk_supported_targets import verify_matrix
 
         try:
-            receipt = verify_matrix(args.evidence, args.legacy_revision, args.current_revision)
+            receipt = verify_matrix(args.evidence, args.legacy_revision, args.current_revision,
+                                    ci_active_targets=args.ci_active_targets)
         except (ValueError, KeyError, OSError, TypeError, subprocess.SubprocessError, tarfile.TarError) as error:
             parser.exit(1, f"SDK support contract failed: {error}\n")
         print(json.dumps(receipt, sort_keys=True))

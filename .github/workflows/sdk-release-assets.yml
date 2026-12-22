@@ -70,10 +70,7 @@ jobs:
           - runner: windows-latest
             old_digest: old_manifest_sha_windows
             new_digest: new_manifest_sha_windows
-          - runner: macos-latest
-            old_digest: old_manifest_sha_macos
-            new_digest: new_manifest_sha_macos
-    runs-on: ${{ matrix.runner == 'macos-latest' && 'xcode-27' || matrix.runner }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     env:
       BASELINE_REVISION: a0929f934da5e2a516437254f87556d68eeb62e2
@@ -265,7 +262,7 @@ jobs:
           retention-days: 14
 
   support-contract:
-    name: Verify packaged architecture support
+    name: Verify packaged architecture support (Linux and Windows)
     if: ${{ inputs.old_tag == '' && inputs.new_tag == '' }}
     needs: release-matrix
     runs-on: ubuntu-22.04
@@ -290,13 +287,13 @@ jobs:
         run: |
           set -euo pipefail
           python -m aerospatial_tools.Validation.audit_gate supported-targets evidence \
-            --legacy-revision "$BASELINE_REVISION" --current-revision "$CANDIDATE_REVISION" \
+            --legacy-revision "$BASELINE_REVISION" --current-revision "$CANDIDATE_REVISION" --ci-active-targets \
             | tee target-support-receipt.json
           python -m aerospatial_tools.Validation.audit_gate software-and-data-manifest --evidence evidence \
-            --legacy-revision "$BASELINE_REVISION" --current-revision "$CANDIDATE_REVISION" \
+            --legacy-revision "$BASELINE_REVISION" --current-revision "$CANDIDATE_REVISION" --ci-active-targets \
             | tee software-and-data-receipt.json
           python -m aerospatial_tools.Validation.audit_gate distributed-language-matrix evidence \
-            --legacy-revision "$BASELINE_REVISION" --current-revision "$CANDIDATE_REVISION" \
+            --legacy-revision "$BASELINE_REVISION" --current-revision "$CANDIDATE_REVISION" --ci-active-targets \
             | tee local-language-matrix-receipt.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

@@ -3,7 +3,7 @@
 from pathlib import Path, PurePosixPath, PureWindowsPath
 import runpy
 
-from .sdk_supported_targets import TARGETS, read_json, require, verify_matrix
+from .sdk_supported_targets import selected_targets, read_json, require, verify_matrix
 
 
 def check_language_receipt(native, pin, system):
@@ -32,11 +32,13 @@ def check_language_receipt(native, pin, system):
     return languages
 
 
-def verify_language_matrix(evidence, legacy_revision, current_revision, public_support_receipt=None):
+def verify_language_matrix(evidence, legacy_revision, current_revision, public_support_receipt=None,
+                           *, ci_active_targets=False):
+    require(not (public_support_receipt and ci_active_targets), "publication requires the full target matrix")
     root = Path(evidence)
     verifier = runpy.run_path(str(Path(__file__).resolve().parents[2] / "Scripts/Validation/qualify-sdk-release.py"))
     if public_support_receipt is None:
-        support = verify_matrix(root, legacy_revision, current_revision)
+        support = verify_matrix(root, legacy_revision, current_revision, ci_active_targets=ci_active_targets)
     else:
         support, _ = read_json(public_support_receipt, verifier)
         require(support.get("source") == "unpublished-ci-artifacts" and support.get("status") == "passed"
@@ -46,7 +48,7 @@ def verify_language_matrix(evidence, legacy_revision, current_revision, public_s
     source = "published-github-release" if public_support_receipt else "local-unpublished-assets"
     file = "published-matrix.json" if public_support_receipt else "local-matrix.json"
     lanes = {f"sdk-release-evidence-{runner}-{current_revision}": (system, arch)
-             for runner, (system, arch, _) in TARGETS.items()}
+             for runner, (system, arch, _) in selected_targets(ci_active_targets).items()}
     require(root.is_dir() and not root.is_symlink()
             and {path.name for path in root.iterdir()} == set(lanes), "language matrix target directories differ")
     for lane, (system, arch) in lanes.items():
@@ -69,4 +71,5 @@ def verify_language_matrix(evidence, legacy_revision, current_revision, public_s
             if role == "new":
                 languages = check_language_receipt(row["native"], pin, system)
         rows.append(dict(system=system, architecture=arch, report_sha256=report_sha, **languages))
-    return dict(status="passed", source=source, verified_targets=len(rows), targets=rows)
+    return dict(status="passed", source="ci-active-targets-only" if ci_active_targets else source,
+                verified_targets=len(rows), targets=rows)
