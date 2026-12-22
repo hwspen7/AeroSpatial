@@ -1,6 +1,6 @@
 # Mavic Air 2 physical test readiness: evidence rather than assumed success
 
-The standalone iOS app was retired. Live device collection requires a separate authorized passive host. Later examples describing old app-specific capture formats explain what the existing evidence validators consume; they are not a setup guide for this branch. See the [current platform scope](../Architecture/PLATFORM_BOUNDARY.md) and [physical device runbook](../DeviceAcceptance/physical-acceptance-runbook.md).
+The standalone iOS app was retired. Live device collection requires a separate authorized passive host. Later examples describing old app-specific capture formats explain what the existing evidence validators consume; they are not a setup guide for this branch. See the [current platform scope](../Architecture/PLATFORM_BOUNDARY.md) and [physical device runbook](https://github.com/hwspen7/AeroSpatial/blob/1f7508543f140f3df9da88c01362d82a3e17e0a2/Docs/DeviceAcceptance/physical-acceptance-runbook.md).
 
 ## Checking an exported profile and a recorded response
 

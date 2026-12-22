@@ -153,7 +153,7 @@ The runner card permits one logical CPU and 512 MiB of virtual address space
 per benchmark process. One CPU avoids rewarding concurrency for these
 serial hot paths. The address-space cap is the existing 512 MiB
 scene-qualification envelope; measured benchmark RSS must not exceed
-64 MiB, the [app's existing native bus envelope](../Architecture/MULTIMODAL_BUS.md).
+64 MiB, the [app's existing native bus envelope](https://github.com/hwspen7/AeroSpatial/blob/1f7508543f140f3df9da88c01362d82a3e17e0a2/Docs/Architecture/MULTIMODAL_BUS.md).
 The harness requires kernel confirmation of both constraints. The four
 workloads are queue push/pop with 1 KiB, fast and indexed bus publication
 with 8 B, and fast bus publication with four copy readers at 1 KiB. These
@@ -321,7 +321,7 @@ sequence, nested ZIP SHA-256
 `a920fe5b5e69a6ad19b32f1cfaf90ac2f59d45dfd1ca18cc9722e07684ba45fa`.
 The [publisher's dataset record](https://doi.org/10.3929/ethz-b-000690084)
 marks it In Copyright - Non-Commercial Use Permitted. Follow the
-[archive intake and reproducibility instructions](public-sequence-truth.md);
+[archive intake and reproducibility instructions](https://github.com/hwspen7/AeroSpatial/blob/1f7508543f140f3df9da88c01362d82a3e17e0a2/Docs/ReleaseEngineering/public-sequence-truth.md);
 do not distribute the capture in an SDK. Ground truth may supply controlled
 degraded observations in a separate software fixture and may score a sealed
 result; it may not initialize the independent raw-sensor cold-start estimator.
