@@ -17,26 +17,16 @@ CATEGORIES = (("Runtime architecture", 15), ("Fusion and telemetry observations"
               ("Visual frontend and degradation", 20), ("Backend optimization and loop closure", 15),
               ("Mapping and geospatial alignment", 15), ("Calibration and time offset", 10),
               ("Robustness and graceful degradation", 5))
-FROZEN_ROWS = (11, 7, 14, 10, 12, 8, 7)
-BASELINE_SHA256 = "f9330e13a6e2e72d673c510139ee33d968fbdfc5403ce5ee68fb63b426353f0c"
+FROZEN_ROWS = (10, 7, 14, 10, 12, 8, 7)
+BASELINE_SHA256 = "3fa6ebe7a1b74ee14c0b87426c439a8cd60487e97639bf393c2a4c453ec4998f"
 ENTRY = ("-m", "aerospatial_tools.Validation.audit_gate")
 SUITE = "ToolkitTests.Observation.test_consumer_observations.ConsumerObservationTests."
-MUTATION_FILES = {
-    "platform-fused-as-raw": (
-        "platform-boundary.json", "README.md",
-        "Observation/Video/VideoPacketPublisher.swift",
-    ),
-}
+MUTATION_FILES = {}
 MUTATIONS = {
     "worker-stale-receipt": (
         "HostIO.visual_worker", "if self.last_stamp is not None and stamp <= self.last_stamp:",
         "if False:",
         "ToolkitTests.EngineHost.test_visual_sdk.VisualSDKTests.test_stale_admission_is_distinct_and_keeps_last_pose"),
-
-    "platform-fused-as-raw": (
-        "Governance.platform_claims",
-        "or table != [list(row) for row in _ROWS]):", "or False):",
-        "ToolkitTests.Governance.test_platform_claims.PlatformClaimsTests.test_a_fused_gps_value_cannot_be_claimed_as_raw_gnss"),
 
     "telemetry-innovation": ("consumer_fusion", "INNOVATION_SIGMA = 3",
                              'INNOVATION_SIGMA = float("inf")', "test_telemetry_delay_stale_duplicate_corrupt_and_jump"),

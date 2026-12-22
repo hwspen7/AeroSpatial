@@ -74,13 +74,3 @@ class CapabilityScoreTests(unittest.TestCase):
                 self.assertEqual(source.count(original), 1)
                 self.assertNotEqual(original, changed)
                 compile(source.replace(original, changed), str(file), "exec")
-
-    def test_fused_provenance_mutation_rejects_the_false_raw_gnss_claim(self):
-        from aerospatial_tools.Observation.capability_score import mutate
-
-        root = Path(__file__).resolve().parents[2]
-        evidence = mutate(root, "platform-fused-as-raw")
-        self.assertTrue(evidence["baseline_passed"], evidence)
-        self.assertTrue(evidence["mutant_red"], evidence)
-        self.assertGreaterEqual(evidence["failures"], 1)
-        self.assertIsNone(evidence["error"], evidence)

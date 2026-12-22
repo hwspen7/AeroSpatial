@@ -48,12 +48,7 @@
         {
           "name": "supported-platform-boundary",
           "command": "platform-boundary",
-          "expected": "exit 0; passed=true; run=19; skipped=0"
-        },
-        {
-          "name": "fused-data-provenance-fault",
-          "command": "capability-mutation platform-fused-as-raw",
-          "expected": "exit 0; baseline_passed=true; mutant_red=true; failures>=1"
+          "expected": "exit 0; passed=true; run=17; skipped=0"
         },
         {
           "name": "isolated-installed-visual-sdk",

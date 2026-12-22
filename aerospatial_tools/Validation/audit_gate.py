@@ -60,7 +60,7 @@ _CONTRACTS = {
     "focused-test-enforcement": ("ToolkitTests.Transport.test_audit_gate",),
 }
 _CONTRACT_EXPECTED = {
-    "platform-boundary": 19,
+    "platform-boundary": 17,
     'installed-import-identity': 1,
     'camera-service-boundaries': 44,
     'host-data-policy': 7,

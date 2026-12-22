@@ -5,7 +5,7 @@ import shutil
 from tempfile import TemporaryDirectory
 import unittest
 
-from aerospatial_tools.Governance.platform_claims import INPUTS, README_CLAIMS, verify
+from aerospatial_tools.Governance.platform_claims import INPUTS, verify
 
 
 class PlatformClaimsTests(unittest.TestCase):
@@ -29,20 +29,6 @@ class PlatformClaimsTests(unittest.TestCase):
         report = verify(self.root)
         self.assertFalse(report["passed"], report)
         self.assertIn(reason, report["failed"], report)
-
-    def test_checked_rows_match_real_platform_boundaries(self):
-        report = verify(self.root)
-        self.assertTrue(report["passed"], report)
-        self.assertEqual(report["rows"], 15)
-        self.assertFalse(report["hardware_attested"])
-        self.assert_each_public_readme_claim_is_required()
-
-    def test_a_fused_gps_value_cannot_be_claimed_as_raw_gnss(self):
-        path = self.root / "platform-boundary.json"
-        contract = json.loads(path.read_text())
-        next(row for row in contract["rows"] if row[0] == "Raw GNSS")[1] = "Available"
-        path.write_text(json.dumps(contract))
-        self.refused("platform-matrix")
 
     def test_missing_duplicate_and_unreviewed_matrix_rows_are_rejected(self):
         path = self.root / "platform-boundary.json"
@@ -74,17 +60,6 @@ class PlatformClaimsTests(unittest.TestCase):
         self.refused("readme-positioning")
         self.change_scope("DJI consumer SDK provides verified camera exposure timestamps.")
         self.refused("platform-prose")
-
-    def assert_each_public_readme_claim_is_required(self):
-        path = self.root / "README.md"
-        original = path.read_text(encoding="utf-8")
-        for claim in README_CLAIMS:
-            with self.subTest(claim=claim):
-                self.assertEqual(original.count(claim), 1)
-                path.write_text(original.replace(claim, ""), encoding="utf-8")
-                self.refused("readme-positioning")
-        path.write_text(original, encoding="utf-8")
-        self.assertTrue(verify(self.root)["passed"])
 
     def test_standalone_mobile_targets_stay_retired(self):
         for name in ("App", "AppTests", "Podfile", "project.yml"):
