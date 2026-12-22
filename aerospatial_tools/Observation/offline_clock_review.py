@@ -11,7 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
-from aerospatial_tools.Observation.offline_recorded_fusion import timestamp,interpolate
+from aerospatial_tools.Observation.offline_recorded_fusion import timestamp,interpolate,reported_yaw_samples
 from aerospatial_tools.Observation.callback_alignment import WINDOW,MIN_SAMPLES
 from aerospatial_tools.Observation.consumer_fusion import SECOND
 
@@ -40,20 +40,21 @@ def run(directory,visual_name):
     manifest=read("manifest.json");timeline=read("video-timeline.json")
     if timeline["source_sha256"]!=visual["source_sha256"]:raise ValueError("video identity mismatch")
     start=timestamp(manifest["video_creation_utc"])
-    groups={}
-    for row in txt["frames"]:
-        t=timestamp(row["custom"]["date_time"])
-        if t<=1e9:continue
-        angle=math.radians(row["gimbal"]["yaw"])
-        groups.setdefault(t,[]).append(angle)
-    times=np.array(sorted(groups))
-    values=np.unwrap(np.array([np.angle(np.mean(np.exp(1j*np.asarray(groups[t])))) for t in times]))
+    times,values=reported_yaw_samples(txt['frames'])
+    if len(times)<2:
+        return {"reason":"insufficient-gimbal-timing-observations","train_pairs":0,"holdout_pairs":0,
+                "same_recording_relative_clock_supported":0,"independent_exposure_calibration":0}
     cadence=float(np.median(np.diff(times)))
-    limits=assoc["camera_counter_disagreement_s"]
+    limits=assoc.get("clock_search_bounds_s", assoc.get("camera_counter_disagreement_s"))
+    if limits is None or not all(math.isfinite(float(limits[k])) for k in ("min","max")) or float(limits["min"])>float(limits["max"]):
+        raise ValueError("invalid clock search bounds")
     # Include the independent container-clock hypothesis (offset zero) as
     # well as the camera-counter envelope. Do not truncate a documented
     # alternative timing origin solely because the counter is nonzero.
     lower=min(0.,float(limits["min"]));upper=max(0.,float(limits["max"]))
+    if lower == upper:
+        return {"reason":"no-clock-search-span","train_pairs":0,"holdout_pairs":0,
+                "same_recording_relative_clock_supported":0,"independent_exposure_calibration":0}
     shifts=np.linspace(lower,upper,max(3,min(128,math.ceil((upper-lower)/cadence)+1)))
     train=[];hold=[]
     for r in visual["rows"]:

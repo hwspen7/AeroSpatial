@@ -7,7 +7,7 @@ import cv2
 import numpy as np
 
 from aerospatial_tools.VisualFrontend.aerial_frontend import _inside, _seeds, MAX_FEATURES
-from aerospatial_tools.Observation.offline_recorded_fusion import timestamp, interpolate
+from aerospatial_tools.Observation.offline_recorded_fusion import timestamp, interpolate, reported_yaw_samples
 
 STRIDE = 5
 
@@ -160,13 +160,9 @@ def priors(d, data):
     traj = record['recorded_trajectory']
     t = np.array([a['reported_time_s'] for a in traj])
     p = np.array([a['position_m'] for a in traj])
-    groups = {}
-    for row in read(d, 'txt-decoded')['frames']:
-        stamp = timestamp(row['custom']['date_time'])
-        if stamp > 1e9:
-            groups.setdefault(stamp, []).append(np.deg2rad(row['gimbal']['yaw']))
-    gt = np.array(sorted(groups))
-    yaw = np.unwrap([np.angle(np.mean(np.exp(1j*np.array(groups[g])))) for g in gt])
+    gt, yaw = reported_yaw_samples(read(d, 'txt-decoded')['frames'])
+    if len(gt)<2:
+        raise ValueError('unsupported telemetry interval')
     def sample(x, y):
         if not (np.diff(x) > 0).all():
             raise ValueError('unordered telemetry')

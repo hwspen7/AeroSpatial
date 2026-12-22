@@ -77,6 +77,38 @@ aerospatial --help
 aerospatial-device-kit --help
 ```
 
+### Reconstruct a recording
+
+Install Python 3.11+ and FFmpeg (`ffprobe` on PATH). From the repository root:
+
+```sh
+python -m pip install -e ".[mapping]"
+```
+
+**Video only** — use original footage with camera translation, sufficient overlap and visible texture. Supply the camera's nominal diagonal field of view; replace the example value with your camera specification. For low-frame-rate footage, reduce `--stride` (default: 5).
+
+```sh
+aerospatial reconstruct --video flight.mp4 --diagonal-fov 84 --output results
+```
+
+Open `results/AeroSpatial-flight.html` directly in a browser. Independently scaled components remain separate. PLY files are under `results/components/`; `registered-components/` contains the evidence-checked fragment groups. `cameras.json` contains component-local poses. `summary.json` records reconstruction quality and connectivity.
+
+**DJI flight with telemetry** — use the matching original TXT log. Install the separately maintained `pydjirecord` decoder or supply its existing decoded JSON with `--decoded-telemetry`. Provide the clock-search interval based on the recording. The bounds below are illustrative, not a universal calibration.
+
+```sh
+aerospatial reconstruct --video flight.mp4 --diagonal-fov 84 --telemetry flight.txt --offset-range -2 8 --output flight-results
+```
+
+Encrypted logs require an authorized DJI API key in the `DJI_API_KEY` environment variable plus explicit `--allow-dji-key-request`. If the video lacks a trustworthy creation-time candidate, supply `--video-start` with a timezone-qualified first-frame time. The clock review includes the zero-offset hypothesis. A supported alignment enables the provisional global solver; open `flight-results/global/AeroSpatial-flight.html` if produced. Otherwise, the local reconstruction and recorded telemetry remain separate. Check `summary.json` for the actual disposition. No metric accuracy is implied.
+
+**Replay the recorded-flight pipeline** — with a complete prepared archive, rerun the original restoration and global optimization flow:
+
+```sh
+aerospatial reconstruct --archive /path/to/flight-archive --output replay-results
+```
+
+The original research archive includes source observations, decoded telemetry, timing evidence and local geometry. It is not distributed with this repository. Use `--legacy-python` to select the original vision interpreter if its dependencies differ. Results contain the HTML review, PLY clouds and diagnostic JSON. Inputs are not changed; the output directory must not exist.
+
 ### No-extras offline demo
 
 Run the checked-in fixture using only the Python standard library.

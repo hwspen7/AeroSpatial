@@ -29,6 +29,8 @@ from dataclasses import asdict
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="aerospatial")
     commands = parser.add_subparsers(dest="command", required=True)
+    from aerospatial_tools.Observation import offline_reconstruct
+    offline_reconstruct.arguments(commands.add_parser("reconstruct", help="Reconstruct original video or replay a flight archive"))
     commands.add_parser("sensor-modes", help="List camera pose combinations and their scales")
     check = commands.add_parser("validate", help="Validate JSONL integrity")
     check.add_argument("path", type=Path)
@@ -116,7 +118,10 @@ def main(argv: list[str] | None = None) -> int:
     bench.add_argument("--iterations", type=int, default=5)
     args = parser.parse_args(argv)
     try:
-        if args.command == "sensor-modes":
+        if args.command == "reconstruct":
+            result = offline_reconstruct.run(args)
+            status = 0
+        elif args.command == "sensor-modes":
             from aerospatial_tools.Validation.sensor_modes import sensor_capabilities
             result = sensor_capabilities()
             status = 0

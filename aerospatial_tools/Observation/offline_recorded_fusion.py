@@ -34,6 +34,22 @@ def timestamp(s):
     return t.timestamp()
 
 
+
+def reported_yaw_samples(frames):
+    """Keep only finite, timezone-qualified recorded gimbal observations."""
+    groups = {}
+    for row in frames:
+        try:
+            stamp = timestamp(row['custom']['date_time'])
+            yaw = math.radians(float(row['gimbal']['yaw']))
+        except (KeyError, TypeError, ValueError, AttributeError):
+            continue
+        if math.isfinite(stamp) and stamp > 1e9 and math.isfinite(yaw):
+            groups.setdefault(stamp, []).append(yaw)
+    times = np.array(sorted(groups))
+    values = np.unwrap(np.array([np.angle(np.mean(np.exp(1j*np.asarray(groups[t])))) for t in times])) if len(times) else np.array([])
+    return times, values
+
 def _vector(value, shape):
     v = np.asarray(value, dtype=float)
     if v.shape != shape or not np.isfinite(v).all():
