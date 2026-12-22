@@ -1,5 +1,6 @@
 from dataclasses import replace
 import tempfile
+import sqlite3
 import time
 import unittest
 from pathlib import Path
@@ -42,6 +43,33 @@ class GlobalLoopTests(unittest.TestCase):
         for i in range(11):
             s = append(m, s, i)
         return s
+
+    def test_full_wal_migrates_and_preserves_atomic_frontier(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'loop.sqlite'
+            with global_loop.GlobalLoopMap(path, 'surveyed') as legacy:
+                self.assertEqual(legacy.db.execute('PRAGMA journal_mode').fetchone(), ('delete',))
+                baseline = self.route(legacy)
+            with global_loop.GlobalLoopMap(path, 'surveyed', durable_wal=True) as writer:
+                self.assertEqual(writer.db.execute('PRAGMA journal_mode').fetchone(), ('wal',))
+                self.assertEqual(writer.db.execute('PRAGMA synchronous').fetchone(), (2,))
+                self.assertEqual(writer.snapshot(), baseline)
+                with global_loop.GlobalLoopMap(path, 'surveyed', durable_wal=True) as reader:
+                    writer.db.execute("CREATE TRIGGER fail_wal BEFORE UPDATE ON loop_graph_state "
+                                      "BEGIN SELECT RAISE(ABORT, 'injected WAL failure'); END")
+                    with self.assertRaisesRegex(sqlite3.Error, 'injected WAL failure'):
+                        append(writer, baseline, 11)
+                    self.assertEqual(reader.snapshot(), baseline)
+                    writer.db.execute('DROP TRIGGER fail_wal')
+                    updated = append(writer, baseline, 11)
+                    self.assertEqual(reader.snapshot(), updated)
+                    with self.assertRaisesRegex(ValueError, 'stale'):
+                        append(reader, baseline, 11)
+                    self.assertEqual(reader.snapshot(), updated)
+            with global_loop.GlobalLoopMap(path, 'surveyed', durable_wal=True) as reopened:
+                self.assertEqual(reopened.snapshot(), updated)
+        with self.assertRaisesRegex(sqlite3.OperationalError, 'durable journal unavailable'):
+            global_loop.GlobalLoopMap(':memory:', 'surveyed', durable_wal=True)
 
     def test_accepted_loop_moves_trajectory_and_map_then_revokes_exactly_after_reopen(self):
         folder = tempfile.TemporaryDirectory()

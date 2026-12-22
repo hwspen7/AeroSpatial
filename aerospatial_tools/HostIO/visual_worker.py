@@ -152,7 +152,8 @@ class VisualSession:
             if ((mode == "stereo-imu" and (not _finite(self.baseline) or not .005 <= self.baseline <= 2))
                     or (mode == "depth-imu" and self.baseline is not None)):
                 raise RequestError("invalid", "invalid or unexpected calibrated stereo baseline")
-            self.loop = LoopMappingSession(self.database, rig, rig, max_frames=frames, max_landmarks=points)
+            self.loop = LoopMappingSession(self.database, rig, rig, max_frames=frames, max_landmarks=points,
+                                           durable_wal=True)
             snapshot = self.loop.snapshot()
             self.graph_revision, self.graph_epoch = snapshot["revision"], snapshot["epoch"]
             self.count = len(snapshot["trajectory"])

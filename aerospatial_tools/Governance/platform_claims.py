@@ -82,6 +82,22 @@ _FALSE_PROSE = re.compile(
     re.I,
 )
 
+# Independent statements preserve the public claim boundary without forcing
+# unrelated capabilities and exclusions into one particular sentence.
+README_CLAIMS = (
+    "**An embeddable civilian spatial sensing and mapping engine.**",
+    "AeroSpatial aligns timestamped video with telemetry.",
+    "Calibrated host IMU and other observations support metric estimation.",
+    "Camera orientation and trajectories from time-aligned observations.",
+    "Local 3D maps from independently scaled geometry.",
+    "Integrate through the SDK. Studio is for viewing local results.",
+    "The engine observes and does not issue aircraft flight-control commands.",
+    "The DJI consumer SDK does not expose raw IMU or raw GNSS.",
+    "It does not expose barometer or magnetometer measurements.",
+    "Verified camera exposure timestamps are also unavailable.",
+    "(platform-boundary.json)",
+)
+
 
 def verify(root):
     """Return source/document results; the public gate also runs EVIDENCE."""
@@ -109,14 +125,7 @@ def verify(root):
     if not isinstance(scope, str) or not scope.strip() or _FALSE_PROSE.search(_squash(scope)):
         failures.append("platform-prose")
     readme = _squash(contents[_README])
-    if not all(part in readme for part in (
-        "**An embeddable civilian spatial sensing and mapping engine.**",
-        "aligns timestamped video, telemetry, IMU, and other observations",
-        "orientation, trajectories, and maps", "through the SDK; Studio is for viewing",
-        "observes and does not issue aircraft flight-control commands",
-        "does not expose raw IMU, raw GNSS, barometer, magnetometer, or verified camera exposure timestamps",
-        "(platform-boundary.json)",
-    )) or _FALSE_PROSE.search(readme):
+    if not all(part in readme for part in README_CLAIMS) or _FALSE_PROSE.search(readme):
         failures.append("readme-positioning")
 
     video = _swift(contents[_VIDEO])

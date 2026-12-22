@@ -110,6 +110,8 @@ class VisualSDKTests(unittest.TestCase):
                     if mode == "stereo-imu":
                         config["stereo_baseline_m"] = 20/210
                     worker.dispatch(1, json.dumps(config).encode())
+                    self.assertEqual(worker.loop.map.db.execute('PRAGMA journal_mode').fetchone(), ('wal',))
+                    self.assertEqual(worker.loop.map.db.execute('PRAGMA synchronous').fetchone(), (2,))
                     for frame in range(3):
                         exposure = 100_000_001 + 50_000_000 * frame
                         meta = dict(width=320, height=240, receipt_ns=exposure+500_000,
@@ -135,6 +137,14 @@ class VisualSDKTests(unittest.TestCase):
                     self.assertGreater(len(scene["landmarks"]), 100)
                 finally:
                     worker.close()
+                reopened = VisualSession(self.database.with_name(mode+".sqlite"))
+                try:
+                    state = reopened.dispatch(1, json.dumps(config).encode())
+                    self.assertEqual(state["state"], "needs-independent-anchor")
+                    self.assertEqual(state["frontier"], 3)
+                    self.assertEqual(reopened.dispatch(3, b""), scene)
+                finally:
+                    reopened.close()
 
     def test_unknown_mode_is_rejected_without_opening_database(self):
         config = json.loads(self.config)

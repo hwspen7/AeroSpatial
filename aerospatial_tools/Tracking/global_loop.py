@@ -167,14 +167,26 @@ class GlobalLoopMap:
     appearance-only hypothesis. This backend enforces its evidence contract,
     durable identity, frame topology, and independent revocation policy.
     """
-    def __init__(self, path, calibration_id, *, max_frames=1000, max_landmarks=20000):
+    def __init__(self, path, calibration_id, *, max_frames=1000, max_landmarks=20000,
+                 durable_wal=False):
         if (not _id(calibration_id, 128) or type(max_frames) is not int or not 2 <= max_frames <= 1000
-                or type(max_landmarks) is not int or not 1 <= max_landmarks <= 20000):
+                or type(max_landmarks) is not int or not 1 <= max_landmarks <= 20000
+                or type(durable_wal) is not bool):
             raise ValueError('invalid metric graph capacities or calibration')
         self.calibration_id = calibration_id
         self.max_frames, self.max_landmarks = max_frames, max_landmarks
         self.db = sqlite3.connect(path, timeout=0., isolation_level=None)
         try:
+            if durable_wal:
+                # The synchronous SDK publishes every pose. Avoid the rollback
+                # journal's extra per-frame filesystem barriers while retaining
+                # a FULL synchronous commit before acknowledging the frontier.
+                # Fail closed if this storage cannot provide that contract.
+                if self.db.execute('PRAGMA journal_mode=WAL').fetchone() != ('wal',):
+                    raise sqlite3.OperationalError('loop map durable journal unavailable')
+                self.db.execute('PRAGMA synchronous=FULL')
+                if self.db.execute('PRAGMA synchronous').fetchone() != (2,):
+                    raise sqlite3.OperationalError('loop map full synchronization unavailable')
             with self.db:
                 self.db.execute('BEGIN IMMEDIATE')
                 self.db.execute('CREATE TABLE IF NOT EXISTS loop_graph_state('

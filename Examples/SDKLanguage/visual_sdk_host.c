@@ -232,12 +232,18 @@ int main(int argc, char **argv) {
             snprintf(stamp, sizeof(stamp), "\"%llu\":[[", (unsigned long long)(START+frame*GAP));
             require(strstr(inertial_map, stamp) != NULL, "durable inertial map misses pose");
         }
-        qsort(mode_latency, COUNT, sizeof(*mode_latency), compare);
-        inertial_p95[mode] = mode_latency[(95*COUNT + 99)/100 - 1];
-        inertial_max[mode] = mode_latency[COUNT-1];
+        double sorted_mode_latency[COUNT];
+        memcpy(sorted_mode_latency, mode_latency, sizeof(mode_latency));
+        qsort(sorted_mode_latency, COUNT, sizeof(*sorted_mode_latency), compare);
+        inertial_p95[mode] = sorted_mode_latency[(95*COUNT + 99)/100 - 1];
+        inertial_max[mode] = sorted_mode_latency[COUNT-1];
         if (inertial_p95[mode] > 150 || inertial_max[mode] > 1000) {
-            fprintf(stderr, "inertial mode %u p95 %.6f ms, max %.6f ms exceeds frozen SLA\n",
+            fprintf(stderr, "inertial mode %u p95 %.6f ms, max %.6f ms exceeds frozen SLA; "
+                    "whole-frontier samples in receipt order:",
                     mode, inertial_p95[mode], inertial_max[mode]);
+            for (unsigned frame = 0; frame < COUNT; ++frame)
+                fprintf(stderr, " %u:%.6f", frame, mode_latency[frame]);
+            fputc('\n', stderr);
             exit(2);
         }
         aero_visual_close(session);

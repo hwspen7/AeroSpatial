@@ -5,7 +5,7 @@ import shutil
 from tempfile import TemporaryDirectory
 import unittest
 
-from aerospatial_tools.Governance.platform_claims import INPUTS, verify
+from aerospatial_tools.Governance.platform_claims import INPUTS, README_CLAIMS, verify
 
 
 class PlatformClaimsTests(unittest.TestCase):
@@ -73,6 +73,17 @@ class PlatformClaimsTests(unittest.TestCase):
         self.refused("readme-positioning")
         self.change_scope("DJI consumer SDK provides verified camera exposure timestamps.")
         self.refused("platform-prose")
+
+    def test_each_public_readme_claim_is_required(self):
+        path = self.root / "README.md"
+        original = path.read_text(encoding="utf-8")
+        for claim in README_CLAIMS:
+            with self.subTest(claim=claim):
+                self.assertEqual(original.count(claim), 1)
+                path.write_text(original.replace(claim, ""), encoding="utf-8")
+                self.refused("readme-positioning")
+        path.write_text(original, encoding="utf-8")
+        self.assertTrue(verify(self.root)["passed"])
 
     def test_standalone_mobile_targets_stay_retired(self):
         for name in ("App", "AppTests", "Podfile", "project.yml"):

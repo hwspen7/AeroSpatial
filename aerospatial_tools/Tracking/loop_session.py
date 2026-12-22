@@ -27,12 +27,14 @@ class LoopMappingSession:
     ledger remain authoritative; the online appearance index starts empty.
     """
 
-    def __init__(self, path, calibration_id, source_id, *, max_frames=1000, max_landmarks=20000):
+    def __init__(self, path, calibration_id, source_id, *, max_frames=1000, max_landmarks=20000,
+                 durable_wal=False):
         if (type(source_id) is not str or not 0 < len(source_id) <= 128
                 or not source_id.isprintable()):
             raise ValueError("invalid appearance evidence source identity")
         self.source_id = source_id
-        self.map = GlobalLoopMap(path, calibration_id, max_frames=max_frames, max_landmarks=max_landmarks)
+        self.map = GlobalLoopMap(path, calibration_id, max_frames=max_frames, max_landmarks=max_landmarks,
+                                 durable_wal=durable_wal)
         try:
             self.places = PlaceRecognizer(epoch=self.map.snapshot()["epoch"])
         except Exception:
