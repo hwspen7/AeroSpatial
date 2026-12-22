@@ -94,8 +94,8 @@ def extend(component,old_image,new_image,frame,k):
         good=nearest>1.
         a,b=a[good],b[good]
         if len(a):
-            p0=k@np.c_[component["_r"],component["_t"]];p1=k@np.c_[r,t]
-            points,indices=triangulate_observations(a,b,p0,p1)
+            first_projection=k@np.c_[component["_r"],component["_t"]];second_projection=k@np.c_[r,t]
+            points,indices=triangulate_observations(a,b,first_projection,second_projection)
             limit=min(MAX_FEATURES-len(ids),MAX_COMPONENT_POINTS-len(component["landmarks"]),len(points))
             start=len(component["landmarks"])
             component["landmarks"].extend(points[:limit].tolist())

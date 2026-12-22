@@ -91,11 +91,11 @@ for(const [k,v] of [['Keyframes',c.length],['New landmarks',visual.length],['Ori
 function stat(id,k,v,cls=''){ $(id).innerHTML+='<div class="line"><span>'+k+'</span><b class="'+cls+'">'+v+'</b></div>' }
 function meter(k,v,total){stat('audit',k,v+' / '+total);$('audit').innerHTML+='<div class="meter"><div style="width:'+100*v/total+'%"></div></div>'}
 meter('Fixed three-view checks',s.fixed.passed,s.fixed.tested);meter('Adaptive checks',s.adaptive.passed,s.adaptive.possible);
-stat('audit','Local P95',s.fixed.heldout.p95?.toFixed(2)+' px','teal');
-stat('audit','Long-track P95',s.long_tracks.interior.p95?.toFixed(2)+' px','amber');
+stat('audit','Local 95th percentile',s.fixed.heldout.p95?.toFixed(2)+' px','teal');
+stat('audit','Long-track 95th percentile',s.long_tracks.interior.p95?.toFixed(2)+' px','amber');
 stat('audit','Limit','2.00 px');stat('audit','Visual connectivity',s.global_relative_connectivity?'Passed':'Open','amber');
-stat('position','Horizontal P95',s.position_holdout.horizontal_p95_m.toFixed(3)+' m');
-stat('position','Vertical P95',s.position_holdout.vertical_p95_m.toFixed(3)+' m');
+stat('position','Horizontal 95th percentile',s.position_holdout.horizontal_p95_m.toFixed(3)+' m');
+stat('position','Vertical 95th percentile',s.position_holdout.vertical_p95_m.toFixed(3)+' m');
 stat('lens','Estimated focal length',s.lens.focal_px.toFixed(1)+' px');
 stat('lens','Radial k1 / k2',s.lens.k1.toFixed(4)+' / '+s.lens.k2.toFixed(4));
 let yaw=0,pitch=.48,zoom=.46,pan=[0,0],drag=null,timer=null;

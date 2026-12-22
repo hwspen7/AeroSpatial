@@ -37,8 +37,8 @@ def reconstruct_pair(a,b,k,rotation,direction,seed_pixels=()):
     r=_rotation(rotation)
     t=unit(_vector(direction,(3,)))
     if t is None: raise ValueError("invalid zero baseline")
-    p0=k@np.c_[np.eye(3),np.zeros(3)]
-    p1=k@np.c_[r,t]
+    first_projection=k@np.c_[np.eye(3),np.zeros(3)]
+    second_projection=k@np.c_[r,t]
     carried_u,carried_v=carry_tracks(a,b,seed_pixels)
     for name,method in (("flow",_flow),("descriptors",_descriptors)):
         u,v,_=method(a,b)
@@ -50,7 +50,7 @@ def reconstruct_pair(a,b,k,rotation,direction,seed_pixels=()):
             u=np.concatenate((carried_u,u))[:MAX_FEATURES]
             v=np.concatenate((carried_v,v))[:MAX_FEATURES]
         if not len(u): continue
-        xyz,indices=triangulate_observations(u,v,p0,p1)
+        xyz,indices=triangulate_observations(u,v,first_projection,second_projection)
         if len(xyz):
             # A unit baseline is explicitly not a metric scale.
             return {"tracker":name,"points":xyz.tolist(),"first_pixels":u[list(indices)].tolist(),"second_pixels":v[list(indices)].tolist(),"accepted":len(indices),"candidate_tracks":len(u)}
