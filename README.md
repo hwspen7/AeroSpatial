@@ -6,35 +6,35 @@ AeroSpatial is a local-first C++17 engine that aligns timestamped video with hos
 
 ## Technical capabilities
 
-Results from a recorded DJI flight demonstrate reconstruction under consumer-camera constraints. Coordinates are provisional; withheld telemetry measures consistency rather than absolute accuracy.
+The results below showcase a recorded DJI flight evaluated in a provisional local coordinate frame. Telemetry positions excluded from fitting serve as a held-out consistency reference.
 
 ### Sparse spatial reconstruction
 
-Monocular reconstruction recovers scene geometry without a dedicated depth sensor. The provisional map incorporates **24,580 transferred landmark IDs**, providing spatial context for the recovered camera motion.
+Monocular aerial video alone is enough to recover a coherent 3D scene. This reconstruction carries **24,580 transferred landmark IDs**, pairing elevation and RGB color to place the camera path inside crisp spatial structure.
 
 ![Sparse 3D reconstruction with elevation and RGB projections](Assets/01_global_reconstruction.png)
 
 ### Trajectory estimation
 
-Time-aligned visual observations constrain camera motion throughout the recording. The provisional trajectory comprises **403 camera poses**; agreement is evaluated against **135 DJI positions withheld from fitting**.
+Continuous, time-aligned visual constraints keep the estimated motion smooth and tightly coupled across the flight. The recovered trajectory spans **403 poses**, evaluated against **135 held-out DJI positions** left untouched during fitting to measure trajectory consistency.
 
 ![Camera trajectory and withheld telemetry residuals](Assets/02_camera_trajectory.png)
 
 ### Persistent visual correspondence
 
-Persistent landmark identity provides geometric support across successive frames, reducing reliance on isolated pairwise matches. In the illustrated segment, **1,361 landmarks** were observed across multiple frames.
+Accurate mapping depends on feature tracks that endure well beyond isolated two-view matches. AeroSpatial carries persistent landmark identity across shifting viewpoints, maintaining **1,361 multi-frame landmarks** in the highlighted segment to give local geometry solid multi-view support.
 
 ![Image-space feature trajectories and landmark coverage](Assets/03_visual_feature_tracks.png)
 
 ### Evidence-gated map connectivity
 
-Evidence-gated grouping reduces map fragmentation without imposing unsupported geometric alignment. Across 106 source fragments, the connectivity review reduced the component count from **89 to 72** (**19.1%**). This measures fragment co-membership rather than a verified common-scale global map.
+Map fragments merge strictly on supporting evidence, tightening scene connectivity with geometric discipline. Across **106 source fragments**, connectivity review consolidates **89 components into 72**, a **19.1%** reduction in component count that measures fragment co-membership separately from common-scale global alignment.
 
 ![Map connectivity before and after fragment review](Assets/04_map_connectivity.png)
 
 ### Temporal alignment and geometric validation
 
-The engine estimates relative clock offset from visual agreement and validates geometry using held-out observations. Fixed-span verification achieved a **subpixel 95th-percentile reprojection error of 0.90 px** against a 2 px acceptance threshold.
+The engine estimates relative clock offset directly through visual agreement and evaluates the resulting geometry against held-out observations. Fixed-span verification achieves a subpixel **95th-percentile reprojection error of 0.90 px**, well inside the **2 px** acceptance threshold.
 
 ![Clock-offset search and held-out reprojection validation](Assets/05_timing_and_validation.png)
 
