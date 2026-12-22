@@ -76,7 +76,7 @@ cc -std=c11 -O2 -I PACKAGE/include PACKAGE/share/aerospatial/host.c PACKAGE/lib/
 
 ## Checks and security
 
-[Acceptance policy](acceptance-policy.json) · [Engine scorecard](engine-capability-scorecard.json) · [SDK provenance](software-and-data-manifest.json) · [source inventory](governance-inventory.json)
+[Engine scorecard](engine-capability-scorecard.json) · [SDK provenance](software-and-data-manifest.json) · [source inventory](governance-inventory.json)
 
 The SDK accepts host-supplied encoded video. Arrival is receipt time, not exposure proof. There is no automatic remote upload. Inputs require operator opt-in and host authorization.
 
