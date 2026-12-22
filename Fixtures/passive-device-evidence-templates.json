@@ -1,0 +1,47 @@
+{
+  "airpods": {
+    "schema": "aerospatial.passive-airpods/1",
+    "physical_device": false,
+    "simulated": true,
+    "device_model": null,
+    "app_commit": null,
+    "raw_log_sha256": null,
+    "independent_review": null,
+    "independent_orientation": false,
+    "blinded_listener": false,
+    "stationary_hold": [],
+    "reconnects": [],
+    "direction_trials": []
+  },
+  "passive-camera": {
+    "schema": "aerospatial.passive-camera-orientation/1",
+    "physical_device": false,
+    "simulated": true,
+    "device_model": null,
+    "app_commit": null,
+    "raw_log_sha256": null,
+    "independent_review": null,
+    "standard_output_disabled": false,
+    "independently_observed": false,
+    "output_events": null,
+    "stale_updates": null,
+    "observations": []
+  },
+  "iphone-endurance": {
+    "schema": "aerospatial.iphone-endurance/1",
+    "physical_device": false,
+    "simulated": true,
+    "device_model": null,
+    "app_commit": null,
+    "raw_log_sha256": null,
+    "independent_review": null,
+    "os_version": null,
+    "sustained_local_capture": false,
+    "project_battery_budget_points": null,
+    "project_rss_limit_mib": null,
+    "unexpected_exits": null,
+    "durable_corruptions": null,
+    "observations": [],
+    "interruptions": []
+  }
+}

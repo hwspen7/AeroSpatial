@@ -13,88 +13,132 @@ jobs:
   swift-core:
     name: Swift + C++ bridge
     runs-on: ubuntu-latest
-    container: swift:6.2
+    container: swift:6.2@sha256:0c3cb5ee1d26d362bed002529027e9eda5389bd67319a2bb0734ede78be6e122
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Install pinned Python for clock envelope interoperability
+        run: |
+          set -eu
+          locked=Scripts/Dependencies/toolchains.json
+          url=$(sed -n '/"clock_python": {/,/  },/s/.*"archive": "\([^"]*\)".*/\1/p' "$locked")
+          digest=$(sed -n '/"clock_python": {/,/  },/s/.*"sha256": "\([^"]*\)".*/\1/p' "$locked")
+          folder=$(mktemp -d)
+          swift Scripts/Dependencies/fetch-runtime.swift "$url" "$folder/python.tar.gz"
+          printf '%s  %s\n' "$digest" "$folder/python.tar.gz" | sha256sum -c -
+          tar -xzf "$folder/python.tar.gz" -C "$folder"
+          "$folder/python/bin/python3" -V
+          printf '%s\n' "$folder/python/bin" >> "$GITHUB_PATH"
       - name: Test portable Swift package and native bridge
-        run: swift test
+        run: |
+          AS_CLOCK_EXPORT=/tmp/clock.json swift test
+          python3 - <<'PYTHON'
+          import json
+          from aerospatial_tools.bus_events import BusEnvelope, SensorClock
+          from aerospatial_tools.protocol import TransportPacket
+          records = json.load(open('/tmp/clock.json'))
+          parsed = [BusEnvelope.parse(TransportPacket.from_dict(r).as_dict()) for r in records]
+          if ([x.clock_domain for x in parsed] != [SensorClock.AIRPODS,SensorClock.IPHONE] or
+                  any(x.calibration_revision != 7 or x.uncertainty_ns != 20000 for x in parsed)):
+              raise ValueError('native/Swift/Python clock disagreement')
+          PYTHON
+      - name: Run the external portable-only Swift host
+        run: python3 -m aerospatial_tools.Validation.audit_gate core-only-package
+      - name: Prove exact named Swift acceptance coverage
+        run: |
+          python3 -m aerospatial_tools.Validation.audit_gate strict-swift --expected-count 2 --filter CompactHeadTests
+          python3 -m aerospatial_tools.Validation.audit_gate strict-swift --expected-count 1 --filter StudioDeviceDiagnosticTests
+          python3 -m aerospatial_tools.Validation.audit_gate strict-swift --expected-count 2 --filter PassiveCaptureClockTests
       - name: Replay legacy fixture
-        run: swift run aerospatial-replay Docs/sample-session.jsonl
+        run: swift run aerospatial-replay sample-session.jsonl
       - name: Replay schema v1 fixture
         run: swift run aerospatial-replay Fixtures/session.jsonl
       - name: Swift ring benchmark smoke test
         run: swift run -c release aerospatial-bench 10000
       - name: Swift virtual-time control scenario
-        run: swift run aerospatial-scenario /tmp/aerospatial-swift.jsonl 5 42 2
-
-  native-python:
-    name: C++ / Python / parity
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-      - name: Compile native algorithms
         run: |
-          cmake -S Kernel -B build-native -DCMAKE_BUILD_TYPE=Release -DAEROSPATIAL_BUILD_WORK_BENCHMARK=ON
-          cmake --build build-native --parallel 4
-          ctest --test-dir build-native --output-on-failure
-          ./build-native/aerospatial-work-bench 10000 1024
-      - name: Native multimodal bus throughput smoke test
-        run: |
-          cmake -S Kernel -B build-bus -DCMAKE_BUILD_TYPE=Release -DAEROSPATIAL_BUILD_BUS_BENCHMARK=ON
-          cmake --build build-bus --parallel 4
-          ./build-bus/aerospatial-bus-bench 100000 8 0 fast
-          ./build-bus/aerospatial-bus-bench 100000 8 0 indexed
-          ./build-bus/aerospatial-bus-bench 20000 1024 4 fast
-          PYTHONPATH=Toolkit python -m aerospatial_tools.soak ./build-bus/aerospatial-bus-bench --count 20000 --payload 1024 --readers 4 --repeats 3
-      - name: Unit and cross-language tests
-        env:
-          PYTHONPATH: Toolkit
-          AEROSPATIAL_NATIVE_PROBE: ${{ github.workspace }}/build-native/aerospatial-native-probe
-          AEROSPATIAL_WIRE_PROBE: ${{ github.workspace }}/build-native/aerospatial-wire-probe
-          AEROSPATIAL_QOS_PROBE: ${{ github.workspace }}/build-native/aerospatial-qos-probe
-        run: python -m unittest discover -s ToolkitTests -v
-      - name: Python stream benchmark smoke test
-        env:
-          PYTHONPATH: Toolkit
-        run: python -m aerospatial_tools benchmark --count 10000 --iterations 2
-      - name: Validate recorded data contracts
-        env:
-          PYTHONPATH: Toolkit
-        run: |
-          python -m aerospatial_tools validate Docs/sample-session.jsonl
-          python -m aerospatial_tools report Fixtures/session.jsonl
-          python -m aerospatial_tools simulate "$RUNNER_TEMP/aerospatial.jsonl" --seconds 5 --seed 42
-          python -m aerospatial_tools validate "$RUNNER_TEMP/aerospatial.jsonl"
-          python -m aerospatial_tools audit "$RUNNER_TEMP/aerospatial.jsonl"
-          python -m aerospatial_tools gate "$RUNNER_TEMP/aerospatial.jsonl" --profile Quality/simulator.json
-          python -m aerospatial_tools sanitize "$RUNNER_TEMP/aerospatial.jsonl" "$RUNNER_TEMP/public.jsonl"
-          python -m aerospatial_tools validate "$RUNNER_TEMP/public.jsonl"
-          python -m aerospatial_tools bus-audit Fixtures/multimodal.jsonl
-          python -m aerospatial_tools algorithms Fixtures/algorithms.json
-          python -m aerospatial_tools trace-audit Fixtures/traces.jsonl
-          python -m aerospatial_tools workload --samples 1000 --seed 42
-          python -m aerospatial_tools digest create "$RUNNER_TEMP/public.jsonl" "$RUNNER_TEMP/digest.json"
-          python -m aerospatial_tools digest verify "$RUNNER_TEMP/public.jsonl" "$RUNNER_TEMP/digest.json"
+          swift run aerospatial-scenario /tmp/aerospatial-swift.jsonl 5 42 2
+          swift run aerospatial-scenario /tmp/default.jsonl
+          swift run aerospatial-scenario /tmp/duration.jsonl 5
+          swift run aerospatial-scenario /tmp/seed.jsonl 5 42
+          swift run aerospatial-replay /tmp/default.jsonl
+          if swift run aerospatial-scenario /tmp/invalid.jsonl 5 42 invalid; then exit 1; fi
+          test ! -e /tmp/invalid.jsonl
 
   native-windows:
     name: Native C++ Windows
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - name: Require a real H264 test codec on Windows
+        shell: pwsh
+        run: |
+          if (!(Get-Command ffmpeg -ErrorAction SilentlyContinue) -or
+              !(Get-Command ffprobe -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg --version=7.1.1 --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $codecPath = Join-Path $env:ChocolateyInstall "bin"
+            $env:PATH = "$codecPath;$env:PATH"
+            Add-Content -Path $env:GITHUB_PATH -Value $codecPath
+          }
+          $encoders = (& ffmpeg -hide_banner -encoders | Out-String)
+          if ($LASTEXITCODE -ne 0 -or $encoders -notmatch '\blibx264\b') {
+            throw "A real libx264 encoder is required for aerial qualification"
+          }
+          ffprobe -version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Exercise the published Windows regression entry from a clean virtual environment
+        run: |
+          python -m venv "$env:RUNNER_TEMP/documented-regression"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$env:RUNNER_TEMP/documented-regression/Scripts/Activate.ps1"
+          python -m pip --no-cache-dir install --require-hashes --only-binary=:all: -r Scripts/Dependencies/runtime.lock
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pip install --no-deps --no-build-isolation -e .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pwsh -File Scripts/Run-Checks.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Install locked Windows dependencies for independent checks
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r Scripts/Dependencies/runtime.lock
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Prove Windows check workspace isolation
+        run: python -m aerospatial_tools.Validation.audit_gate windows-checks-isolation
+      - name: Require missing Windows check prerequisites to fail
+        run: |
+          $env:PYTHONPATH = (Get-Location).Path
+          python Scripts/Distribution/check-windows-prerequisites.py artifacts
+          if ($LASTEXITCODE -eq 0) { throw 'Missing Windows artifacts unexpectedly passed preflight' }
+          python -m venv "$env:RUNNER_TEMP/checks-missing-dependencies"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $emptyPython = "$env:RUNNER_TEMP/checks-missing-dependencies/Scripts/python.exe"
+          pwsh -NoProfile -NonInteractive -File Scripts/Run-Checks.ps1 -Python $emptyPython
+          if ($LASTEXITCODE -eq 0) { throw 'Missing Python dependencies unexpectedly passed the Windows entry' }
+          exit 0
       - name: Compile and test native library
         run: |
           cmake -S Kernel -B build-native
           cmake --build build-native --config Release --parallel
           ctest --test-dir build-native -C Release --output-on-failure
+          cmake --install build-native --config Release --prefix "$env:RUNNER_TEMP/sdk"
+          cmake -S Examples/Consumer -B build-consumer "-DCMAKE_PREFIX_PATH=$env:RUNNER_TEMP/sdk"
+          cmake --build build-consumer --config Release
+          ctest --test-dir build-consumer -C Release --output-on-failure
+          python -m aerospatial_tools.Validation.audit_gate strict-native --build-dir build-consumer --config Release --expected-count 1 --filter "^installed_graph_c$" --repeat until-fail:100
 
   native-sanitizer:
     name: Native memory safety
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - name: Compile with AddressSanitizer and UndefinedBehaviorSanitizer
         run: |
           cmake -S Kernel -B build-sanitize -DCMAKE_BUILD_TYPE=Debug \
@@ -106,72 +150,542 @@ jobs:
           ASAN_OPTIONS: detect_leaks=1
         run: ctest --test-dir build-sanitize --output-on-failure
 
+  native-libfuzzer:
+    name: H.264 and wire protocol libFuzzer
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Build C++ with Clang, AddressSanitizer and libFuzzer
+        run: |
+          cmake -S Kernel -B build-fuzz -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=OFF \
+            -DCMAKE_CXX_COMPILER=clang++ -DAEROSPATIAL_BUILD_LIBFUZZER=ON \
+            -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer"
+          cmake --build build-fuzz --target aerospatial-fuzz --parallel 4
+      - name: Run seed corpus and deterministic mutation campaign
+        env:
+          ASAN_OPTIONS: detect_leaks=1
+          UBSAN_OPTIONS: halt_on_error=1
+        run: |
+          mkdir -p fuzz-corpus
+          cp Fixtures/h264-six-frames.264 fuzz-corpus/real-stream.264
+          ./build-fuzz/aerospatial-fuzz fuzz-corpus -runs=12000 -max_len=4096 \
+            -timeout=5 -rss_limit_mb=1024 -seed=20261113
+
+  native-tsan:
+    name: Native C++ ThreadSanitizer races
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Build instrumented concurrency tests
+        run: |
+          cmake -S Kernel -B build-tsan -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_CXX_COMPILER=g++ \
+            -DCMAKE_CXX_FLAGS="-fsanitize=thread -fno-omit-frame-pointer -O1" \
+            -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=thread"
+          cmake --build build-tsan --parallel 4 --target \
+            test_bus_concurrency test_bus_budget_race test_work_queue \
+            test_resource_governor test_executor test_memory test_engine test_engine_contracts \
+            test_temporal_join test_temporal_join_reconnect test_temporal_reordering test_graph_config
+      - name: Run race checks with fail-on-race semantics
+        env:
+          TSAN_OPTIONS: halt_on_error=1 history_size=7
+        run: python3 -m aerospatial_tools.Validation.audit_gate strict-native --build-dir build-tsan --expected-count 12 --filter "native_(bus_concurrency|bus_budget_race|work_queue|resource_governor|executor|memory|engine|temporal_join|temporal_reordering|graph_config)"
+
+  native-soak:
+    name: Native resource lifecycle and long-run memory regression
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Build repeatable long-running resource tests
+        run: |
+          cmake -S Kernel -B build-soak -DCMAKE_BUILD_TYPE=Release \
+            -DAEROSPATIAL_BUILD_SOAK=ON
+          cmake --build build-soak --parallel 4 --target \
+            aerospatial-soak test_bus_soak test_resource_governor
+      - name: Repeat lifecycle workload and concurrent bus load
+        env:
+          AEROSPATIAL_SOAK_EVENTS: 150000
+        run: |
+          ./build-soak/aerospatial-soak 200000
+          python3 -m aerospatial_tools.Validation.audit_gate strict-native --expected-count 2 --build-dir build-soak --filter "^native_(bus_soak|resource_governor)$"
+
   offline-vision-privacy:
     name: Offline vision and encrypted export
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.11'
       - name: Install optional vision and privacy libraries
-        run: python -m pip install -e './Toolkit[vision,privacy]'
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r Scripts/Dependencies/runtime.lock
+          python -m pip install --no-deps --no-build-isolation -e .
       - name: Decode real generated video, RANSAC matching, AES-GCM and worker checks
         env:
-          PYTHONPATH: Toolkit
+          PYTHONPATH: .
         run: |
-          python -m unittest discover -s ToolkitTests -p 'test_video_vision.py' -v
-          python -m unittest discover -s ToolkitTests -p 'test_vault.py' -v
-          python -m unittest discover -s ToolkitTests -p 'test_worker.py' -v
+          python -m aerospatial_tools.Validation.audit_gate strict-tests --expected-count 3 ToolkitTests.Algorithms.test_video_vision
+          python -m aerospatial_tools.Validation.audit_gate strict-tests --expected-count 2 ToolkitTests.Data.test_vault
+          python -m aerospatial_tools.Validation.audit_gate strict-tests --expected-count 4 ToolkitTests.Runtime.test_worker
+
+  minimum-desktop-workload:
+    name: Minimum desktop workload on a dedicated runner
+    if: >-
+      github.repository == 'hwspen7/AeroSpatial' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'refactor/organized-source-layout'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - name: Install locked workload dependencies
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r Scripts/Dependencies/runtime.lock
+      - name: Qualify the minimum desktop workload on a dedicated runner
+        timeout-minutes: 3
+        shell: bash
+        env:
+          WORKLOAD_REVISION: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$WORKLOAD_REVISION" =~ ^[a-f0-9]{40}$ ]]
+          interpreter="$(command -v python)"
+          git fetch --no-tags --depth=1 origin "$WORKLOAD_REVISION"
+          stage="$(mktemp -d /tmp/aero-workload.XXXXXX)"
+          trap 'rm -rf -- "$stage"' EXIT
+          # User-namespace root has no DAC override on the runner-owned home.
+          # The isolated worker reads an exact source archive from /tmp instead.
+          git archive "$WORKLOAD_REVISION" | tar -x -C "$stage"
+          chmod 0755 "$stage"
+          cd "$stage"
+          # Prefer a separately mounted data disk when present. Otherwise
+          # use the real root disk; never substitute a memory filesystem.
+          storage=/var/tmp
+          if mountpoint -q /mnt && [[ "$(findmnt -n -T /mnt -o SOURCE)" != "$(findmnt -n -T / -o SOURCE)" ]]; then
+            case "$(findmnt -n -T /mnt -o FSTYPE)" in ext4|xfs) storage=/mnt ;; esac
+          fi
+          findmnt -T "$storage" -o SOURCE,FSTYPE,TARGET,OPTIONS
+          case "$(findmnt -n -T "$storage" -o FSTYPE)" in
+            ext4|xfs) ;;
+            *) echo "Qualification requires block-backed ext4 or xfs storage." >&2; exit 1 ;;
+          esac
+          storage_work="$(sudo -n mktemp -d "$storage/aero-durable.XXXXXX")"
+          trap 'sudo -n rm -rf -- "$storage_work"; rm -rf -- "$stage"' EXIT
+          # Finish prerequisite writeback before measuring the first exposure.
+          # These are filesystem barriers, not warm-up trials or sync changes
+          # to the actual WAL. A later storage stall remains part of the score.
+          sync -f "$stage"
+          sync -f "$(dirname "$interpreter")"
+          sync -f "$storage"
+          result=0
+          for run in 1 2 3; do
+            echo "Minimum-device trial $run"
+            sudo -n env "PATH=$PATH" "PYTHONPATH=$PWD" "TMPDIR=$storage_work" PYTHONDONTWRITEBYTECODE=1 AEROSPATIAL_MINIMUM_DEVICE_TIMINGS=1 \
+              "$interpreter" -m aerospatial_tools.Validation.audit_gate minimum-device-workload || result=1
+          done
+          exit "$result"
 
   spatial-estimation:
     name: Spatial geometry, optimization and reproducibility
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.11'
       - name: Install optional mathematical estimation dependencies
-        run: python -m pip install -e './Toolkit[mapping]'
-      - name: Run all spatial P1 numerical truth and regression tests
-        env:
-          PYTHONPATH: Toolkit
         run: |
-          python -m unittest discover -s ToolkitTests -p '*_p1.py' -v
+          python -m pip install --require-hashes --only-binary=:all: -r Scripts/Dependencies/runtime.lock
+          python -m pip install --no-deps --no-build-isolation -e .
+      - name: Build native filter for visual-inertial tests
+        run: |
+          cmake -S Kernel -B build-spatial -DCMAKE_BUILD_TYPE=Release -DAEROSPATIAL_SHARED_SDK=ON
+          cmake --build build-spatial --target aerospatial_sdk --parallel 4
+      - name: Run all spatial numerical truth and regression tests
+        env:
+          AEROSPATIAL_SDK: ${{ github.workspace }}/build-spatial/libaerospatial_sdk.so
+          PYTHONPATH: .
+          NUMBA_ENABLE_CUDASIM: '1'
+        run: |
+          python Scripts/Validation/run-regression-suite.py spatial
           python -m aerospatial_tools spatial-demo --seed 42
           python -m aerospatial_tools spatial-demo --seed 77
+          OPENBLAS_NUM_THREADS=1 python Scripts/qualification-map.py
 
-  p2-developer-contracts:
-    name: P2 developer contracts and replay safety
+      - name: Qualify recorded pose traffic across separate private network stacks
+        if: >-
+          github.repository == 'hwspen7/AeroSpatial' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          github.event.pull_request.head.ref == 'refactor/organized-source-layout'
+        timeout-minutes: 4
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m aerospatial_tools.Validation.audit_gate strict-tests --expected-count 8 ToolkitTests.Transport.test_pose_network
+          archive="$(mktemp /tmp/aero-optical.XXXXXX)"
+          trap 'rm -f -- "$archive"' EXIT
+          curl --proto '=https' --proto-redir '=https' --fail --silent --show-error --location \
+            --connect-timeout 15 --max-time 180 --max-filesize 500000000 \
+            'https://tumevent-vi.vision.in.tum.de/mocap-desk2/mocap-desk2-vi_gt_data.tar.gz' -o "$archive"
+          chmod 0644 "$archive"
+          bash Scripts/Validation/qualify-private-network.sh "$(command -v python)" "$archive"
+
+      - name: Test durable pose recovery across worker process failures
+        env:
+          PYTHONPATH: .
+          OPENBLAS_NUM_THREADS: '1'
+        run: python -m aerospatial_tools.Validation.audit_gate strict-tests --expected-count 19 ToolkitTests.Spatial.test_camera_checkpoint
+
+      - name: Test authenticated camera checkpoint storage and recovery
+        env:
+          PYTHONPATH: .
+          OPENBLAS_NUM_THREADS: '1'
+        run: python -m aerospatial_tools.Validation.audit_gate strict-tests --expected-count 6 ToolkitTests.DeveloperContracts.test_checkpoint_crypto
+
+      - name: Test non-destructive camera session retention preview
+        env:
+          PYTHONPATH: .
+          OPENBLAS_NUM_THREADS: '1'
+        run: python -m aerospatial_tools.Validation.audit_gate strict-tests --expected-count 7 ToolkitTests.DeveloperContracts.test_camera_retention
+
+      - name: Test rollback-safe camera checkpoint migration and offline backup recovery
+        env:
+          PYTHONPATH: .
+          OPENBLAS_NUM_THREADS: '1'
+        run: python -m aerospatial_tools.Validation.audit_gate strict-tests --expected-count 6 ToolkitTests.Storage.test_camera_transfer
+
+      - name: Test actual resident-memory admission and reversible pressure handling
+        env:
+          PYTHONPATH: .
+          OPENBLAS_NUM_THREADS: '1'
+        run: python -m aerospatial_tools.Validation.audit_gate strict-tests --expected-count 15 ToolkitTests.Storage.test_process_memory_budget
+
+      - name: Test read-only RGB-D relocalization and reject false matches
+        env:
+          PYTHONPATH: .
+          OPENBLAS_NUM_THREADS: '1'
+        run: python -m aerospatial_tools.Validation.audit_gate strict-tests --expected-count 9 ToolkitTests.Spatial.test_relocalization
+
+      - name: Test submap catalog reopening and ambiguity rejection
+        env:
+          PYTHONPATH: .
+          OPENBLAS_NUM_THREADS: '1'
+        run: python -m aerospatial_tools.Validation.audit_gate strict-tests --expected-count 9 ToolkitTests.DeveloperContracts.test_submap_catalog
+
+      - name: Test read-only camera relocalization candidate handoff and invalidation
+        env:
+          PYTHONPATH: .
+          OPENBLAS_NUM_THREADS: '1'
+        run: python -m aerospatial_tools.Validation.audit_gate strict-tests --expected-count 10 ToolkitTests.Storage.test_submap_handoff
+
+      - name: Test held-out cross-session metric alignment and rejection
+        env:
+          PYTHONPATH: .
+          OPENBLAS_NUM_THREADS: '1'
+        run: python -m aerospatial_tools.Validation.audit_gate strict-tests --expected-count 11 ToolkitTests.DeveloperContracts.test_submap_alignment
+
+      - name: Test atomic submap refresh and stationary-frame change preview
+        env:
+          PYTHONPATH: .
+          OPENBLAS_NUM_THREADS: '1'
+        run: python -m aerospatial_tools.Validation.audit_gate strict-tests --expected-count 9 ToolkitTests.DeveloperContracts.test_submap_refresh
+
+      - name: Test geometry dispatch and physical CUDA qualification exclusion
+        env:
+          PYTHONPATH: .
+          OPENBLAS_NUM_THREADS: '1'
+        run: python -m aerospatial_tools.Validation.audit_gate strict-tests --expected-count 9 ToolkitTests.Storage.test_geometry_dispatch
+
+      - name: Check CUDA kernels with Numba simulator against CPU reference
+        env:
+          NUMBA_ENABLE_CUDASIM: '1'
+        run: |
+          # Simulator imports still query the CUDA runtime version. Install
+          # matching bindings and runtime, without requiring a GPU driver.
+          python -m pip install --require-hashes --only-binary=:all: -r Scripts/Dependencies/cuda.lock
+          python -m pip install --no-deps --no-build-isolation -e .
+          export LD_LIBRARY_PATH="$(python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')/nvidia/cuda_runtime/lib:${LD_LIBRARY_PATH:-}"
+          python -m aerospatial_tools.Validation.audit_gate strict-tests --expected-count 1 ToolkitTests.Spatial.test_surface.CudaParity
+
+  developer-contracts:
+    name: Developer contracts and replay safety
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.11'
+      - name: Install mapping and privacy dependencies for the required suite
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r Scripts/Dependencies/runtime.lock
+          python -m pip install --no-deps --no-build-isolation -e .
+      - name: Build the native SDK for typed client assertions
+        run: |
+          cmake -S Kernel -B build-developer -DCMAKE_BUILD_TYPE=Release -DAEROSPATIAL_SHARED_SDK=ON
+          cmake --build build-developer --target aerospatial_sdk --parallel 4
       - name: Test content identity, experimental determinism and retention policies
         env:
-          PYTHONPATH: Toolkit
+          PYTHONPATH: .
+          OPENBLAS_NUM_THREADS: '1'
+          AEROSPATIAL_SDK: ${{ github.workspace }}/build-developer/libaerospatial_sdk.so
         run: |
-          python -m unittest discover -s ToolkitTests -p 'test_p2_*.py' -v
+          python Scripts/Validation/run-regression-suite.py developer
           python -m aerospatial_tools --help
 
-  p3-offline-integration:
-    name: P3 real inference, video evidence and privacy contracts
+  offline-integration:
+    name: Real inference, video evidence and privacy contracts
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.11'
       - name: Install tested offline vision dependencies
-        run: python -m pip install -e './Toolkit[vision,privacy]'
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r Scripts/Dependencies/runtime.lock
+          python -m pip install --no-deps --no-build-isolation -e .
       - name: Test real ONNX execution, image evidence, ROS observation interface and gates
         env:
-          PYTHONPATH: Toolkit
+          PYTHONPATH: .
         run: |
-          python -m unittest discover -s ToolkitTests -p 'test_p3_*.py' -v
+          python Scripts/Validation/run-regression-suite.py integration
           python -m aerospatial_tools video-evidence --help
           python -m aerospatial_tools evidence-gate --help
           python Examples/spatial_evidence.py --help
+
+  studio:
+    name: Local map editor and read-only export
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - name: Install browser and map dependencies
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r Scripts/Dependencies/runtime.lock
+          python -m pip install --no-deps --no-build-isolation -e .
+          python -m playwright install chromium --only-shell
+      - name: Build actual native graph profiler for browser integration
+        run: |
+          cmake -S Kernel -B build-studio-native -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DAEROSPATIAL_SHARED_SDK=ON
+          cmake --build build-studio-native --target aerospatial_sdk --parallel 4
+      - name: Exercise desktop and mobile map flows
+        env:
+          AEROSPATIAL_SDK: ${{ github.workspace }}/build-studio-native/libaerospatial_sdk.so
+        run: |
+          PYTHONPATH=. python Studio/Checks/map_check.py
+          PYTHONPATH=. python -m aerospatial_tools.Validation.audit_gate studio-host-coordinate-import
+          PYTHONPATH=. python Studio/Checks/graph_check.py
+          PYTHONPATH=. python Studio/Checks/live_check.py -v
+          PYTHONPATH=. python Studio/Checks/device_live_check.py -v
+          PYTHONPATH=. python -m aerospatial_tools.Validation.audit_gate studio-diagnostic-history
+          PYTHONPATH=. python -m aerospatial_tools.Validation.audit_gate studio-external-source
+          PYTHONPATH=. python -m aerospatial_tools.Validation.audit_gate studio-host-replay-frontier
+
+  ros2-local:
+    name: ROS 2 reliable local pose delivery
+    runs-on: ubuntu-latest
+    container: ros:jazzy-ros-base@sha256:72ddfbf080e5aa3f12270626523dbfd8f38a2becb494ef19d40850196bf33adb
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Exercise the installed ROS 2 middleware with an independent subscriber
+        shell: bash
+        env:
+          ROS_AUTOMATIC_DISCOVERY_RANGE: LOCALHOST
+          ROS_DOMAIN_ID: '71'
+          PYTHONPATH: .
+        run: |
+          source /opt/ros/jazzy/setup.bash
+          python3 Examples/ros2_loopback.py
+
+  installed-continuity:
+    name: Installed SDK compatibility (ABI 1.4 and 1.6) (${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.runner == 'macos-latest' && 'xcode-27' || matrix.runner }}
+    timeout-minutes: 35
+    env:
+      BASELINE_REVISION: a0929f934da5e2a516437254f87556d68eeb62e2
+      CANDIDATE_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ env.CANDIDATE_REVISION }}
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ env.BASELINE_REVISION }}
+          path: legacy-source
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - name: Run the documented dependency-free replay with the host shell
+        run: python -m aerospatial_tools.Validation.audit_gate documented-offline-demo
+      - name: Verify documented editable installation and console help
+        run: python -m aerospatial_tools.Validation.audit_gate documented-editable-install
+      - name: Require a real H264 test codec on macOS
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v ffmpeg || ! command -v ffprobe; then
+            brew install ffmpeg@8
+            codec_bin="$(brew --prefix ffmpeg@8)/bin"
+            echo "$codec_bin" >> "$GITHUB_PATH"
+            export PATH="$codec_bin:$PATH"
+          fi
+          ffmpeg -hide_banner -encoders | grep -E '[[:space:]]libx264[[:space:]]'
+          ffprobe -version
+      - name: Execute the published POSIX regression entry from a clean virtual environment
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/documented-regression"
+          source "$RUNNER_TEMP/documented-regression/bin/activate"
+          python -m pip --no-cache-dir install --require-hashes --only-binary=:all: -r Scripts/Dependencies/runtime.lock
+          python -m pip install --no-deps --no-build-isolation -e .
+          swift --version
+          CMAKE_BUILD_PARALLEL_LEVEL=4 ./Scripts/run-checks.sh
+      - name: Install both exact SDK builds and run one old client against both
+        shell: bash
+        env:
+          PYTHONPATH: .
+        run: |
+          set -euo pipefail
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            scratch="$(cygpath -m "$RUNNER_TEMP")"
+          else
+            scratch="$RUNNER_TEMP"
+          fi
+          test "$(git -C legacy-source rev-parse HEAD)" = "$BASELINE_REVISION"
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_REVISION"
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            export MACOSX_DEPLOYMENT_TARGET=27.0
+            sw_vers
+            test "$(uname -m)" = arm64
+          fi
+          echo "Installed development builds, not release artifacts"
+          echo "ABI 1.4 source: $BASELINE_REVISION"
+          echo "ABI 1.6 source: $(git rev-parse HEAD)"
+          for series in old current; do
+            source=Kernel
+            if [[ "$series" == old ]]; then source=legacy-source/Kernel; fi
+            build="$scratch/aero-build-$series"
+            install="$scratch/aero-sdk-$series"
+            cmake -S "$source" -B "$build" -DCMAKE_BUILD_TYPE=Release \
+              -DBUILD_TESTING=OFF -DAEROSPATIAL_SHARED_SDK=ON -DCMAKE_INSTALL_PREFIX="$install"
+            cmake --build "$build" --config Release --target aerospatial_native aerospatial_sdk --parallel 4
+            cmake --install "$build" --config Release
+          done
+          client="$scratch/aero-legacy-client"
+          cmake -S Examples/Consumer -B "$client" -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$scratch/aero-sdk-old" -DAEROSPATIAL_LEGACY_INCLUDE="$scratch/aero-sdk-old/include"
+          cmake --build "$client" --config Release --target legacy_sdk_runtime
+          python Scripts/qualify-sdk-abi.py --install-tree 4 "$scratch/aero-sdk-old" --legacy-probe-dir "$client/legacy-bin"
+          python Scripts/qualify-sdk-abi.py --install-tree 6 "$scratch/aero-sdk-current" --legacy-probe-dir "$client/legacy-bin" | tee "$scratch/current-sdk-check.json"
+          expected="$(python -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))[0]["sha256"])' "$scratch/current-sdk-check.json")"
+          out="$scratch/sdk-validation-artifact"
+          restored="$scratch/sdk-candidate-check"
+          python Scripts/stage-sdk-candidate.py "$scratch/aero-sdk-current" "$out" "$(git rev-parse HEAD)"
+          python - "$out/sdk.tar.gz" "$restored" <<'PYTHON'
+          import sys,tarfile
+          from pathlib import Path
+          root=Path(sys.argv[2])
+          root.mkdir(exist_ok=False)
+          with tarfile.open(sys.argv[1], "r:gz") as archive:
+              archive.extractall(root, filter="data")
+          PYTHON
+          python Scripts/qualify-sdk-abi.py --pinned-install-tree 6 "$expected" "$restored" --legacy-probe-dir "$client/legacy-bin" |
+            tee "$out/abi-verification.json"
+      - name: Reproduce dependency build and attach its exact component receipt
+        run: python -m aerospatial_tools.Validation.audit_gate dependency-reproducibility --output "${{ runner.temp }}/sdk-validation-artifact/dependency-components.json"
+      - name: Upload the re-tested SDK CI candidate, not a release
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: sdk-ci-${{ matrix.runner }}-${{ env.CANDIDATE_REVISION }}
+          path: ${{ runner.temp }}/sdk-validation-artifact
+          if-no-files-found: error
+          retention-days: 7
+      - name: Exercise the host's real peak resident memory counters
+        env:
+          PYTHONPATH: .
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r Scripts/Dependencies/runtime.lock
+          python -m aerospatial_tools.Validation.audit_gate strict-tests --expected-count 1 ToolkitTests.Storage.test_process_memory_budget.ResidentMemoryTests.test_peak_policy_records_released_pages_on_host
+
+      - name: Verify installed Python import identity and source compatibility
+        run: python -m aerospatial_tools.Validation.audit_gate installed-import-identity
+
+      - name: Exercise confirmed checkpoint retirement and encrypted recovery
+        env:
+          PYTHONPATH: .
+        run: |
+          python -m pip install --no-deps --no-build-isolation -e .
+          python -m aerospatial_tools.Validation.audit_gate strict-tests --expected-count 6 ToolkitTests.Storage.test_camera_retirement
+      - name: Verify contained inference termination and real ONNX retry
+        env:
+          PYTHONPATH: .
+        run: python -m aerospatial_tools.Validation.audit_gate strict-tests --expected-count 23 ToolkitTests.Runtime.test_contained_inference_worker ToolkitTests.Integration.test_accelerator_scheduler ToolkitTests.Runtime.test_windows_job_cleanup
+      - name: Exercise passive evidence intake, witness review, and the six device kits
+        env:
+          PYTHONPATH: .
+        run: python -m aerospatial_tools.Validation.audit_gate strict-tests --expected-count 29 ToolkitTests.Devices.test_device_file_identity ToolkitTests.Devices.test_iphone_endurance_trace_set ToolkitTests.Devices.test_nvidia_memory_pressure ToolkitTests.Devices.test_passive_capture_intake ToolkitTests.Devices.test_physical_attestation ToolkitTests.Devices.test_physical_device_kit ToolkitTests.Devices.test_power_loss_restart
+      - name: Verify a disposable workload hits the kernel memory cap
+        if: >-
+          matrix.runner == 'ubuntu-latest' &&
+          github.repository == 'hwspen7/AeroSpatial' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          github.event.pull_request.head.ref == 'refactor/organized-source-layout'
+        timeout-minutes: 3
+        env:
+          PYTHONPATH: .
+        run: python -m aerospatial_tools.cgroup_pressure --hosted-ci
+      - name: Qualify shared process-tree memory authority
+        if: >-
+          matrix.runner != 'ubuntu-latest' ||
+          (github.repository == 'hwspen7/AeroSpatial' &&
+           github.event.pull_request.head.repo.full_name == github.repository &&
+           github.event.pull_request.head.ref == 'refactor/organized-source-layout')
+        timeout-minutes: 3
+        env:
+          PYTHONPATH: .
+          OPENBLAS_NUM_THREADS: 1
+          OMP_NUM_THREADS: 1
+        run: python -m aerospatial_tools.Validation.audit_gate multi-process-quotas
+      - name: Compile the native Apple thermal evidence sampler
+        if: matrix.runner == 'macos-latest'
+        run: swiftc aerospatial_tools/Devices/apple-thermal-sampler.swift -o "${RUNNER_TEMP}/aerospatial-apple-thermal-sampler"

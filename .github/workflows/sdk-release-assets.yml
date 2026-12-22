@@ -1,0 +1,418 @@
+name: SDK release assets
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/sdk-release-assets.yml'
+      - 'Kernel/**'
+      - 'Examples/Consumer/**'
+      - 'Examples/SDKLanguage/**'
+      - 'ToolkitTests/Distribution/**'
+      - 'Scripts/Validation/sdk-*'
+      - 'Scripts/qualify-sdk-*.py'
+      - 'Scripts/Distribution/**'
+      - 'Scripts/Validation/qualify-sdk-release.py'
+      - 'Scripts/Distribution/sdk-install.py'
+      - 'Scripts/Distribution/qualify-sdk-lifecycle.py'
+      - 'Scripts/stage-sdk-candidate.py'
+      - 'aerospatial_tools/**'
+  workflow_dispatch:
+    inputs:
+      sign_bundles:
+        description: 'Attest exact candidate packages without creating any release or tag'
+        required: false
+        type: boolean
+        default: false
+      candidate_revision:
+        description: 'Exact candidate commit from the signed release package receipt'
+        required: false
+        type: string
+      old_tag:
+        description: Published legacy SDK tag (leave empty for packaging)
+        required: false
+        type: string
+      old_manifest_sha_linux:
+        required: false
+        type: string
+      old_manifest_sha_windows:
+        required: false
+        type: string
+      old_manifest_sha_macos:
+        required: false
+        type: string
+      new_tag:
+        description: Published current SDK tag (leave empty for packaging)
+        required: false
+        type: string
+      new_manifest_sha_linux:
+        required: false
+        type: string
+      new_manifest_sha_windows:
+        required: false
+        type: string
+      new_manifest_sha_macos:
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  release-matrix:
+    name: SDK release assets on ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            old_digest: old_manifest_sha_linux
+            new_digest: new_manifest_sha_linux
+          - runner: windows-latest
+            old_digest: old_manifest_sha_windows
+            new_digest: new_manifest_sha_windows
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    env:
+      BASELINE_REVISION: a0929f934da5e2a516437254f87556d68eeb62e2
+      CANDIDATE_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+      RELEASE_REPO: ${{ github.repository }}
+      PUBLIC_CANDIDATE_REVISION: ${{ inputs.candidate_revision }}
+      OLD_TAG: ${{ inputs.old_tag }}
+      NEW_TAG: ${{ inputs.new_tag }}
+      OLD_PIN: ${{ inputs[matrix.old_digest] }}
+      NEW_PIN: ${{ inputs[matrix.new_digest] }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ env.CANDIDATE_REVISION }}
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ env.BASELINE_REVISION }}
+          path: legacy-source
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - name: Exercise release tools on each packaging runner
+        run: python -m aerospatial_tools.Validation.audit_gate documented-python-support
+      - name: Exercise the Ubuntu baseline system interpreter
+        if: runner.os == 'Linux'
+        run: |
+          /usr/bin/python3 --version
+          /usr/bin/python3 -m aerospatial_tools.Validation.audit_gate documented-python-support
+      - name: Build SDK assets and test the exact release bundles
+        env:
+          GH_TOKEN: ${{ github.event_name == 'workflow_dispatch' && (inputs.old_tag || inputs.new_tag) && github.token || '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            scratch="$(cygpath -m "$RUNNER_TEMP")"
+          else
+            scratch="$RUNNER_TEMP"
+          fi
+          # Portable linker arguments: no nounset-sensitive empty Bash array.
+          set --
+          if [ "$RUNNER_OS" = Linux ]; then
+            export CC=gcc-11 CXX=g++-11
+            set -- "-DCMAKE_SHARED_LINKER_FLAGS=-static-libstdc++ -Wl,--exclude-libs,libstdc++.a"
+          fi
+          # End portable linker arguments.
+          if [ "$RUNNER_OS" = macOS ]; then
+            export MACOSX_DEPLOYMENT_TARGET=27.0
+            set -- "$@" "-DCMAKE_OSX_DEPLOYMENT_TARGET=27.0"
+          fi
+          if [ "$RUNNER_OS" = Linux ]; then
+            "$CC" --version
+            getconf GNU_LIBC_VERSION
+          fi
+          test "$(git -C legacy-source rev-parse HEAD)" = "$BASELINE_REVISION"
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_REVISION"
+          if [[ -n "${OLD_TAG}${NEW_TAG}${OLD_PIN}${NEW_PIN}" ]]; then
+            test "$PUBLIC_CANDIDATE_REVISION" = "$CANDIDATE_REVISION"
+          fi
+          out="$scratch/sdk-release-output"
+          mkdir "$out"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            target=windows-x86_64
+          elif [[ "$RUNNER_OS" == macOS ]]; then
+            target=darwin-arm64
+          else
+            target=linux-x86_64
+          fi
+          for role in old new; do
+            source=Kernel
+            surface=current
+            if [[ "$role" == old ]]; then source=legacy-source/Kernel; surface=legacy; fi
+            cmake -S "$source" -B "$scratch/build-$role" -DCMAKE_BUILD_TYPE=Release \
+              "-DCMAKE_PROJECT_INCLUDE=$PWD/Scripts/Distribution/sdk-native-policy.cmake" \
+              "-DAEROSPATIAL_RELEASE_EXPORT_LIST=$PWD/Scripts/Distribution/sdk-public-$surface.symbols" \
+              -DBUILD_TESTING=OFF -DAEROSPATIAL_SHARED_SDK=ON -DCMAKE_INSTALL_PREFIX="$scratch/sdk-$role" "$@"
+            cmake --build "$scratch/build-$role" --config Release --target aerospatial_native aerospatial_sdk --parallel 4
+            cmake --install "$scratch/build-$role" --config Release
+            if [[ "$RUNNER_OS" == macOS ]]; then
+              xcrun vtool -show-build "$scratch/sdk-$role/lib/libaerospatial_sdk.dylib"
+            fi
+            notices="$scratch/sdk-$role/share/licenses/aerospatial"
+            install -d "$notices"
+            # Canonical Git bytes avoid checkout-specific newline conversions.
+            git -C "$(dirname "$source")" cat-file blob HEAD:LICENSE > "$notices/LICENSE"
+            if [[ "$RUNNER_OS" == Linux ]]; then
+              install -m 0644 GCC_RUNTIME_EXCEPTION.txt GCC_RUNTIME_GPL.txt "$notices/"
+              install -m 0644 /usr/share/doc/libstdc++-11-dev/copyright "$notices/TOOLCHAIN_COPYRIGHT.txt"
+            fi
+            python Scripts/Distribution/check-software-and-data-manifest.py \
+              --inspect-install "$target" "$scratch/sdk-$role" "$scratch/build-$role" \
+              --license-source "$(dirname "$source")" > "$out/software-origins-$role.json"
+          done
+          client="$scratch/legacy-consumer"
+          cmake -S Examples/Consumer -B "$client" -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$scratch/sdk-old" -DAEROSPATIAL_LEGACY_INCLUDE="$scratch/sdk-old/include"
+          cmake --build "$client" --config Release --target legacy_sdk_runtime
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            cmake -S Examples/WindowsLoader -B "$scratch/standalone-loader" -DCMAKE_BUILD_TYPE=Release \
+                  "-DAEROSPATIAL_INSTALLED_INCLUDE=$scratch/sdk-old/include"
+            cmake --build "$scratch/standalone-loader" --config Release --target sdk_windows_loader
+            cp "$scratch/standalone-loader/probe-bin/sdk_windows_loader.exe" "$out/"
+            # This leg executes the genuine Windows loader, but the hosted
+            # developer image is not accepted as clean-host evidence.
+            for role in old new; do
+              minor=6; if [[ "$role" == old ]]; then minor=4; fi
+              library="$scratch/sdk-$role/bin/aerospatial_sdk.dll"
+              pin="$(sha256sum "$library" | cut -d' ' -f1)"
+              "$out/sdk_windows_loader.exe" "$(cygpath -w "$library")" "$pin" "$minor" --hosted |
+                tee "$out/windows-$role-loader.json"
+            done
+          fi
+          if [[ -n "${OLD_TAG}${NEW_TAG}${OLD_PIN}${NEW_PIN}" ]]; then
+            python Scripts/Validation/qualify-sdk-release.py published "$RELEASE_REPO" "$client/legacy-bin" --require-prerelease \
+              --old "$OLD_TAG" "$BASELINE_REVISION" "$OLD_PIN" 4 \
+              --new "$NEW_TAG" "$CANDIDATE_REVISION" "$NEW_PIN" 6 | tee "$out/published-matrix.json"
+          else
+            old_tag=native-sdk-1.4.0
+            new_tag="native-sdk-1.6.0"
+            python Scripts/Validation/qualify-sdk-release.py bundle "$scratch/sdk-old" "$out/old" "$old_tag" "$BASELINE_REVISION" 4 | tee "$out/old-input.json"
+            python Scripts/Validation/qualify-sdk-release.py bundle "$scratch/sdk-new" "$out/new" "$new_tag" "$CANDIDATE_REVISION" 6 | tee "$out/new-input.json"
+            old_pin="$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["manifest_sha256"])' "$out/old-input.json")"
+            new_pin="$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["manifest_sha256"])' "$out/new-input.json")"
+            if [[ "$RUNNER_OS" == macOS ]]; then
+              python -m aerospatial_tools.Validation.audit_gate minimum-macos-loader "$out/old" "$out/new" "$client/legacy-bin" \
+                --old "$old_tag" "$BASELINE_REVISION" "$old_pin" 4 \
+                --new "$new_tag" "$CANDIDATE_REVISION" "$new_pin" 6 | tee "$out/macos-minimum-host.json"
+              python -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1], encoding="utf-8"))["native"]))' \
+                "$out/macos-minimum-host.json" > "$out/local-matrix.json"
+            else
+              python -m aerospatial_tools.Validation.audit_gate sdk-export-allowlist "$out/old" "$out/new" "$client/legacy-bin" \
+                --old "$old_tag" "$BASELINE_REVISION" "$old_pin" 4 \
+                --new "$new_tag" "$CANDIDATE_REVISION" "$new_pin" 6 | tee "$out/local-matrix.json"
+            fi
+            if [[ "$RUNNER_OS" != Windows ]]; then
+              mkdir "$scratch/sdk-lifecycle-real"
+              ln -s "$scratch/sdk-lifecycle-real" "$scratch/sdk-lifecycle-alias"
+              export TMPDIR="$scratch/sdk-lifecycle-alias"
+            fi
+            python -m aerospatial_tools.Validation.audit_gate clean-install-upgrade-rollback "$out/old" "$out/new" "$client/legacy-bin" \
+              --old "$old_tag" "$BASELINE_REVISION" "$old_pin" 4 \
+              --new "$new_tag" "$CANDIDATE_REVISION" "$new_pin" 6 | tee "$out/installation-lifecycle.json"
+          fi
+      - name: Upload verified inputs or public download evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: sdk-release-evidence-${{ matrix.runner }}-${{ env.CANDIDATE_REVISION }}
+          path: ${{ runner.temp }}/sdk-release-output
+          if-no-files-found: error
+          retention-days: 14
+
+  visual-sdk:
+    name: Qualify the isolated Linux visual SDK package
+    if: ${{ inputs.old_tag == '' && inputs.new_tag == '' }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    env:
+      CANDIDATE_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ env.CANDIDATE_REVISION }}
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - name: Build and validate the exact unsigned visual archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_REVISION"
+          output="$RUNNER_TEMP/aerospatial-visual-sdk"
+          mkdir "$output"
+          python Scripts/Distribution/build-visual-sdk.py "$output/aerospatial-visual-sdk.tar.gz"
+          if unshare --user --map-root-user --net true; then
+            set --
+          else
+            set -- --sudo-isolation
+          fi
+          python Scripts/Distribution/qualify-visual-sdk.py "$output/aerospatial-visual-sdk.tar.gz" \
+            --expected-revision "$CANDIDATE_REVISION" "$@" | tee "$output/visual-sdk-receipt.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: visual-sdk-linux-${{ env.CANDIDATE_REVISION }}
+          path: ${{ runner.temp }}/aerospatial-visual-sdk
+          if-no-files-found: error
+          retention-days: 14
+
+  support-contract:
+    name: Verify packaged architecture support (Linux and Windows)
+    if: ${{ inputs.old_tag == '' && inputs.new_tag == '' }}
+    needs: release-matrix
+    runs-on: ubuntu-22.04
+    timeout-minutes: 8
+    env:
+      BASELINE_REVISION: a0929f934da5e2a516437254f87556d68eeb62e2
+      CANDIDATE_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ env.CANDIDATE_REVISION }}
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: sdk-release-evidence-*
+          path: evidence
+      - name: Match runtime logs, native architecture, and exact archives
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m aerospatial_tools.Validation.audit_gate supported-targets evidence \
+            --legacy-revision "$BASELINE_REVISION" --current-revision "$CANDIDATE_REVISION" --ci-active-targets \
+            | tee target-support-receipt.json
+          python -m aerospatial_tools.Validation.audit_gate software-and-data-manifest --evidence evidence \
+            --legacy-revision "$BASELINE_REVISION" --current-revision "$CANDIDATE_REVISION" --ci-active-targets \
+            | tee software-and-data-receipt.json
+          python -m aerospatial_tools.Validation.audit_gate distributed-language-matrix evidence \
+            --legacy-revision "$BASELINE_REVISION" --current-revision "$CANDIDATE_REVISION" --ci-active-targets \
+            | tee local-language-matrix-receipt.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: sdk-target-support-${{ env.CANDIDATE_REVISION }}
+          path: |
+            target-support-receipt.json
+            software-and-data-receipt.json
+            local-language-matrix-receipt.json
+          if-no-files-found: error
+
+  sign-evidence:
+    name: Sign verified SDK packages
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.sign_bundles && github.repository == 'hwspen7/AeroSpatial' && github.ref == 'refs/heads/refactor/organized-source-layout' }}
+    needs: support-contract
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    env:
+      BASELINE_REVISION: a0929f934da5e2a516437254f87556d68eeb62e2
+      CANDIDATE_REVISION: ${{ github.sha }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ env.CANDIDATE_REVISION }}
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: sdk-release-evidence-*
+          path: evidence
+      - name: Check subjects and platform evidence before signing
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_REVISION"
+          python -m aerospatial_tools.Validation.audit_gate supported-targets evidence \
+            --legacy-revision "$BASELINE_REVISION" --current-revision "$CANDIDATE_REVISION"
+      - name: Issue GitHub provenance attestation
+        id: attestation
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-path: |
+            evidence/*/old/sdk-*.tar.gz
+            evidence/*/old/sdk-*.json
+            evidence/*/new/sdk-*.tar.gz
+            evidence/*/new/sdk-*.json
+      - name: Verify signature trust and rejection cases
+        env:
+          BUNDLE: ${{ steps.attestation.outputs.bundle-path }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p signed/{old,new}
+          for role in old new; do
+            for archive in evidence/*/"$role"/sdk-*.tar.gz; do
+              basename="$(basename "$archive" .tar.gz)"
+              cp "$BUNDLE" "signed/$role/$basename.sigstore.json"
+            done
+          done
+          gh attestation trusted-root > "$RUNNER_TEMP/trusted-root.jsonl"
+          python -m aerospatial_tools.Validation.audit_gate signed-release evidence signed \
+            --legacy-revision "$BASELINE_REVISION" --current-revision "$CANDIDATE_REVISION" \
+            --trusted-root "$RUNNER_TEMP/trusted-root.jsonl" | tee signed/signature-verification.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: sdk-signed-release-evidence-${{ env.CANDIDATE_REVISION }}
+          path: signed
+          if-no-files-found: error
+
+  clean-windows-servercore:
+    name: SDK loader on clean Windows Server Core
+    needs: release-matrix
+    if: ${{ !inputs.old_tag && !inputs.new_tag }}
+    runs-on: windows-2025
+    timeout-minutes: 25
+    env:
+      BASELINE_REVISION: a0929f934da5e2a516437254f87556d68eeb62e2
+      CANDIDATE_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ env.CANDIDATE_REVISION }}
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: sdk-release-evidence-windows-latest-${{ env.CANDIDATE_REVISION }}
+          path: ${{ runner.temp }}/pinned-sdk-input
+      - name: Require the runner's native Windows container service
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $service = Get-Service -Name docker
+          if ($service.Status -eq 'Stopped') {
+              Start-Service -InputObject $service
+          }
+          $service.WaitForStatus([System.ServiceProcess.ServiceControllerStatus]::Running, [TimeSpan]::FromSeconds(30))
+          $engine = & docker info --format '{{.OSType}}'
+          if ($LASTEXITCODE -ne 0 -or "$engine".Trim() -cne 'windows') {
+              throw 'Native Windows Docker service did not provide a Windows engine'
+          }
+      - name: Load the exact two SDK DLLs without developer tools or network
+        shell: pwsh
+        run: |
+          python -m aerospatial_tools.Validation.audit_gate clean-windows-loader `
+            "$env:RUNNER_TEMP/pinned-sdk-input" `
+            --current-revision "$env:CANDIDATE_REVISION" --legacy-revision "$env:BASELINE_REVISION" `
+            --output "$env:RUNNER_TEMP/windows-servercore-evidence.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: sdk-windows-servercore-evidence-${{ env.CANDIDATE_REVISION }}
+          path: ${{ runner.temp }}/windows-servercore-evidence.json
+          if-no-files-found: error
+          retention-days: 14

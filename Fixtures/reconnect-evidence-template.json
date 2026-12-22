@@ -1,0 +1,63 @@
+{
+  "device_model": null,
+  "ios_version": null,
+  "dji_sdk_version": null,
+  "aircraft_firmware": null,
+  "encoded_callbacks": null,
+  "complete_access_units": null,
+  "decoded_pixel_buffers": null,
+  "queue_p95_ms": null,
+  "decode_p95_ms": null,
+  "decode_p99_ms": null,
+  "peak_rss_mb": null,
+  "evidence_log_sha256": null,
+  "operator_review": null,
+  "physical_device": false,
+  "synthetic": true,
+  "reconnect_schema": "aerospatial.video-reconnect/1",
+  "propellers_removed": false,
+  "manual_controller_ready": false,
+  "sdk_linked": false,
+  "sdk_registered": false,
+  "verified_mavic_air_2": false,
+  "manual_stop_observed": false,
+  "disconnect_stopped_video": false,
+  "reconnect_trials": [
+    {
+      "link_lost_ns": null,
+      "cleared_ns": null,
+      "link_restored_ns": null,
+      "keyframe_ns": null,
+      "fresh_video_ns": null,
+      "fresh_telemetry_ns": null,
+      "stale_video_published": null,
+      "stale_telemetry_published": null,
+      "video_from_new_keyframe": false,
+      "telemetry_from_new_observation": false
+    },
+    {
+      "link_lost_ns": null,
+      "cleared_ns": null,
+      "link_restored_ns": null,
+      "keyframe_ns": null,
+      "fresh_video_ns": null,
+      "fresh_telemetry_ns": null,
+      "stale_video_published": null,
+      "stale_telemetry_published": null,
+      "video_from_new_keyframe": false,
+      "telemetry_from_new_observation": false
+    },
+    {
+      "link_lost_ns": null,
+      "cleared_ns": null,
+      "link_restored_ns": null,
+      "keyframe_ns": null,
+      "fresh_video_ns": null,
+      "fresh_telemetry_ns": null,
+      "stale_video_published": null,
+      "stale_telemetry_published": null,
+      "video_from_new_keyframe": false,
+      "telemetry_from_new_observation": false
+    }
+  ]
+}

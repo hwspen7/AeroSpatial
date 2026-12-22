@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.16)
+project(NativeRegressionHarness LANGUAGES CXX)
+if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR NOT IS_ABSOLUTE "${AEROSPATIAL_KERNEL}")
+    message(FATAL_ERROR "The fixed-resource card requires Linux and an absolute native source directory")
+endif()
+add_subdirectory("${AEROSPATIAL_KERNEL}" native EXCLUDE_FROM_ALL)
+add_executable(aerospatial-regression-harness native_regression.cpp)
+target_link_libraries(aerospatial-regression-harness PRIVATE aerospatial_native)
