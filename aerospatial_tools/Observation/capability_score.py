@@ -34,7 +34,8 @@ MUTATIONS = {
         "ToolkitTests.EngineHost.test_visual_sdk.VisualSDKTests.test_stale_admission_is_distinct_and_keeps_last_pose"),
 
     "platform-fused-as-raw": (
-        "Governance.platform_claims", "if table != expected:", "if False:",
+        "Governance.platform_claims",
+        "or table != [list(row) for row in _ROWS]):", "or False):",
         "ToolkitTests.Governance.test_platform_claims.PlatformClaimsTests.test_a_fused_gps_value_cannot_be_claimed_as_raw_gnss"),
 
     "telemetry-innovation": ("consumer_fusion", "INNOVATION_SIGMA = 3",
@@ -217,6 +218,11 @@ def rejects_mutant(status, result):
             and all(result.get(k) == 0 for k in ("errors", "skipped", "expected_failures")))
 
 
+def mutation_source(root, module):
+    package, dot, filename = module.partition(".")
+    return root/"aerospatial_tools"/(package if dot else "Observation")/((filename if dot else package)+".py")
+
+
 def mutate(root, name):
     module, original, changed, test = MUTATIONS[name]
     test_name = test if test.startswith("ToolkitTests.") else SUITE+test
@@ -236,8 +242,7 @@ def mutate(root, name):
             destination = clone / relative
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(root / relative, destination)
-        package, dot, filename = module.partition(".")
-        file = clone/"aerospatial_tools"/(package if dot else "Observation")/((filename if dot else package)+".py")
+        file = mutation_source(clone, module)
         source = file.read_text(encoding="utf-8")
         if source.count(original) != 1:
             return {**evidence, "error": "fault no longer selects exactly one statement"}

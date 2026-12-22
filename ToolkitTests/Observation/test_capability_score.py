@@ -62,3 +62,25 @@ class CapabilityScoreTests(unittest.TestCase):
         self.assertFalse(rejects_mutant(1, {**result, "errors":1, "failures":0}))
         self.assertFalse(rejects_mutant(0, result))
         self.assertFalse(rejects_mutant(1, {**result, "skipped":1}))
+
+    def test_registered_faults_target_unique_current_source_and_compile(self):
+        from aerospatial_tools.Observation.capability_score import MUTATIONS, mutation_source
+
+        root = Path(__file__).resolve().parents[2]
+        for name, (module, original, changed, _) in MUTATIONS.items():
+            with self.subTest(mutation=name):
+                file = mutation_source(root, module)
+                source = file.read_text(encoding="utf-8")
+                self.assertEqual(source.count(original), 1)
+                self.assertNotEqual(original, changed)
+                compile(source.replace(original, changed), str(file), "exec")
+
+    def test_fused_provenance_mutation_rejects_the_false_raw_gnss_claim(self):
+        from aerospatial_tools.Observation.capability_score import mutate
+
+        root = Path(__file__).resolve().parents[2]
+        evidence = mutate(root, "platform-fused-as-raw")
+        self.assertTrue(evidence["baseline_passed"], evidence)
+        self.assertTrue(evidence["mutant_red"], evidence)
+        self.assertGreaterEqual(evidence["failures"], 1)
+        self.assertIsNone(evidence["error"], evidence)
