@@ -25,6 +25,7 @@ class GraphSolution:
     root_mean_square_normalized_residual: float
     iterations: int
     success: bool
+    translation_bias_mps: tuple[float, float, float] | None = None
 
 
 class PoseGraph:
@@ -57,7 +58,8 @@ class PoseGraph:
             raise ValueError('invalid edge transform')
         self.edges.append(edge)
 
-    def optimize(self, *, maximum_iterations=75, huber_scale=2.5) -> GraphSolution:
+    def optimize(self, *, maximum_iterations=75, huber_scale=2.5,
+                 odometry_seconds=None, bias_seed=None) -> GraphSolution:
         import numpy as np
         from scipy.optimize import least_squares
         from scipy.spatial.transform import Rotation as R
@@ -80,12 +82,29 @@ class PoseGraph:
         position_sigma = np.asarray([e.translation_std_m for e in self.edges])
         rotation_sigma = np.asarray([e.rotation_std_radians for e in self.edges])
 
+        node_variables = 6 * (len(names) - 1)
+        use_bias = odometry_seconds is not None
+        if use_bias:
+            seconds = np.asarray(odometry_seconds, dtype=float)
+            bias_seed = np.asarray(bias_seed, dtype=float)
+            if (seconds.shape != (len(self.edges),) or not np.isfinite(seconds).all()
+                    or np.any(seconds < 0.) or not np.any(seconds > 0.) or np.all(seconds > 0.)
+                    or bias_seed.shape != (3,) or not np.isfinite(bias_seed).all()):
+                raise ValueError('invalid anchored translation drift support')
+        elif bias_seed is not None:
+            raise ValueError('translation drift seed requires measured intervals')
+
         def residual(flat):
-            all_poses = np.concatenate([estimate[:1], flat.reshape(-1, 6)], axis=0)
+            all_poses = np.concatenate([estimate[:1], flat[:node_variables].reshape(-1, 6)], axis=0)
             points = all_poses[:, :3]
             rotations = R.from_rotvec(all_poses[:, 3:])
             inverse = rotations[first].inv()
-            xyz = (inverse.apply(points[second] - points[first]) - offsets) / position_sigma[:, None]
+            spatial_delta = points[second] - points[first]
+            if use_bias:
+                # Receipt-duration odometry predicts a biased translation; the
+                # original rotation and independently measured loops are intact.
+                spatial_delta += seconds[:, None] * flat[node_variables:]
+            xyz = (inverse.apply(spatial_delta) - offsets) / position_sigma[:, None]
             rotation = (angles * inverse * rotations[second]).as_rotvec() / rotation_sigma[:, None]
             return np.column_stack((xyz, rotation)).ravel()
 
@@ -97,16 +116,20 @@ class PoseGraph:
         sparsity = None
         trust_options = {}
         original = estimate[1:].ravel()
+        if use_bias:
+            original = np.r_[original, np.zeros(3)]
         start = original
         if len(names) > 12:
             from scipy.sparse import coo_matrix, lil_matrix
             from scipy.sparse.linalg import lsmr
 
-            sparsity = lil_matrix((6*len(self.edges), 6*(len(names)-1)), dtype=int)
+            sparsity = lil_matrix((6*len(self.edges), len(original)), dtype=int)
             for i, (a, b) in enumerate(zip(first, second)):
                 for j in (a, b):
                     if j:
                         sparsity[6*i:6*i+6, 6*(j-1):6*j] = 1
+                if use_bias and seconds[i] > 0.:
+                    sparsity[6*i:6*i+3, node_variables:] = 1
             sparsity = sparsity.tocsr()
             # In world coordinates, fixed rotations reduce translation to one
             # weighted graph incidence matrix shared by all three coordinates.
@@ -117,6 +140,8 @@ class PoseGraph:
                 (np.r_[rows[left], rows[right]], np.r_[first[left]-1, second[right]-1])),
                 shape=(len(rows), len(names)-1)).tocsr()
             world_delta = R.from_rotvec(estimate[first, 3:]).apply(offsets)
+            if use_bias:
+                world_delta -= seconds[:, None] * bias_seed
             world_delta[~left] += estimate[0, :3]
             world_delta[~right] -= estimate[0, :3]
             target = world_delta / position_sigma[:, None]
@@ -125,19 +150,25 @@ class PoseGraph:
                 warm[:, col] = lsmr(matrix, target[:, col])[0]
 
             warm = warm.ravel()
+            if use_bias:
+                warm = np.r_[warm, bias_seed]
             if np.isfinite(warm).all() and robust_cost(warm) < robust_cost(start):
                 start = warm
             # Avoid terminating the inner solve before the nonlinear
             # convergence checks near a weakly observable trajectory.
             eps = np.finfo(float).eps
-            trust_options = dict(atol=eps, btol=eps)
+            # The anchored route incidence system can remain ill-conditioned
+            # past LSMR's default dimension-sized inner iteration budget.
+            # Retain the caller's outer solve limit and convergence checks.
+            trust_options = dict(atol=eps, btol=eps, maxiter=5*len(original))
         opt = least_squares(residual, start, loss='huber', f_scale=huber_scale,
                             max_nfev=maximum_iterations, jac_sparsity=sparsity,
                             x_scale='jac', tr_options=trust_options)
-        x = np.concatenate([estimate[:1], opt.x.reshape(-1, 6)], axis=0)
+        x = np.concatenate([estimate[:1], opt.x[:node_variables].reshape(-1, 6)], axis=0)
         final = {name: (tuple(p[:3]), tuple(p[3:])) for name, p in zip(names, x)}
         rms = float(np.sqrt(np.mean(residual(opt.x)**2)))
         before, after = robust_cost(original), robust_cost(opt.x)
         return GraphSolution(final, rms, int(opt.nfev),
                              bool(opt.success and math.isfinite(rms)
-                                  and math.isfinite(before) and math.isfinite(after) and after <= before))
+                                  and math.isfinite(before) and math.isfinite(after) and after <= before),
+                             tuple(map(float, opt.x[node_variables:])) if use_bias else None)
