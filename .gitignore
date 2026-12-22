@@ -19,7 +19,7 @@ Pods/
 .env.*
 Secrets.local.*
 *.jsonl
-!Docs/sample-session.jsonl
+!sample-session.jsonl
 
 # C++ / Python build output and local spatial memory
 build-native/
