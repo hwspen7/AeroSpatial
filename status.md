@@ -2343,7 +2343,7 @@ generic Foundation runner, fixture, deadline and predicates remain unchanged.
 Visual pipeline numeric budgets were committed at `9aaab2c` before
 implementation `1287cc5`. The inherited map-keyframe cadence was recorded
 at `a387078` before implementation `5c1cc59`. The [assertion and threshold
-review](Docs/Capability/ASSERTION_REVIEW.md) records historical ancestry,
+review](Docs/Reports/ASSERTION_REVIEW.md) records historical ancestry,
 actual negative conditions, and unchanged external and physical rows.
 The original EuRoC Easy frontier still lacks independent measurements for
 its last 17 original exposures; the separate published Medium archive

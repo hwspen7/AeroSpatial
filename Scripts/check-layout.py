@@ -94,7 +94,7 @@ def check() -> list[str]:
     test_names = [Path(path).stem for path in native_tests]
     if not native_tests or len(test_names) != len(set(test_names)):
         issues.append("No native tests or duplicate native test target names")
-    if "NativeTests/Common/test_common.h" not in files:
+    if "NativeTests/test_common.h" not in files:
         issues.append("Native test assertions header is missing")
 
     declared_tools = set(re.findall(

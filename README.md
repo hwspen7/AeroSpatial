@@ -2,7 +2,7 @@
 
 **An embeddable civilian spatial sensing and mapping engine.**
 
-[Build the engine and run the demo](Docs/Development/ENGINE.md) · [Engine acceptance register](Docs/Validation/ENGINE_GAPS.md) · [Studio](Studio/index.html) · [Platform capability boundary](Docs/Platform/PLATFORM_BOUNDARY.md)
+[Build the engine and run the demo](Docs/Development/ENGINE.md) · [Engine acceptance register](Docs/Validation/ENGINE_GAPS.md) · [Studio](Studio/index.html) · [Platform capability boundary](Docs/Architecture/PLATFORM_BOUNDARY.md)
 
 
 ![Swift](https://img.shields.io/badge/Swift-6%20%2F%205.9%2B-F05138?logo=swift&logoColor=white)
@@ -24,10 +24,10 @@ calibrated sensors; the portable core does not depend on DJI.
 The C++ runtime provides the native bus, synchronization, and numerical
 primitives behind a C interface. Swift provides portable sensor contracts and host APIs. The Python toolkit provides visual reconstruction and
 replay, diagnostics, and mapping services. The
-[Linux visual SDK companion](Docs/VisualSDK/README.md) exposes online poses
+[Linux visual SDK companion](Docs/Development/VISUAL_SDK.md) exposes online poses
 and maps to C applications without a system Python installation. The separate
 worker bundles its runtime; the native SDK interface stays compatible. The
-[platform capability boundary](Docs/Platform/PLATFORM_BOUNDARY.md) lists
+[platform capability boundary](Docs/Architecture/PLATFORM_BOUNDARY.md) lists
 what each input can establish and what requires independent evidence.
 
 > Compiled integrations, simulation, and replay are software evidence.

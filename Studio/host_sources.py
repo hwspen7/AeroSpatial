@@ -10,10 +10,10 @@ import time
 
 if __package__:
     from .diagnostic_history import DiagnosticHistory
-    from .Sources.host_frontier import FrontierFile
+    from .host_frontier import FrontierFile
 else:
     from diagnostic_history import DiagnosticHistory
-    from Sources.host_frontier import FrontierFile
+    from host_frontier import FrontierFile
 
 SCHEMA = "aerospatial.host-diagnostics/1"
 COUNTERS = ("decoded_frames", "callback_failures", "thermal_level")

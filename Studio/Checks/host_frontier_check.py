@@ -100,7 +100,7 @@ class HostFrontiers(unittest.TestCase):
         self.assertEqual(self.get(), "current")
         publish(self.snapshot, 4, self.now + 10)
         for error in (OSError(errno.ENOSPC, "exhausted"), PermissionError(errno.EACCES, "denied")):
-            with patch("Studio.Sources.host_frontier.os.replace", side_effect=error):
+            with patch("Studio.host_frontier.os.replace", side_effect=error):
                 self.assertEqual(self.get(), "unavailable")
             self.assertEqual(list(self.base.glob(".host-frontier-*")), [])
         publish(self.snapshot, 3, self.now)
@@ -110,7 +110,7 @@ class HostFrontiers(unittest.TestCase):
 
     def test_lock_timeout_keeps_frontier_and_legacy_peer_available(self):
         from unittest.mock import patch
-        from Studio.Sources.host_frontier import FrontierFile
+        from Studio.host_frontier import FrontierFile
 
         publish(self.snapshot, 3, self.now)
         self.assertEqual(self.get(), "current")
@@ -118,7 +118,7 @@ class HostFrontiers(unittest.TestCase):
         legacy = self.base / "legacy.json"
         publish(legacy, 1, self.now)
         hosts = HostSources([("rig", self.snapshot), ("peer", legacy)], frontier_paths=[("rig", self.state)])
-        with FrontierFile(self.state, "rig", self.snapshot).locked(), patch("Studio.Sources.host_frontier.LOCK_TIMEOUT", 0):
+        with FrontierFile(self.state, "rig", self.snapshot).locked(), patch("Studio.host_frontier.LOCK_TIMEOUT", 0):
             self.assertEqual(hosts.get("rig", 30)[0]["state"], "unavailable")
             self.assertEqual(hosts.get("peer", 30)[0]["state"], "current")
         self.assertEqual(hosts.get("rig", 30)[0]["state"], "current")

@@ -23,7 +23,7 @@ ENTRY = ("-m", "aerospatial_tools.Validation.audit_gate")
 SUITE = "ToolkitTests.Observation.test_consumer_observations.ConsumerObservationTests."
 MUTATION_FILES = {
     "platform-fused-as-raw": (
-        "Docs/Platform/PLATFORM_BOUNDARY.md", "README.md",
+        "Docs/Architecture/PLATFORM_BOUNDARY.md", "README.md",
         "Observation/Video/VideoPacketPublisher.swift",
     ),
 }

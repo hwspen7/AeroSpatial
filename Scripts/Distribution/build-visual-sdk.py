@@ -111,8 +111,8 @@ def main():
         docs = release / "share/aerospatial"
         docs.mkdir(parents=True)
         shutil.copy(ROOT / "LICENSE", docs / "LICENSE")
-        shutil.copy(ROOT / "Docs/VisualSDK/README.md", docs / "VISUAL_SDK.md")
-        shutil.copy(ROOT / "Examples/VisualSDK/host.c", docs)
+        shutil.copy(ROOT / "Docs/Development/VISUAL_SDK.md", docs / "VISUAL_SDK.md")
+        shutil.copy(ROOT / "Examples/SDKLanguage/visual_sdk_host.c", docs / "host.c")
         shutil.copy(lock, docs)
         (docs / "worker-inputs.json").write_text(json.dumps(dict(
             python=pin, wheels=wheel_pins,

@@ -50,7 +50,7 @@ if(BUILD_TESTING)
         endif()
         add_executable(test_${name} "${source}")
         target_include_directories(test_${name} PRIVATE
-            "${NATIVE_TEST_ROOT}/Common" "${NATIVE_TEST_ROOT}")
+            "${NATIVE_TEST_ROOT}")
         target_link_libraries(test_${name} PRIVATE aerospatial_native)
         if(name STREQUAL "h264_real")
             target_compile_definitions(test_${name} PRIVATE
@@ -133,7 +133,7 @@ if(AEROSPATIAL_SHARED_SDK)
         ARCHIVE DESTINATION lib LIBRARY DESTINATION lib RUNTIME DESTINATION bin)
 endif()
 set(package_dir lib/cmake/AeroSpatial)
-configure_package_config_file(cmake/AeroSpatialConfig.cmake.in
+configure_package_config_file(AeroSpatialConfig.cmake.in
     "${CMAKE_CURRENT_BINARY_DIR}/AeroSpatialConfig.cmake" INSTALL_DESTINATION "${package_dir}")
 write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/AeroSpatialConfigVersion.cmake"
     VERSION "${PROJECT_VERSION}" COMPATIBILITY SameMajorVersion)

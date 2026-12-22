@@ -10,7 +10,7 @@ import tempfile
 
 def main():
     root = Path.cwd()
-    fixture = (root / "Examples/PortableHost/main.swift").read_text(encoding="utf-8")
+    fixture = (root / "Examples/SDKLanguage/portable_host.swift").read_text(encoding="utf-8")
     with tempfile.TemporaryDirectory(prefix="portable-host-") as directory:
         host = Path(directory)
         (host / "Sources").mkdir()

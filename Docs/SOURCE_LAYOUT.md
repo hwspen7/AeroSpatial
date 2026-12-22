@@ -9,10 +9,12 @@ Files are grouped by responsibility rather than by delivery phase.
 - `Tests/<Area>/`: portable Swift tests. Tests that locate root fixtures must account for their two-level source directory.
 - `Kernel/<Area>/`: native C++ source in `Bus`, `Geometry`, `Estimation`, `Runtime` and `Video`. `Kernel/Tools/` contains benchmarking and probe executables.
 - `Kernel/include/`: the stable public C ABI headers. This folder intentionally retains all 15 public headers so the Swift/C++ integration ABI does not change.
-- `NativeTests/<Area>/`: C++ tests with `Common/` for the shared test header.
+- `NativeTests/<Area>/`: C++ tests with a shared test header at the root of the test tree.
 - `aerospatial_tools/<Area>/`: offline Python implementation, split into functional groups. `aerospatial_tools/__init__.py` extends Python's module search path to these bundled subpackages so existing imports such as `aerospatial_tools.cli`, `aerospatial_tools.frames`, and `aerospatial_tools.evidence_pipeline` still resolve.
 - `ToolkitTests/<Area>/`: recursive Python unittest packages grouped by domain.
 - `Docs/<Area>/`: architecture, development, validation, safety and reports, with related relative links updated.
+- `Compatibility/`: the separate SwiftPM umbrella target that preserves the public `AeroSpatialCore` import.
+- `Commands/`: the replay, scenario and benchmark executable entry points.
 - `Fixtures/`: stable recorded and synthetic test input files.
 - `Scripts/`: cross-platform test scripts and layout verification.
 
@@ -36,7 +38,7 @@ Do not create nested third-level folders. There is no fixed file-count limit per
 | `AeroSpatialCore` | Source-compatible umbrella that re-exports the three products for the existing app and SDK clients. It intentionally includes device and demo symbols. Rebuild existing Swift clients; this is not a Swift binary-ABI promise. |
 
 New hosts should depend on only `.product(name: "AeroSpatialPortableCore", package: "AeroSpatial")`.
-[The independent example](../Examples/PortableHost/main.swift) defines its own
+[The independent example](../Examples/SDKLanguage/portable_host.swift) defines its own
 topic enum and clock IDs. It creates a `TopicBus` with an explicit set of
 `TopicConfiguration` values and selects a queue limit, payload limit and overflow
 policy per topic. Its graph opens with an explicit clock registration list.

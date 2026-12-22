@@ -14,14 +14,14 @@ let package = Package(
         .executable(name: "aerospatial-bench", targets: ["AeroSpatialBench"])
     ],
     targets: [
-        .target(name: "AeroSpatialNative", path: "Kernel", exclude: ["CMakeLists.txt", "Tools", "cmake"], publicHeadersPath: "include", cxxSettings: [.headerSearchPath(".")]),
+        .target(name: "AeroSpatialNative", path: "Kernel", exclude: ["CMakeLists.txt", "Tools", "AeroSpatialConfig.cmake.in"], publicHeadersPath: "include", cxxSettings: [.headerSearchPath(".")]),
         .target(name: "AeroSpatialPortableCore", dependencies: ["AeroSpatialNative"], path: "Core"),
         .target(name: "AeroSpatialObservation", dependencies: ["AeroSpatialPortableCore", "AeroSpatialNative"], path: "Observation"),
         .target(name: "AeroSpatialDemo", dependencies: ["AeroSpatialObservation", "AeroSpatialPortableCore", "AeroSpatialNative"], path: "Demo"),
         .target(name: "AeroSpatialCore", dependencies: ["AeroSpatialPortableCore", "AeroSpatialObservation", "AeroSpatialDemo"], path: "Compatibility"),
-        .executableTarget(name: "AeroSpatialReplay", dependencies: ["AeroSpatialPortableCore"], path: "Replay"),
-        .executableTarget(name: "AeroSpatialScenario", dependencies: ["AeroSpatialPortableCore", "AeroSpatialDemo"], path: "Scenario"),
-        .executableTarget(name: "AeroSpatialBench", dependencies: ["AeroSpatialObservation"], path: "Bench"),
+        .executableTarget(name: "AeroSpatialReplay", dependencies: ["AeroSpatialPortableCore"], path: "Commands", exclude: ["ScenarioCommand.swift", "BenchCommand.swift"], sources: ["ReplayCommand.swift"]),
+        .executableTarget(name: "AeroSpatialScenario", dependencies: ["AeroSpatialPortableCore", "AeroSpatialDemo"], path: "Commands", exclude: ["ReplayCommand.swift", "BenchCommand.swift"], sources: ["ScenarioCommand.swift"]),
+        .executableTarget(name: "AeroSpatialBench", dependencies: ["AeroSpatialObservation"], path: "Commands", exclude: ["ReplayCommand.swift", "ScenarioCommand.swift"], sources: ["BenchCommand.swift"]),
         .testTarget(name: "AeroSpatialCoreTests", dependencies: ["AeroSpatialCore", "AeroSpatialPortableCore", "AeroSpatialObservation", "AeroSpatialDemo"], path: "Tests")
     ],
     cxxLanguageStandard: .cxx17

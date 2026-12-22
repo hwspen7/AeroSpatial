@@ -4,7 +4,7 @@ import ast
 from pathlib import Path
 import re
 
-_DOC = "Docs/Platform/PLATFORM_BOUNDARY.md"
+_DOC = "Docs/Architecture/PLATFORM_BOUNDARY.md"
 _README = "README.md"
 _VIDEO = "Observation/Video/VideoPacketPublisher.swift"
 _RETIRED_APP = ("App", "AppTests", "Podfile", "project.yml")
@@ -110,7 +110,7 @@ def verify(root):
         "orientation, trajectories, and maps", "through the SDK; Studio is for viewing",
         "observes and does not issue aircraft flight-control commands",
         "does not expose raw IMU, raw GNSS, barometer, magnetometer, or verified camera exposure timestamps",
-        "(Docs/Platform/PLATFORM_BOUNDARY.md)",
+        "(Docs/Architecture/PLATFORM_BOUNDARY.md)",
     )) or _FALSE_PROSE.search(readme):
         failures.append("readme-positioning")
 

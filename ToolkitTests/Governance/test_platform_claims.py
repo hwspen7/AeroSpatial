@@ -36,12 +36,12 @@ class PlatformClaimsTests(unittest.TestCase):
         self.assertFalse(report["hardware_attested"])
 
     def test_a_fused_gps_value_cannot_be_claimed_as_raw_gnss(self):
-        self.alter("Docs/Platform/PLATFORM_BOUNDARY.md",
+        self.alter("Docs/Architecture/PLATFORM_BOUNDARY.md",
                    "| Raw GNSS | Not exposed |", "| Raw GNSS | Available |")
         self.refused("platform-matrix")
 
     def test_missing_duplicate_and_unreviewed_matrix_rows_are_rejected(self):
-        path = self.root / "Docs/Platform/PLATFORM_BOUNDARY.md"
+        path = self.root / "Docs/Architecture/PLATFORM_BOUNDARY.md"
         original = path.read_text(encoding="utf-8")
         row = next(line for line in original.splitlines() if line.startswith("| Raw GNSS |"))
         for replacement in ("", row + "\n" + row, row + "\n| Surveyed flight | Verified | None |"):
@@ -60,7 +60,7 @@ class PlatformClaimsTests(unittest.TestCase):
         with path.open("a", encoding="utf-8") as doc:
             doc.write("\nPhysical DJI flight is verified.\n")
         self.refused("readme-positioning")
-        with (self.root / "Docs/Platform/PLATFORM_BOUNDARY.md").open("a", encoding="utf-8") as doc:
+        with (self.root / "Docs/Architecture/PLATFORM_BOUNDARY.md").open("a", encoding="utf-8") as doc:
             doc.write("\nDJI consumer SDK provides verified camera exposure timestamps.\n")
         self.refused("platform-prose")
 
@@ -73,7 +73,7 @@ class PlatformClaimsTests(unittest.TestCase):
                 path.unlink()
 
     def test_host_clock_cannot_be_claimed_as_exposure(self):
-        self.alter("Docs/Platform/PLATFORM_BOUNDARY.md",
+        self.alter("Docs/Architecture/PLATFORM_BOUNDARY.md",
                    "| Callback time | Host monotonic receipt |",
                    "| Callback time | Verified exposure |")
         self.refused("platform-matrix")
