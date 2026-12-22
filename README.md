@@ -44,7 +44,7 @@ Offline analysis of a DJI recording. The coordinate frame is provisional; withhe
 
 ### Temporal alignment
 
-0.90 px P95 reprojection error for the fixed-span validation subset, below its 2 px gate.
+Fixed-span validation achieved a 95th-percentile reprojection error of 0.90 px against a 2 px gate.
 
 ![Time-offset estimation and held-out reprojection analysis](Assets/05_timing_and_validation.png)
 
