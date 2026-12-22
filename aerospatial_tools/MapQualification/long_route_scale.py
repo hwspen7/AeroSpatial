@@ -122,8 +122,16 @@ def _visible(first, last, stride, world):
             for i, point in enumerate(world[station])}
 
 
+def _durable_digest(path):
+    # A WAL commit can change durable state without rewriting the main file.
+    # The shared-memory index contains transient coordination, not commits.
+    path = Path(path)
+    wal = path.with_name(path.name + "-wal")
+    return digest(path), digest(wal) if wal.exists() else None
+
+
 def _refuse(path, operation, kind, message):
-    before = digest(path)
+    before = _durable_digest(path)
     try:
         operation()
     except kind as exc:
@@ -131,7 +139,7 @@ def _refuse(path, operation, kind, message):
             raise
     else:
         raise ValueError("long-route fault was accepted")
-    if before != digest(path):
+    if before != _durable_digest(path):
         raise ValueError("rejected long-route operation changed durable bytes")
 
 
@@ -152,10 +160,17 @@ def _incremental(root):
     for name, frames in zip(NAMES, _sessions(len(times), stride)):
         path = root / f"{name}.sqlite"
         max_points = len(_visible(frames.start, frames.stop - 1, stride, world))
-        options = dict(max_points=max_points, max_frames=len(frames) + 1, max_rss_bytes=MAX_RSS)
+        # Qualify the production SDK's durable map writer, including reopen.
+        # FULL synchronous WAL acknowledges each observation only after commit.
+        options = dict(max_points=max_points, max_frames=len(frames) + 1, max_rss_bytes=MAX_RSS,
+                       durable_wal=True)
         midpoint = frames.start + len(frames) // 2
         for part in (range(frames.start, midpoint), range(midpoint, frames.stop)):
             with MetricMap(path, CALIBRATION, **options) as mapping:
+                journal = mapping.db.execute("PRAGMA journal_mode").fetchone()[0]
+                synchronous = mapping.db.execute("PRAGMA synchronous").fetchone()[0]
+                if journal != "wal" or synchronous != 2:
+                    raise ValueError("durable route requires FULL synchronous WAL")
                 for i in part:
                     visible = _visible(i, i, stride, world)
                     delays.append(_observe(mapping, times[i], poses[i], visible))
@@ -186,6 +201,7 @@ def _incremental(root):
     delays.sort()
     p99 = delays[(99 * len(delays) + 99) // 100 - 1]
     return dict(elapsed_ns=elapsed, commit_max_ns=delays[-1], commit_p99_ns=p99,
+                journal_mode=journal, synchronous=synchronous,
                 committed_observations=len(delays), refusals=refusals,
                 passed=p99 <= MAX_COMMIT_TAIL_NS and delays[-1] <= MAX_COMMIT_NS)
 

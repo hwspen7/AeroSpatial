@@ -26,7 +26,7 @@ class RouteScaleTests(unittest.TestCase):
                 self.assertEqual(len(selects), 4)
 
     def test_durable_route_worker_reports_separate_phases_and_geometry(self):
-        from aerospatial_tools.MapQualification.long_route_scale import run_route
+        from aerospatial_tools.MapQualification.long_route_scale import _refuse, run_route
 
         result = run_route()
         self.assertTrue(result["passed"])
@@ -44,6 +44,20 @@ class RouteScaleTests(unittest.TestCase):
                          {"timeout", "corrupt-registration", "stale-snapshot", "capacity"})
         self.assertEqual(set(phases["incremental"]["refusals"]),
                          {"stale", "nonfinite", "capacity", "disconnected"})
+        self.assertEqual(phases["incremental"]["journal_mode"], "wal")
+        self.assertEqual(phases["incremental"]["synchronous"], 2)
+
+        # A faulty operation that writes a WAL generation before reporting
+        # refusal must be detected even if the main file is unchanged.
+        with TemporaryDirectory() as workspace:
+            path = Path(workspace) / "wal.sqlite"
+            with MetricMap(path, "survey", durable_wal=True) as mapping:
+                def false_refusal():
+                    with mapping.db:
+                        mapping.db.execute("UPDATE metric_info SET calibration='changed'")
+                    raise ValueError("simulated refusal")
+                with self.assertRaisesRegex(ValueError, "changed durable bytes"):
+                    _refuse(path, false_refusal, ValueError, "simulated refusal")
 
     def test_public_route_refuses_damaged_archive(self):
         from aerospatial_tools.MapQualification.long_route_scale import recorded_route

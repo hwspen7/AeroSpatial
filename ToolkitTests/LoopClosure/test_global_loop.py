@@ -44,7 +44,7 @@ class GlobalLoopTests(unittest.TestCase):
             s = append(m, s, i)
         return s
 
-    def test_full_wal_migrates_and_preserves_atomic_frontier(self):
+    def assert_full_wal_migrates_and_preserves_atomic_frontier(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'loop.sqlite'
             with global_loop.GlobalLoopMap(path, 'surveyed') as legacy:
@@ -158,6 +158,7 @@ class GlobalLoopTests(unittest.TestCase):
         self.assertEqual(m.snapshot(), reconnect)
 
     def test_nonfinite_corrupt_geometry_and_sql_rollback(self):
+        self.assert_full_wal_migrates_and_preserves_atomic_frontier()
         m = self.make()
         original = self.route(m)
         for vector in ((float('inf'), 0., 0.), (False, 0., 0.), (1., 0.)):

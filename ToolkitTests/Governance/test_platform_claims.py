@@ -35,6 +35,7 @@ class PlatformClaimsTests(unittest.TestCase):
         self.assertTrue(report["passed"], report)
         self.assertEqual(report["rows"], 15)
         self.assertFalse(report["hardware_attested"])
+        self.assert_each_public_readme_claim_is_required()
 
     def test_a_fused_gps_value_cannot_be_claimed_as_raw_gnss(self):
         path = self.root / "platform-boundary.json"
@@ -74,7 +75,7 @@ class PlatformClaimsTests(unittest.TestCase):
         self.change_scope("DJI consumer SDK provides verified camera exposure timestamps.")
         self.refused("platform-prose")
 
-    def test_each_public_readme_claim_is_required(self):
+    def assert_each_public_readme_claim_is_required(self):
         path = self.root / "README.md"
         original = path.read_text(encoding="utf-8")
         for claim in README_CLAIMS:
