@@ -821,7 +821,7 @@ jobs:
       - name: Verify contained inference termination and real ONNX retry
         env:
           PYTHONPATH: .
-        run: python -m aerospatial_tools.Validation.audit_gate strict-tests --expected-count 21 ToolkitTests.Runtime.test_contained_inference_worker ToolkitTests.Integration.test_accelerator_scheduler
+        run: python -m aerospatial_tools.Validation.audit_gate strict-tests --expected-count 23 ToolkitTests.Runtime.test_contained_inference_worker ToolkitTests.Integration.test_accelerator_scheduler
       - name: Exercise passive evidence intake, witness review, and the six device kits
         env:
           PYTHONPATH: .

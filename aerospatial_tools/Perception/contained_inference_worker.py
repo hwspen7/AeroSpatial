@@ -8,11 +8,12 @@ import struct
 import subprocess
 import sys
 from threading import Thread
-from time import monotonic_ns
+from time import monotonic_ns, perf_counter_ns, sleep
 
 _LIMIT=65536
 WORKER_CLEANUP_GRACE_SECONDS=.2
 WORKER_WAIT_POLL_NS=50_000_000
+_JOB_ACCOUNTING_POLL_NS=5_000_000
 _TARGETS={
     'onnx':'aerospatial_tools.Perception.inference_worker',
     'test':'ToolkitTests.Runtime.test_contained_inference_worker',
@@ -223,12 +224,15 @@ class ContainedWorker:
         return True
 
     def cleanup(self,grace=WORKER_CLEANUP_GRACE_SECONDS):
+        # Reaping the process and independently observing an empty Windows
+        # job share one cleanup budget, measured on a high-resolution clock.
+        deadline=perf_counter_ns()+int(grace*1e9)
         child=self._process
         if not self._begin_teardown():
             return False
         if not self._reaped:
             try:
-                reaped,_=self._reap_result.get(timeout=grace)
+                reaped,_=self._reap_result.get(timeout=max(0,deadline-perf_counter_ns())/1e9)
             except queue.Empty:
                 return False
             self._reap_result=None
@@ -246,11 +250,20 @@ class ContainedWorker:
                 return False
         if self._job is not None:
             try:
-                if self._job.active():
-                    # This job handle identifies exactly the contained job
-                    # even if its original process ID has already been reaped.
-                    self._job.terminate()
-                    return False
+                termination_requested=False
+                while self._job.active():
+                    # WaitForSingleObject can report a terminated parent
+                    # before Job Object accounting reflects its exit. Use
+                    # the remaining grace to verify the entire contained job.
+                    # The original job handle remains authoritative even
+                    # after the original process ID has been reaped.
+                    if not termination_requested:
+                        self._job.terminate()
+                        termination_requested=True
+                    remaining=deadline-perf_counter_ns()
+                    if remaining<=0:
+                        return False
+                    sleep(min(remaining,_JOB_ACCOUNTING_POLL_NS)/1e9)
                 self._job.close()
             except OSError:
                 return False
