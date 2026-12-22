@@ -1,8 +1,8 @@
 # AeroSpatial
 
-**An embeddable civilian spatial sensing and mapping engine.**
+**Spatial sensing, built for civilian drones.**
 
-AeroSpatial aligns timestamped video with telemetry. Its visual reconstruction pipeline recovers sparse 3D structure from monocular aerial footage. Geometry is retained at its supported scale; map refinement is conditioned on observable evidence. Calibrated host IMU and other observations support metric estimation.
+AeroSpatial is a local-first C++17 engine that aligns timestamped video with host sensor streams to estimate trajectories and reconstruct 3D structure. It runs across DJI platforms and custom multi-sensor rigs, keeping asynchronous airborne sensors synchronized by modeling clock offsets and latency alongside calibrated gimbal extrinsics. Depth and inertial inputs feed directly into the same pipeline for metric scale, while visual tracking and geometric loop closure preserve consistency over extended flights. Every map update commits transactionally to durable storage so each reconstruction stays grounded in observable geometry and reproducible on replay. Applications embed the engine through the SDK and inspect flights locally in Studio, leaving perception to AeroSpatial and flight control to the host.
 
 ## Technical capabilities
 
