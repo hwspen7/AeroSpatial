@@ -186,6 +186,14 @@ def triangulate_observations(first_points, second_points, projection_first,
         not .01 <= minimum_parallax_degrees < 90
     ):
         raise ValueError('invalid triangulation inputs')
+    from aerospatial_tools.Mapping.native_mapping import triangulate_observations_native
+    native_result = triangulate_observations_native(
+        a, b, first_matrix, second_matrix,
+        maximum_reprojection_error=maximum_reprojection_error,
+        minimum_parallax_degrees=minimum_parallax_degrees,
+    )
+    if native_result is not None:
+        return native_result
     centers = []
     for p in (first_matrix, second_matrix):
         _, _, vh = np.linalg.svd(p)

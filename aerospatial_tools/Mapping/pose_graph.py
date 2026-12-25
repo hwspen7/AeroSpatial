@@ -94,6 +94,21 @@ class PoseGraph:
         elif bias_seed is not None:
             raise ValueError('translation drift seed requires measured intervals')
 
+        if len(names) <= 64:
+            from aerospatial_tools.Mapping.native_mapping import optimize_pose_graph_native
+            native_sol = optimize_pose_graph_native(
+                names, self.nodes, self.edges,
+                maximum_nodes=self.maximum_nodes,
+                maximum_edges=self.maximum_edges,
+                maximum_iterations=maximum_iterations,
+                huber_scale=huber_scale,
+                odometry_seconds=seconds if use_bias else None,
+                bias_seed=bias_seed if use_bias else None,
+            )
+            if native_sol is not None:
+                final_poses, rms_val, n_iter, ok_flag, bias_val = native_sol
+                return GraphSolution(final_poses, rms_val, n_iter, ok_flag, bias_val)
+
         def residual(flat):
             all_poses = np.concatenate([estimate[:1], flat[:node_variables].reshape(-1, 6)], axis=0)
             points = all_poses[:, :3]

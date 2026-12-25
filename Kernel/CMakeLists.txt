@@ -10,6 +10,7 @@ file(GLOB NATIVE_SOURCES CONFIGURE_DEPENDS
     "${NATIVE_ROOT}/Engine/*.cpp"
     "${NATIVE_ROOT}/Geometry/*.cpp"
     "${NATIVE_ROOT}/Estimation/*.cpp"
+    "${NATIVE_ROOT}/Mapping/*.cpp"
     "${NATIVE_ROOT}/Video/*.cpp"
     "${NATIVE_ROOT}/Runtime/*.cpp")
 if(NOT NATIVE_SOURCES)

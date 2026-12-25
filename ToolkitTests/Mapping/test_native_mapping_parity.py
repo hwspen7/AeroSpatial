@@ -1,0 +1,104 @@
+"""Parity checks between C++17 Kernel/Mapping and pure-Python reference paths."""
+from __future__ import annotations
+
+import os
+import unittest
+
+import numpy as np
+
+from aerospatial_tools.Mapping.loop_closure import LoopClosureValidator, MetricLoopEvidence
+from aerospatial_tools.Mapping.native_mapping import load_mapping_sdk
+from aerospatial_tools.Mapping.pose_graph import PoseGraph, RelativeEdge
+from aerospatial_tools.Mapping.sparse_map import Keyframe, Landmark, SparseSpatialMap
+from aerospatial_tools.Mapping.visual_geometry import triangulate_observations
+
+
+def _sdk_available() -> bool:
+    return load_mapping_sdk() is not None
+
+
+@unittest.skipUnless(_sdk_available(), "libaerospatial_sdk with mapping kernel is not built")
+class NativeMappingParityTests(unittest.TestCase):
+    def test_sparse_map_native_matches_python(self):
+        os.environ["AEROSPATIAL_DISABLE_NATIVE_MAPPING"] = "1"
+        try:
+            py_map = SparseSpatialMap(maximum_landmarks=64, maximum_keyframes=16, cell_size_m=2.0)
+        finally:
+            os.environ.pop("AEROSPATIAL_DISABLE_NATIVE_MAPPING", None)
+        native_map = SparseSpatialMap(maximum_landmarks=64, maximum_keyframes=16, cell_size_m=2.0)
+        self.assertIsNotNone(native_map._native_handle)
+        self.assertIsNone(py_map._native_handle)
+
+        points = [
+            Landmark(f"lm-{idx}", (float(idx) * 0.6, float(idx % 3) * 0.5, 1.0), 0.1, "cam", 1, 1000 + idx)
+            for idx in range(20)
+        ]
+        for pt in points:
+            py_map.insert_landmark(pt)
+            native_map.insert_landmark(pt)
+
+        kf = Keyframe("kf-1", 2000, 1, "cal-a", ("lm-0", "lm-1", "lm-2"))
+        py_map.insert_keyframe(kf)
+        native_map.insert_keyframe(kf)
+
+        py_hits = py_map.nearby((1.2, 0.5, 1.0), 2.5, maximum_results=10)
+        native_hits = native_map.nearby((1.2, 0.5, 1.0), 2.5, maximum_results=10)
+        self.assertEqual([x.identifier for x in py_hits], [x.identifier for x in native_hits])
+
+    def test_pose_graph_native_matches_python(self):
+        def build_graph() -> PoseGraph:
+            graph = PoseGraph(maximum_nodes=16, maximum_edges=32)
+            graph.add_pose("a", (0.0, 0.0, 0.0), (0.0, 0.0, 0.0))
+            graph.add_pose("b", (10.3, 0.2, -0.1), (0.0, 0.0, 0.02))
+            graph.add_pose("c", (10.5, 10.4, 0.15), (0.0, 0.0, -0.02))
+            graph.add_pose("d", (0.4, 10.5, 0.25), (0.0, 0.0, 0.01))
+            graph.add_edge(RelativeEdge("a", "b", (10.0, 0.0, 0.0), (0.0, 0.0, 0.0), 0.2, 0.05))
+            graph.add_edge(RelativeEdge("b", "c", (0.0, 10.0, 0.0), (0.0, 0.0, 0.0), 0.2, 0.05))
+            graph.add_edge(RelativeEdge("c", "d", (-10.0, 0.0, 0.0), (0.0, 0.0, 0.0), 0.2, 0.05))
+            gate = LoopClosureValidator()
+            accepted = gate.accept(
+                MetricLoopEvidence("d", "a", 15, "cal-a", 30, 0.85, (0.0, -10.0, 0.0), (0.0, 0.0, 0.0), 0.1, 0.03, 5.0),
+                graph,
+            )
+            self.assertTrue(accepted)
+            return graph
+
+        native_sol = build_graph().optimize()
+        os.environ["AEROSPATIAL_DISABLE_NATIVE_MAPPING"] = "1"
+        try:
+            py_sol = build_graph().optimize()
+        finally:
+            os.environ.pop("AEROSPATIAL_DISABLE_NATIVE_MAPPING", None)
+
+        self.assertTrue(native_sol.success)
+        self.assertTrue(py_sol.success)
+        self.assertLess(native_sol.root_mean_square_normalized_residual, 1e-4)
+        for key in ("a", "b", "c", "d"):
+            np.testing.assert_allclose(native_sol.poses[key][0], py_sol.poses[key][0], atol=1e-3)
+            np.testing.assert_allclose(native_sol.poses[key][1], py_sol.poses[key][1], atol=1e-3)
+
+    def test_triangulation_native_matches_python(self):
+        proj_first = np.array(
+            [[500.0, 0.0, 320.0, 0.0], [0.0, 500.0, 240.0, 0.0], [0.0, 0.0, 1.0, 0.0]],
+            dtype=np.float64,
+        )
+        proj_second = np.array(
+            [[500.0, 0.0, 320.0, -500.0], [0.0, 500.0, 240.0, 0.0], [0.0, 0.0, 1.0, 0.0]],
+            dtype=np.float64,
+        )
+        world = np.array([[0.5, -0.4, 5.0], [-1.2, 0.7, 7.5], [0.0, 0.0, 500.0]], dtype=np.float64)
+        hom = np.column_stack([world, np.ones(len(world))])
+        uv_first = (proj_first @ hom.T).T
+        uv_first = uv_first[:, :2] / uv_first[:, 2:3]
+        uv_second = (proj_second @ hom.T).T
+        uv_second = uv_second[:, :2] / uv_second[:, 2:3]
+
+        native_xyz, native_idx = triangulate_observations(
+            uv_first, uv_second, proj_first, proj_second, maximum_reprojection_error=2.0, minimum_parallax_degrees=1.0
+        )
+        self.assertEqual(native_idx, (0, 1))
+        np.testing.assert_allclose(native_xyz, world[:2], atol=1e-6)
+
+
+if __name__ == "__main__":
+    unittest.main()
