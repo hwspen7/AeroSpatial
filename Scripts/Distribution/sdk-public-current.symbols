@@ -145,6 +145,7 @@ as_sparse_map_nearby
 as_sparse_map_stats
 as_stereo_pan
 as_triangulate_observations
+as_visual_spatial_support
 as_wgs84_ecef
 as_wgs84_ecef_batch
 as_wgs84_enu

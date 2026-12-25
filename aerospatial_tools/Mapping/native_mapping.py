@@ -142,6 +142,29 @@ class ASImuPreintegration(c.Structure):
     ]
 
 
+
+class ASVisualSupportPolicy(c.Structure):
+    _fields_ = [
+        ("image_width", c.c_uint32),
+        ("image_height", c.c_uint32),
+        ("grid_columns", c.c_uint32),
+        ("grid_rows", c.c_uint32),
+        ("minimum_inliers", c.c_uint32),
+        ("minimum_cells", c.c_uint32),
+    ]
+
+
+class ASVisualSupportReport(c.Structure):
+    _fields_ = [
+        ("inlier_count", c.c_uint32),
+        ("occupied_cells_first", c.c_uint32),
+        ("occupied_cells_second", c.c_uint32),
+        ("occupied_cells", c.c_uint32),
+        ("median_parallax_px", c.c_double),
+        ("acceptable", c.c_int),
+    ]
+
+
 class ASTriangulatedPoint(c.Structure):
     _fields_ = [
         ("xyz_m", ASVector3),
@@ -230,6 +253,16 @@ def _bind_symbols(lib):
         c.POINTER(ASImuPreintegration),
     ]
     lib.as_imu_preintegrate.restype = c.c_int
+
+    lib.as_visual_spatial_support.argtypes = [
+        c.POINTER(c.c_double),
+        c.POINTER(c.c_double),
+        c.POINTER(c.c_uint8),
+        c.c_size_t,
+        c.POINTER(ASVisualSupportPolicy),
+        c.POINTER(ASVisualSupportReport),
+    ]
+    lib.as_visual_spatial_support.restype = c.c_int
     return lib
 
 
@@ -477,3 +510,48 @@ def imu_preintegrate_native(stamps, imu, start: int, end: int, bias, *, sdk=None
     )
     jac = np.array(list(out.jacobian_bias), dtype=np.float64).reshape(9, 6)
     return base, jac, float(out.duration_s)
+
+
+def visual_spatial_support_native(
+    first_uv,
+    second_uv,
+    inlier_mask,
+    shape,
+    *,
+    columns: int = 6,
+    rows: int = 4,
+    minimum_inliers: int = 25,
+    minimum_cells: int = 6,
+    sdk=None,
+):
+    import numpy as np
+
+    lib = sdk if sdk is not None else load_mapping_sdk()
+    if lib is None:
+        return None
+    a = np.ascontiguousarray(first_uv, dtype=np.float64)
+    b = np.ascontiguousarray(second_uv, dtype=np.float64)
+    mask = np.ascontiguousarray(inlier_mask, dtype=np.uint8).ravel()
+    if len(a) == 0 or len(a) != len(b) or len(mask) != len(a):
+        return None
+    height, width = int(shape[0]), int(shape[1])
+    policy = ASVisualSupportPolicy(
+        image_width=width,
+        image_height=height,
+        grid_columns=int(columns),
+        grid_rows=int(rows),
+        minimum_inliers=int(minimum_inliers),
+        minimum_cells=int(minimum_cells),
+    )
+    report = ASVisualSupportReport()
+    status = lib.as_visual_spatial_support(
+        a.ctypes.data_as(c.POINTER(c.c_double)),
+        b.ctypes.data_as(c.POINTER(c.c_double)),
+        mask.ctypes.data_as(c.POINTER(c.c_uint8)),
+        len(a),
+        c.byref(policy),
+        c.byref(report),
+    )
+    if status != AS_OK:
+        return None
+    return int(report.inlier_count), int(report.occupied_cells), bool(report.acceptable)

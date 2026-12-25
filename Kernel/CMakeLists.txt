@@ -80,6 +80,11 @@ if(AEROSPATIAL_BUILD_ESTIMATION_BENCHMARK)
     aerospatial_add_tool(aerospatial-estimation-bench estimation_benchmark.cpp)
 endif()
 
+option(AEROSPATIAL_BUILD_MAPPING_BENCHMARK "Build native mapping benchmark executable" OFF)
+if(AEROSPATIAL_BUILD_MAPPING_BENCHMARK)
+    aerospatial_add_tool(aerospatial-mapping-bench mapping_benchmark.cpp)
+endif()
+
 option(AEROSPATIAL_BUILD_WORK_BENCHMARK "Build bounded native task queue benchmark" OFF)
 if(AEROSPATIAL_BUILD_WORK_BENCHMARK)
     aerospatial_add_tool(aerospatial-work-bench work_benchmark.cpp)

@@ -79,6 +79,13 @@ def _spatial_count(points, shape):
 
 
 def _support(a,b,mask,shape):
+    from aerospatial_tools.Mapping.native_mapping import visual_spatial_support_native
+    native_sup = visual_spatial_support_native(
+        a, b, mask, shape, columns=COLUMNS, rows=ROWS,
+        minimum_inliers=MIN_INLIERS, minimum_cells=MIN_CELLS,
+    )
+    if native_sup is not None:
+        return native_sup
     count = int(mask.sum())
     cells = min(_spatial_count(a[mask],shape),_spatial_count(b[mask],shape))
     return count, cells, count >= MIN_INLIERS and count > len(mask)/2 and cells >= MIN_CELLS

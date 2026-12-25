@@ -186,6 +186,32 @@ ASStatus as_imu_preintegrate(const int64_t *timestamps_ns,
                              const double bias[6],
                              ASImuPreintegration *out);
 
+/* Visual spatial grid coverage and parallax support gate for matched 2D features. */
+typedef struct {
+    uint32_t image_width;
+    uint32_t image_height;
+    uint32_t grid_columns;
+    uint32_t grid_rows;
+    uint32_t minimum_inliers;
+    uint32_t minimum_cells;
+} ASVisualSupportPolicy;
+
+typedef struct {
+    uint32_t inlier_count;
+    uint32_t occupied_cells_first;
+    uint32_t occupied_cells_second;
+    uint32_t occupied_cells;
+    double median_parallax_px;
+    int acceptable;
+} ASVisualSupportReport;
+
+ASStatus as_visual_spatial_support(const double *first_uv,
+                                   const double *second_uv,
+                                   const uint8_t *inlier_mask,
+                                   size_t count,
+                                   const ASVisualSupportPolicy *policy,
+                                   ASVisualSupportReport *report_out);
+
 #ifdef __cplusplus
 }
 #endif

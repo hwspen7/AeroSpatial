@@ -169,5 +169,20 @@ class NativeMappingParityTests(unittest.TestCase):
         np.testing.assert_allclose(jac_cpp, jac_py, atol=1e-6)
         self.assertAlmostEqual(dur_cpp, dur_py, places=12)
 
+    def test_visual_spatial_support_native_matches_python(self):
+        from aerospatial_tools.Mapping.native_mapping import visual_spatial_support_native
+
+        rng = np.random.default_rng(99)
+        first_uv = np.column_stack([rng.uniform(0, 640, 40), rng.uniform(0, 480, 40)])
+        second_uv = first_uv + np.array([4.0, -3.0])
+        mask = np.ones(40, dtype=bool)
+        mask[:5] = False
+        res = visual_spatial_support_native(first_uv, second_uv, mask, (480, 640))
+        self.assertIsNotNone(res)
+        inliers, cells, ok = res
+        self.assertEqual(inliers, 35)
+        self.assertGreaterEqual(cells, 6)
+        self.assertTrue(ok)
+
 if __name__ == "__main__":
     unittest.main()

@@ -110,7 +110,7 @@ This entry point reruns the original restoration and global optimization pipelin
 
 ## Native SDK
 
-Build the shared C ABI library with CMake 3.16+ and a C++17 compiler.
+Build the shared C ABI library with CMake 3.16+ and a C++17 compiler. The native C ABI (`aerospatial_mapping.h`) includes the bounded sparse voxel map, sparse 6-DoF pose-graph solver, two-view triangulation, 3D rigid RANSAC registration, IMU preintegration, and visual spatial support gates.
 
 ```sh
 cmake -S Kernel -B build-native -DCMAKE_BUILD_TYPE=Release -DAEROSPATIAL_SHARED_SDK=ON
