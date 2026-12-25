@@ -40,6 +40,7 @@ as_executor_stats
 as_executor_submit
 as_filter_reset
 as_filter_update
+as_fit_rigid_3d
 as_fusion_checkpoint
 as_fusion_clone
 as_fusion_create
@@ -121,6 +122,7 @@ as_qos_stats
 as_quaternion_inverse
 as_quaternion_multiply
 as_quaternion_slerp
+as_register_rigid_3d
 as_resource_governor_create
 as_resource_governor_destroy
 as_resource_governor_report

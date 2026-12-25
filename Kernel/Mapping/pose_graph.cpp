@@ -16,6 +16,7 @@ constexpr uint32_t kMinNodes = 2;
 constexpr uint32_t kMaxNodes = 1000;
 constexpr uint32_t kMinEdges = 1;
 constexpr uint32_t kMaxEdges = 20000;
+constexpr size_t kDenseNodeThreshold = 32;
 constexpr double kPi = 3.14159265358979323846;
 
 struct Mat3 {
@@ -164,7 +165,7 @@ double huber_loss(double abs_r, double scale) noexcept {
     return scale * scale + 2.0 * scale * (abs_r - scale);
 }
 
-bool solve_spd_cholesky(std::vector<double> &mat, std::vector<double> &rhs, size_t dim) noexcept {
+bool cholesky_factor(double *mat, size_t dim) noexcept {
     for (size_t i = 0; i < dim; ++i) {
         for (size_t j = 0; j <= i; ++j) {
             double sum = mat[i * dim + j];
@@ -179,20 +180,153 @@ bool solve_spd_cholesky(std::vector<double> &mat, std::vector<double> &rhs, size
             }
         }
     }
+    return true;
+}
+
+void cholesky_solve_factored(const double *chol, double *rhs, size_t dim) noexcept {
     for (size_t i = 0; i < dim; ++i) {
         double sum = rhs[i];
         for (size_t k = 0; k < i; ++k) {
-            sum -= mat[i * dim + k] * rhs[k];
+            sum -= chol[i * dim + k] * rhs[k];
         }
-        rhs[i] = sum / mat[i * dim + i];
+        rhs[i] = sum / chol[i * dim + i];
     }
     for (size_t idx = dim; idx > 0; --idx) {
         const size_t i = idx - 1;
         double sum = rhs[i];
         for (size_t k = i + 1; k < dim; ++k) {
-            sum -= mat[k * dim + i] * rhs[k];
+            sum -= chol[k * dim + i] * rhs[k];
         }
-        rhs[i] = sum / mat[i * dim + i];
+        rhs[i] = sum / chol[i * dim + i];
+    }
+}
+
+bool solve_spd_cholesky(std::vector<double> &mat, std::vector<double> &rhs, size_t dim) noexcept {
+    if (!cholesky_factor(mat.data(), dim)) return false;
+    cholesky_solve_factored(mat.data(), rhs.data(), dim);
+    return true;
+}
+
+struct EdgeJacobian {
+    size_t col_indices[15];
+    size_t active_cols = 0;
+    double weights[6];
+    double jac[6][15];
+};
+
+bool solve_sparse_pcg(const std::vector<EdgeJacobian> &edge_jacs,
+                      const std::vector<double> &node_blocks,
+                      const double bias_block[9],
+                      const std::vector<double> &diag_entries,
+                      const std::vector<double> &gradient,
+                      size_t node_count,
+                      bool use_bias,
+                      double lambda,
+                      std::vector<double> &step_out) {
+    const size_t free_nodes = node_count - 1;
+    const size_t node_vars = 6 * free_nodes;
+    const size_t total_vars = node_vars + (use_bias ? 3 : 0);
+
+    /* Factorize 6x6 diagonal blocks (and 3x3 bias block) for Block-Jacobi preconditioning. */
+    std::vector<double> chol_nodes = node_blocks;
+    for (size_t n = 0; n < free_nodes; ++n) {
+        double *blk = chol_nodes.data() + n * 36;
+        for (size_t d = 0; d < 6; ++d) {
+            const double diag = std::max(blk[d * 6 + d], 1.0);
+            blk[d * 6 + d] += lambda * diag;
+        }
+        if (!cholesky_factor(blk, 6)) return false;
+    }
+    double chol_bias[9] = {};
+    if (use_bias) {
+        for (int i = 0; i < 9; ++i) chol_bias[i] = bias_block[i];
+        for (int d = 0; d < 3; ++d) {
+            const double diag = std::max(chol_bias[d * 3 + d], 1.0);
+            chol_bias[d * 3 + d] += lambda * diag;
+        }
+        if (!cholesky_factor(chol_bias, 3)) return false;
+    }
+
+    auto apply_precond = [&](const std::vector<double> &in_vec, std::vector<double> &out_vec) {
+        std::copy(in_vec.begin(), in_vec.end(), out_vec.begin());
+        for (size_t n = 0; n < free_nodes; ++n) {
+            cholesky_solve_factored(chol_nodes.data() + n * 36, out_vec.data() + n * 6, 6);
+        }
+        if (use_bias) {
+            cholesky_solve_factored(chol_bias, out_vec.data() + node_vars, 3);
+        }
+    };
+
+    auto apply_hessian = [&](const std::vector<double> &vec, std::vector<double> &out_vec) {
+        for (size_t i = 0; i < total_vars; ++i) {
+            out_vec[i] = lambda * std::max(diag_entries[i], 1.0) * vec[i];
+        }
+        for (const auto &ej : edge_jacs) {
+            double tmp[6] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+            for (size_t a = 0; a < ej.active_cols; ++a) {
+                const double val = vec[ej.col_indices[a]];
+                for (int r = 0; r < 6; ++r) {
+                    tmp[r] += ej.jac[r][a] * val;
+                }
+            }
+            for (int r = 0; r < 6; ++r) tmp[r] *= ej.weights[r];
+            for (size_t a = 0; a < ej.active_cols; ++a) {
+                double acc = 0.0;
+                for (int r = 0; r < 6; ++r) {
+                    acc += ej.jac[r][a] * tmp[r];
+                }
+                out_vec[ej.col_indices[a]] += acc;
+            }
+        }
+    };
+
+    step_out.assign(total_vars, 0.0);
+    std::vector<double> residual(total_vars);
+    double rhs_norm_sq = 0.0;
+    for (size_t i = 0; i < total_vars; ++i) {
+        residual[i] = -gradient[i];
+        rhs_norm_sq += residual[i] * residual[i];
+    }
+    if (rhs_norm_sq < 1e-24) return true;
+
+    std::vector<double> z_vec(total_vars);
+    apply_precond(residual, z_vec);
+    std::vector<double> direction = z_vec;
+    std::vector<double> mat_dir(total_vars);
+
+    double rz_old = 0.0;
+    for (size_t i = 0; i < total_vars; ++i) rz_old += residual[i] * z_vec[i];
+    if (!std::isfinite(rz_old) || rz_old <= 0.0) return false;
+
+    const size_t max_cg_iters = std::min<size_t>(std::max<size_t>(total_vars * 2, 64), 300);
+    const double tol_sq = 1e-10 * rhs_norm_sq;
+
+    for (size_t iter = 0; iter < max_cg_iters; ++iter) {
+        apply_hessian(direction, mat_dir);
+        double denom = 0.0;
+        for (size_t i = 0; i < total_vars; ++i) denom += direction[i] * mat_dir[i];
+        if (!std::isfinite(denom) || denom <= 1e-24) break;
+
+        const double alpha = rz_old / denom;
+        double res_norm_sq = 0.0;
+        for (size_t i = 0; i < total_vars; ++i) {
+            step_out[i] += alpha * direction[i];
+            residual[i] -= alpha * mat_dir[i];
+            res_norm_sq += residual[i] * residual[i];
+        }
+        if (!std::isfinite(res_norm_sq)) return false;
+        if (res_norm_sq <= tol_sq) break;
+
+        apply_precond(residual, z_vec);
+        double rz_new = 0.0;
+        for (size_t i = 0; i < total_vars; ++i) rz_new += residual[i] * z_vec[i];
+        if (!std::isfinite(rz_new) || rz_new <= 0.0) break;
+
+        const double beta = rz_new / rz_old;
+        for (size_t i = 0; i < total_vars; ++i) {
+            direction[i] = z_vec[i] + beta * direction[i];
+        }
+        rz_old = rz_new;
     }
     return true;
 }
@@ -373,8 +507,10 @@ ASStatus as_pose_graph_optimize(ASPoseGraph *graph,
         edge_rot_inv[e] = transpose_mat3(rotvec_to_matrix(graph->edges[e].rotation_first_to_second_rad));
     }
 
-    const size_t node_vars = 6 * (node_count - 1);
+    const size_t free_nodes = node_count - 1;
+    const size_t node_vars = 6 * free_nodes;
     const size_t total_vars = node_vars + (use_bias ? 3 : 0);
+    const bool use_dense = (node_count <= kDenseNodeThreshold);
 
     std::vector<ASPoseGraphNode> state = graph->nodes;
     ASVector3 bias_mps = use_bias ? options->bias_seed_mps : ASVector3{0.0, 0.0, 0.0};
@@ -430,22 +566,38 @@ ASStatus as_pose_graph_optimize(ASPoseGraph *graph,
     bool converged = false;
     const double fd_step = 1e-6;
 
-    std::vector<double> hessian;
     std::vector<double> gradient;
-    std::vector<double> system_mat;
     std::vector<double> step_vec;
+    std::vector<double> hessian;
+    std::vector<double> system_mat;
+    std::vector<EdgeJacobian> edge_jacs;
+    std::vector<double> node_blocks;
+    std::vector<double> diag_entries;
+
     try {
-        hessian.resize(total_vars * total_vars);
         gradient.resize(total_vars);
-        system_mat.resize(total_vars * total_vars);
         step_vec.resize(total_vars);
+        if (use_dense) {
+            hessian.resize(total_vars * total_vars);
+            system_mat.resize(total_vars * total_vars);
+        } else {
+            edge_jacs.resize(edge_count);
+            node_blocks.resize(free_nodes * 36);
+            diag_entries.resize(total_vars);
+        }
     } catch (...) {
         return AS_INVALID_ARGUMENT;
     }
 
     for (uint32_t iter = 0; iter < options->maximum_iterations; ++iter) {
-        std::fill(hessian.begin(), hessian.end(), 0.0);
         std::fill(gradient.begin(), gradient.end(), 0.0);
+        double bias_block[9] = {};
+        if (use_dense) {
+            std::fill(hessian.begin(), hessian.end(), 0.0);
+        } else {
+            std::fill(node_blocks.begin(), node_blocks.end(), 0.0);
+            std::fill(diag_entries.begin(), diag_entries.end(), 0.0);
+        }
 
         for (size_t e = 0; e < edge_count; ++e) {
             const auto &edge = graph->edges[e];
@@ -453,15 +605,10 @@ ASStatus as_pose_graph_optimize(ASPoseGraph *graph,
             edge_residual(state[edge.first_node], state[edge.second_node],
                           edge, edge_rot_inv[e], use_bias, bias_mps, res_base);
 
-            double weights[6];
+            EdgeJacobian local_ej{};
             for (int r = 0; r < 6; ++r) {
-                weights[r] = huber_weight(std::abs(res_base[r]), options->huber_scale);
+                local_ej.weights[r] = huber_weight(std::abs(res_base[r]), options->huber_scale);
             }
-
-            /* Local active parameter columns for this edge: up to 15 (6 + 6 + 3). */
-            size_t col_indices[15];
-            double jac[6][15];
-            size_t active_cols = 0;
 
             auto add_node_jacobian = [&](uint32_t node_idx, bool is_first) {
                 if (node_idx == 0) return;
@@ -484,11 +631,11 @@ ASStatus as_pose_graph_optimize(ASPoseGraph *graph,
                         edge_residual(state[edge.first_node], probe, edge, edge_rot_inv[e], use_bias, bias_mps, res_minus);
                     }
                     set_param(probe, k, orig);
-                    col_indices[active_cols] = base_col + static_cast<size_t>(k);
+                    local_ej.col_indices[local_ej.active_cols] = base_col + static_cast<size_t>(k);
                     for (int r = 0; r < 6; ++r) {
-                        jac[r][active_cols] = (res_plus[r] - res_minus[r]) / (2.0 * fd_step);
+                        local_ej.jac[r][local_ej.active_cols] = (res_plus[r] - res_minus[r]) / (2.0 * fd_step);
                     }
-                    ++active_cols;
+                    ++local_ej.active_cols;
                 }
             };
 
@@ -499,36 +646,76 @@ ASStatus as_pose_graph_optimize(ASPoseGraph *graph,
                 const Mat3 rot_first = rotvec_to_matrix(state[edge.first_node].rotation_vector_rad);
                 const double factor = edge.odometry_seconds / edge.translation_std_m;
                 for (int k = 0; k < 3; ++k) {
-                    col_indices[active_cols] = node_vars + static_cast<size_t>(k);
-                    jac[0][active_cols] = rot_first.m[k * 3 + 0] * factor;
-                    jac[1][active_cols] = rot_first.m[k * 3 + 1] * factor;
-                    jac[2][active_cols] = rot_first.m[k * 3 + 2] * factor;
-                    jac[3][active_cols] = 0.0;
-                    jac[4][active_cols] = 0.0;
-                    jac[5][active_cols] = 0.0;
-                    ++active_cols;
+                    local_ej.col_indices[local_ej.active_cols] = node_vars + static_cast<size_t>(k);
+                    local_ej.jac[0][local_ej.active_cols] = rot_first.m[k * 3 + 0] * factor;
+                    local_ej.jac[1][local_ej.active_cols] = rot_first.m[k * 3 + 1] * factor;
+                    local_ej.jac[2][local_ej.active_cols] = rot_first.m[k * 3 + 2] * factor;
+                    local_ej.jac[3][local_ej.active_cols] = 0.0;
+                    local_ej.jac[4][local_ej.active_cols] = 0.0;
+                    local_ej.jac[5][local_ej.active_cols] = 0.0;
+                    ++local_ej.active_cols;
                 }
             }
 
-            for (size_t a = 0; a < active_cols; ++a) {
-                const size_t ca = col_indices[a];
+            for (size_t a = 0; a < local_ej.active_cols; ++a) {
+                const size_t ca = local_ej.col_indices[a];
                 double g_acc = 0.0;
                 for (int r = 0; r < 6; ++r) {
-                    g_acc += jac[r][a] * weights[r] * res_base[r];
+                    g_acc += local_ej.jac[r][a] * local_ej.weights[r] * res_base[r];
                 }
                 gradient[ca] += g_acc;
 
-                for (size_t b = a; b < active_cols; ++b) {
-                    const size_t cb = col_indices[b];
-                    double h_acc = 0.0;
-                    for (int r = 0; r < 6; ++r) {
-                        h_acc += jac[r][a] * weights[r] * jac[r][b];
+                if (use_dense) {
+                    for (size_t b = a; b < local_ej.active_cols; ++b) {
+                        const size_t cb = local_ej.col_indices[b];
+                        double h_acc = 0.0;
+                        for (int r = 0; r < 6; ++r) {
+                            h_acc += local_ej.jac[r][a] * local_ej.weights[r] * local_ej.jac[r][b];
+                        }
+                        hessian[ca * total_vars + cb] += h_acc;
+                        if (ca != cb) {
+                            hessian[cb * total_vars + ca] += h_acc;
+                        }
                     }
-                    hessian[ca * total_vars + cb] += h_acc;
-                    if (ca != cb) {
-                        hessian[cb * total_vars + ca] += h_acc;
+                } else {
+                    for (size_t b = a; b < local_ej.active_cols; ++b) {
+                        const size_t cb = local_ej.col_indices[b];
+                        if (ca == cb) {
+                            double d_acc = 0.0;
+                            for (int r = 0; r < 6; ++r) {
+                                d_acc += local_ej.jac[r][a] * local_ej.weights[r] * local_ej.jac[r][a];
+                            }
+                            diag_entries[ca] += d_acc;
+                        }
+                        if (ca < node_vars && cb < node_vars && (ca / 6) == (cb / 6)) {
+                            const size_t blk_idx = ca / 6;
+                            const size_t la = ca % 6;
+                            const size_t lb = cb % 6;
+                            double h_acc = 0.0;
+                            for (int r = 0; r < 6; ++r) {
+                                h_acc += local_ej.jac[r][a] * local_ej.weights[r] * local_ej.jac[r][b];
+                            }
+                            node_blocks[blk_idx * 36 + la * 6 + lb] += h_acc;
+                            if (la != lb) {
+                                node_blocks[blk_idx * 36 + lb * 6 + la] += h_acc;
+                            }
+                        } else if (ca >= node_vars && cb >= node_vars) {
+                            const size_t la = ca - node_vars;
+                            const size_t lb = cb - node_vars;
+                            double h_acc = 0.0;
+                            for (int r = 0; r < 6; ++r) {
+                                h_acc += local_ej.jac[r][a] * local_ej.weights[r] * local_ej.jac[r][b];
+                            }
+                            bias_block[la * 3 + lb] += h_acc;
+                            if (la != lb) {
+                                bias_block[lb * 3 + la] += h_acc;
+                            }
+                        }
                     }
                 }
+            }
+            if (!use_dense) {
+                edge_jacs[e] = local_ej;
             }
         }
 
@@ -543,14 +730,20 @@ ASStatus as_pose_graph_optimize(ASPoseGraph *graph,
 
         bool step_accepted = false;
         for (int attempt = 0; attempt < 8; ++attempt) {
-            std::copy(hessian.begin(), hessian.end(), system_mat.begin());
-            for (size_t i = 0; i < total_vars; ++i) {
-                const double diag = std::max(system_mat[i * total_vars + i], 1.0);
-                system_mat[i * total_vars + i] += lambda * diag;
-                step_vec[i] = -gradient[i];
+            bool solved = false;
+            if (use_dense) {
+                std::copy(hessian.begin(), hessian.end(), system_mat.begin());
+                for (size_t i = 0; i < total_vars; ++i) {
+                    const double diag = std::max(system_mat[i * total_vars + i], 1.0);
+                    system_mat[i * total_vars + i] += lambda * diag;
+                    step_vec[i] = -gradient[i];
+                }
+                solved = solve_spd_cholesky(system_mat, step_vec, total_vars);
+            } else {
+                solved = solve_sparse_pcg(edge_jacs, node_blocks, bias_block, diag_entries,
+                                          gradient, node_count, use_bias, lambda, step_vec);
             }
-
-            if (!solve_spd_cholesky(system_mat, step_vec, total_vars)) {
+            if (!solved) {
                 lambda = std::min(lambda * 10.0, 1e9);
                 continue;
             }

@@ -41,6 +41,10 @@ def _fit(local, world):
 
 
 def _register(local, world, tolerance):
+    from aerospatial_tools.Mapping.native_mapping import register_rigid_3d_native
+    native_reg = register_rigid_3d_native(local, world, tolerance)
+    if native_reg is not None:
+        return native_reg
     # Repeatable minimal-set hypotheses, followed by two inlier-only refits.
     rng = np.random.default_rng(942)
     best = None

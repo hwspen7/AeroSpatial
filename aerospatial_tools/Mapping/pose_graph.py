@@ -94,7 +94,7 @@ class PoseGraph:
         elif bias_seed is not None:
             raise ValueError('translation drift seed requires measured intervals')
 
-        if len(names) <= 64:
+        if len(names) <= 1000:
             from aerospatial_tools.Mapping.native_mapping import optimize_pose_graph_native
             native_sol = optimize_pose_graph_native(
                 names, self.nodes, self.edges,

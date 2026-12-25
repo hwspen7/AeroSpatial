@@ -100,5 +100,51 @@ class NativeMappingParityTests(unittest.TestCase):
         np.testing.assert_allclose(native_xyz, world[:2], atol=1e-6)
 
 
+    def test_rigid_registration_native_matches_python(self):
+        from aerospatial_tools.Mapping.metric_slam import _register
+
+        rot_true = np.array([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]], dtype=np.float64)
+        trans_true = np.array([2.5, -1.0, 0.75], dtype=np.float64)
+        rng = np.random.default_rng(7)
+        local_pts = rng.uniform(-3.0, 3.0, size=(30, 3))
+        world_pts = local_pts @ rot_true.T + trans_true
+        world_pts[-3:] += np.array([4.0, -5.0, 3.0])
+
+        r_cpp, t_cpp, mask_cpp, rms_cpp = _register(local_pts, world_pts, 0.05)
+        os.environ["AEROSPATIAL_DISABLE_NATIVE_MAPPING"] = "1"
+        try:
+            r_py, t_py, mask_py, rms_py = _register(local_pts, world_pts, 0.05)
+        finally:
+            os.environ.pop("AEROSPATIAL_DISABLE_NATIVE_MAPPING", None)
+
+        np.testing.assert_allclose(r_cpp, r_py, atol=1e-6)
+        np.testing.assert_allclose(t_cpp, t_py, atol=1e-6)
+        np.testing.assert_array_equal(mask_cpp, mask_py)
+        self.assertLess(abs(rms_cpp - rms_py), 1e-6)
+
+    def test_large_sparse_pose_graph_native_matches_python(self):
+        def build_large() -> PoseGraph:
+            count = 80
+            graph = PoseGraph(maximum_nodes=128, maximum_edges=256)
+            for idx in range(count):
+                drift = 0.015 * idx
+                graph.add_pose(f"n{idx}", (float(idx) + drift, 0.5 * drift, 0.0), (0.0, 0.0, 0.0))
+            for idx in range(count - 1):
+                graph.add_edge(RelativeEdge(f"n{idx}", f"n{idx + 1}", (1.0, 0.0, 0.0), (0.0, 0.0, 0.0), 0.2, 0.05))
+            graph.add_edge(RelativeEdge(f"n{count - 1}", "n0", (-(count - 1.0), 0.0, 0.0), (0.0, 0.0, 0.0), 0.1, 0.02))
+            return graph
+
+        native_sol = build_large().optimize()
+        os.environ["AEROSPATIAL_DISABLE_NATIVE_MAPPING"] = "1"
+        try:
+            py_sol = build_large().optimize()
+        finally:
+            os.environ.pop("AEROSPATIAL_DISABLE_NATIVE_MAPPING", None)
+
+        self.assertTrue(native_sol.success)
+        self.assertTrue(py_sol.success)
+        self.assertLess(native_sol.root_mean_square_normalized_residual, 1e-3)
+        np.testing.assert_allclose(native_sol.poses["n79"][0], py_sol.poses["n79"][0], atol=1e-2)
+
 if __name__ == "__main__":
     unittest.main()

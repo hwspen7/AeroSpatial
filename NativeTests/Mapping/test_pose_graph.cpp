@@ -121,11 +121,50 @@ void test_disconnected_graph_rejected() {
     as_pose_graph_destroy(graph);
 }
 
+
+void test_large_sparse_pcg_loop() {
+    constexpr uint32_t kNodes = 100;
+    ASPoseGraph *graph = as_pose_graph_create(kNodes, kNodes + 4);
+    REQUIRE(graph != nullptr);
+
+    /* 100-node linear corridor with accumulated drift + loop closure back to anchor 0. */
+    for (uint32_t i = 0; i < kNodes; ++i) {
+        const double drift = 0.015 * static_cast<double>(i);
+        const ASPoseGraphNode node{
+            {static_cast<double>(i) + drift, 0.5 * drift, 0.0},
+            {0.0, 0.0, 0.0}
+        };
+        REQUIRE(as_pose_graph_add_node(graph, node, nullptr) == AS_OK);
+    }
+    for (uint32_t i = 0; i + 1 < kNodes; ++i) {
+        const ASPoseGraphEdge edge{i, i + 1, {1.0, 0.0, 0.0}, {0.0, 0.0, 0.0}, 0.2, 0.05, 0.0};
+        REQUIRE(as_pose_graph_add_edge(graph, &edge) == AS_OK);
+    }
+    /* Close last node to anchor 0 at exact offset -(kNodes - 1). */
+    const ASPoseGraphEdge loop_edge{
+        kNodes - 1, 0, {-static_cast<double>(kNodes - 1), 0.0, 0.0}, {0.0, 0.0, 0.0}, 0.1, 0.02, 0.0
+    };
+    REQUIRE(as_pose_graph_add_edge(graph, &loop_edge) == AS_OK);
+
+    const ASPoseGraphOptions opts{80, 2.5, 0, {0.0, 0.0, 0.0}};
+    ASPoseGraphSolution sol{};
+    REQUIRE(as_pose_graph_optimize(graph, &opts, &sol) == AS_OK);
+    REQUIRE(sol.converged == 1);
+    REQUIRE(sol.final_robust_cost < sol.initial_robust_cost);
+    REQUIRE(sol.rms_normalized_residual < 1e-3);
+
+    ASPoseGraphNode end_node{};
+    REQUIRE(as_pose_graph_get_node(graph, kNodes - 1, &end_node) == AS_OK);
+    REQUIRE(norm_diff(end_node.translation_m, {static_cast<double>(kNodes - 1), 0.0, 0.0}) < 1e-2);
+    as_pose_graph_destroy(graph);
+}
+
 }  // namespace
 
 int main() {
     test_square_loop_closure();
     test_anchored_translation_bias_recovery();
     test_disconnected_graph_rejected();
+    test_large_sparse_pcg_loop();
     return 0;
 }

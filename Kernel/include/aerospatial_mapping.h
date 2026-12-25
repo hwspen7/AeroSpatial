@@ -143,6 +143,31 @@ ASStatus as_triangulate_observations(const double *first_uv,
                                      size_t capacity,
                                      size_t *accepted_count_out);
 
+/* 3D metric rigid registration (Kabsch SVD + deterministic RANSAC + two-pass refit).
+   Transforms local_xyz into world_xyz: world = rotation_row_major * local + translation_m. */
+typedef struct {
+    double rotation_row_major[9];
+    ASVector3 translation_m;
+} ASRigidTransform;
+
+typedef struct {
+    ASRigidTransform transform;
+    uint32_t inlier_count;
+    double rms_error_m;
+} ASRigidRegistration;
+
+ASStatus as_fit_rigid_3d(const double *local_xyz,
+                         const double *world_xyz,
+                         size_t count,
+                         ASRigidTransform *transform_out);
+ASStatus as_register_rigid_3d(const double *local_xyz,
+                              const double *world_xyz,
+                              size_t count,
+                              double tolerance_m,
+                              uint64_t seed,
+                              ASRigidRegistration *result_out,
+                              uint8_t *inlier_mask_out);
+
 #ifdef __cplusplus
 }
 #endif

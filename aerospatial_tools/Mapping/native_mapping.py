@@ -114,6 +114,22 @@ class ASTriangulationPolicy(c.Structure):
     ]
 
 
+
+class ASRigidTransform(c.Structure):
+    _fields_ = [
+        ("rotation_row_major", c.c_double * 9),
+        ("translation_m", ASVector3),
+    ]
+
+
+class ASRigidRegistration(c.Structure):
+    _fields_ = [
+        ("transform", ASRigidTransform),
+        ("inlier_count", c.c_uint32),
+        ("rms_error_m", c.c_double),
+    ]
+
+
 class ASTriangulatedPoint(c.Structure):
     _fields_ = [
         ("xyz_m", ASVector3),
@@ -176,6 +192,21 @@ def _bind_symbols(lib):
         c.POINTER(c.c_size_t),
     ]
     lib.as_triangulate_observations.restype = c.c_int
+
+    lib.as_fit_rigid_3d.argtypes = [
+        c.POINTER(c.c_double), c.POINTER(c.c_double), c.c_size_t, c.POINTER(ASRigidTransform)
+    ]
+    lib.as_fit_rigid_3d.restype = c.c_int
+    lib.as_register_rigid_3d.argtypes = [
+        c.POINTER(c.c_double),
+        c.POINTER(c.c_double),
+        c.c_size_t,
+        c.c_double,
+        c.c_uint64,
+        c.POINTER(ASRigidRegistration),
+        c.POINTER(c.c_uint8),
+    ]
+    lib.as_register_rigid_3d.restype = c.c_int
     return lib
 
 
@@ -358,3 +389,37 @@ def optimize_pose_graph_native(
         return poses, float(sol.rms_normalized_residual), int(sol.iterations), bool(sol.converged), bias_out
     finally:
         lib.as_pose_graph_destroy(handle)
+
+
+def register_rigid_3d_native(local_xyz, world_xyz, tolerance_m: float, *, seed: int = 942, sdk=None):
+    import numpy as np
+
+    lib = sdk if sdk is not None else load_mapping_sdk()
+    if lib is None:
+        return None
+    loc = np.ascontiguousarray(local_xyz, dtype=np.float64)
+    wld = np.ascontiguousarray(world_xyz, dtype=np.float64)
+    if loc.ndim != 2 or loc.shape[1] != 3 or wld.shape != loc.shape or len(loc) < 4:
+        raise ValueError("insufficient geometric consensus")
+    count = len(loc)
+    reg = ASRigidRegistration()
+    mask_buf = np.empty(count, dtype=np.uint8)
+    status = lib.as_register_rigid_3d(
+        loc.ctypes.data_as(c.POINTER(c.c_double)),
+        wld.ctypes.data_as(c.POINTER(c.c_double)),
+        count,
+        float(tolerance_m),
+        int(seed),
+        c.byref(reg),
+        mask_buf.ctypes.data_as(c.POINTER(c.c_uint8)),
+    )
+    if status == AS_OUTLIER_REJECTED:
+        raise ValueError("insufficient geometric consensus")
+    if status != AS_OK:
+        raise ValueError("invalid registration inputs")
+    rot = np.array(list(reg.transform.rotation_row_major), dtype=np.float64).reshape(3, 3)
+    trans = np.array(
+        [reg.transform.translation_m.x, reg.transform.translation_m.y, reg.transform.translation_m.z],
+        dtype=np.float64,
+    )
+    return rot, trans, mask_buf.astype(bool), float(reg.rms_error_m)
