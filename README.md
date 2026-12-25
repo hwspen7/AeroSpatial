@@ -1,6 +1,18 @@
-# AeroSpatial
+<div align="center">
 
-**Spatial sensing, built for civilian drones.**
+<h1>AeroSpatial</h1>
+
+<p><strong>Spatial sensing, built for civilian drones.</strong></p>
+
+<p>
+  <a href="https://github.com/hwspen7/AeroSpatial/actions/workflows/core-tests.yml"><img src="https://github.com/hwspen7/AeroSpatial/actions/workflows/core-tests.yml/badge.svg" alt="Foundation CI"></a>
+  <img src="https://img.shields.io/badge/C%2B%2B-17-00599C?style=flat&amp;logo=cplusplus&amp;logoColor=white" alt="C++17">
+  <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat&amp;logo=python&amp;logoColor=white" alt="Python 3.10+">
+  <img src="https://img.shields.io/badge/C%20ABI-1.6-2EA44F?style=flat" alt="C ABI 1.6">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue?style=flat" alt="MIT License"></a>
+</p>
+
+</div>
 
 AeroSpatial is a local-first C++17 engine that aligns timestamped video with host sensor streams to estimate trajectories and reconstruct 3D structure. It runs across DJI platforms and custom multi-sensor rigs, keeping asynchronous airborne sensors synchronized by modeling clock offsets and latency alongside calibrated gimbal extrinsics. Depth and inertial inputs feed directly into the same pipeline for metric scale, while visual tracking and geometric loop closure preserve consistency over extended flights. Every map update commits transactionally to durable storage so each reconstruction stays grounded in observable geometry and reproducible on replay. Applications embed the engine through the SDK and inspect flights locally in Studio, leaving perception to AeroSpatial and flight control to the host.
 
