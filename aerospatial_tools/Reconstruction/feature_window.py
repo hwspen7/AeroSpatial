@@ -59,6 +59,10 @@ def _covered_samples(stamps, start, end):
 
 def preintegrate(stamps, imu, start, end, bias):
     """Bias-linearized local orientation, velocity and position increments."""
+    from aerospatial_tools.Mapping.native_mapping import imu_preintegrate_native
+    native_out = imu_preintegrate_native(stamps, imu, int(start), int(end), bias)
+    if native_out is not None:
+        return native_out
     dt, used = _covered_samples(stamps, start, end)
 
     # Evaluate the nominal bias and six perturbations together. This keeps

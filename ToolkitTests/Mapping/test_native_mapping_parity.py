@@ -146,5 +146,28 @@ class NativeMappingParityTests(unittest.TestCase):
         self.assertLess(native_sol.root_mean_square_normalized_residual, 1e-3)
         np.testing.assert_allclose(native_sol.poses["n79"][0], py_sol.poses["n79"][0], atol=1e-2)
 
+    def test_imu_preintegration_native_matches_python(self):
+        from aerospatial_tools.Reconstruction.feature_window import preintegrate
+
+        rng = np.random.default_rng(123)
+        count = 60
+        stamps = np.arange(count, dtype=np.int64) * 5_000_000 + 1_000_000_000
+        imu = np.column_stack([
+            rng.normal(0.0, 0.8, size=(count, 3)) + np.array([0.2, -0.1, 9.81]),
+            rng.normal(0.0, 0.25, size=(count, 3)),
+        ])
+        bias = np.array([0.05, -0.03, 0.02, 0.004, -0.002, 0.003], dtype=np.float64)
+
+        base_cpp, jac_cpp, dur_cpp = preintegrate(stamps, imu, int(stamps[2]), int(stamps[50]), bias)
+        os.environ["AEROSPATIAL_DISABLE_NATIVE_MAPPING"] = "1"
+        try:
+            base_py, jac_py, dur_py = preintegrate(stamps, imu, int(stamps[2]), int(stamps[50]), bias)
+        finally:
+            os.environ.pop("AEROSPATIAL_DISABLE_NATIVE_MAPPING", None)
+
+        np.testing.assert_allclose(base_cpp, base_py, atol=1e-10)
+        np.testing.assert_allclose(jac_cpp, jac_py, atol=1e-6)
+        self.assertAlmostEqual(dur_cpp, dur_py, places=12)
+
 if __name__ == "__main__":
     unittest.main()

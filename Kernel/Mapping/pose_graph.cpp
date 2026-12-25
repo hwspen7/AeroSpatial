@@ -331,6 +331,134 @@ bool solve_sparse_pcg(const std::vector<EdgeJacobian> &edge_jacs,
     return true;
 }
 
+
+ASVector3 apply_mat3_warm(const Mat3 &mat, const ASVector3 &vec) noexcept {
+    return ASVector3{
+        mat.m[0] * vec.x + mat.m[1] * vec.y + mat.m[2] * vec.z,
+        mat.m[3] * vec.x + mat.m[4] * vec.y + mat.m[5] * vec.z,
+        mat.m[6] * vec.x + mat.m[7] * vec.y + mat.m[8] * vec.z
+    };
+}
+
+/* Matrix-free CG warm start on the anchored weighted translation Laplacian. */
+void warm_start_translations(const std::vector<ASPoseGraphEdge> &edges,
+                             std::vector<ASPoseGraphNode> &nodes,
+                             bool use_bias,
+                             const ASVector3 &bias_seed) {
+    const size_t node_count = nodes.size();
+    const size_t free_nodes = node_count - 1;
+    std::vector<double> rhs_x(free_nodes, 0.0);
+    std::vector<double> rhs_y(free_nodes, 0.0);
+    std::vector<double> rhs_z(free_nodes, 0.0);
+    std::vector<double> diag(free_nodes, 0.0);
+
+    for (const auto &edge : edges) {
+        const double inv_var = 1.0 / (edge.translation_std_m * edge.translation_std_m);
+        const Mat3 rot_first = rotvec_to_matrix(nodes[edge.first_node].rotation_vector_rad);
+        ASVector3 world_delta = apply_mat3_warm(rot_first, edge.translation_first_m);
+        if (use_bias && edge.odometry_seconds > 0.0) {
+            world_delta.x -= edge.odometry_seconds * bias_seed.x;
+            world_delta.y -= edge.odometry_seconds * bias_seed.y;
+            world_delta.z -= edge.odometry_seconds * bias_seed.z;
+        }
+        if (edge.first_node == 0) {
+            world_delta.x += nodes[0].translation_m.x;
+            world_delta.y += nodes[0].translation_m.y;
+            world_delta.z += nodes[0].translation_m.z;
+        }
+        if (edge.second_node == 0) {
+            world_delta.x -= nodes[0].translation_m.x;
+            world_delta.y -= nodes[0].translation_m.y;
+            world_delta.z -= nodes[0].translation_m.z;
+        }
+        if (edge.first_node > 0) {
+            const size_t idx = edge.first_node - 1;
+            diag[idx] += inv_var;
+            rhs_x[idx] -= world_delta.x * inv_var;
+            rhs_y[idx] -= world_delta.y * inv_var;
+            rhs_z[idx] -= world_delta.z * inv_var;
+        }
+        if (edge.second_node > 0) {
+            const size_t idx = edge.second_node - 1;
+            diag[idx] += inv_var;
+            rhs_x[idx] += world_delta.x * inv_var;
+            rhs_y[idx] += world_delta.y * inv_var;
+            rhs_z[idx] += world_delta.z * inv_var;
+        }
+    }
+
+    auto solve_axis = [&](const std::vector<double> &rhs, int axis) {
+        std::vector<double> sol(free_nodes);
+        for (size_t i = 0; i < free_nodes; ++i) {
+            const auto &tr = nodes[i + 1].translation_m;
+            sol[i] = (axis == 0) ? tr.x : ((axis == 1) ? tr.y : tr.z);
+        }
+        auto apply_lap = [&](const std::vector<double> &in_v, std::vector<double> &out_v) {
+            std::fill(out_v.begin(), out_v.end(), 0.0);
+            for (const auto &edge : edges) {
+                const double inv_var = 1.0 / (edge.translation_std_m * edge.translation_std_m);
+                const double val_a = edge.first_node > 0 ? in_v[edge.first_node - 1] : 0.0;
+                const double val_b = edge.second_node > 0 ? in_v[edge.second_node - 1] : 0.0;
+                const double diff = (val_b - val_a) * inv_var;
+                if (edge.first_node > 0) out_v[edge.first_node - 1] -= diff;
+                if (edge.second_node > 0) out_v[edge.second_node - 1] += diff;
+            }
+        };
+        std::vector<double> lap_x(free_nodes);
+        apply_lap(sol, lap_x);
+        std::vector<double> res(free_nodes);
+        std::vector<double> z_vec(free_nodes);
+        double rhs_sq = 0.0;
+        double rz_old = 0.0;
+        for (size_t i = 0; i < free_nodes; ++i) {
+            res[i] = rhs[i] - lap_x[i];
+            rhs_sq += rhs[i] * rhs[i];
+            z_vec[i] = res[i] / std::max(diag[i], 1e-12);
+            rz_old += res[i] * z_vec[i];
+        }
+        if (!std::isfinite(rz_old) || rz_old <= 1e-24) return;
+        std::vector<double> dir = z_vec;
+        std::vector<double> mat_dir(free_nodes);
+        const size_t max_it = std::min<size_t>(free_nodes * 2 + 20, 400);
+        const double tol_sq = 1e-12 * std::max(rhs_sq, 1.0);
+        for (size_t it = 0; it < max_it; ++it) {
+            apply_lap(dir, mat_dir);
+            double denom = 0.0;
+            for (size_t i = 0; i < free_nodes; ++i) denom += dir[i] * mat_dir[i];
+            if (!std::isfinite(denom) || denom <= 1e-24) break;
+            const double alpha = rz_old / denom;
+            double res_sq = 0.0;
+            for (size_t i = 0; i < free_nodes; ++i) {
+                sol[i] += alpha * dir[i];
+                res[i] -= alpha * mat_dir[i];
+                res_sq += res[i] * res[i];
+            }
+            if (!std::isfinite(res_sq) || res_sq <= tol_sq) break;
+            double rz_new = 0.0;
+            for (size_t i = 0; i < free_nodes; ++i) {
+                z_vec[i] = res[i] / std::max(diag[i], 1e-12);
+                rz_new += res[i] * z_vec[i];
+            }
+            if (!std::isfinite(rz_new) || rz_new <= 0.0) break;
+            const double beta = rz_new / rz_old;
+            for (size_t i = 0; i < free_nodes; ++i) dir[i] = z_vec[i] + beta * dir[i];
+            rz_old = rz_new;
+        }
+        for (size_t i = 0; i < free_nodes; ++i) {
+            if (!std::isfinite(sol[i])) return;
+        }
+        for (size_t i = 0; i < free_nodes; ++i) {
+            if (axis == 0) nodes[i + 1].translation_m.x = sol[i];
+            else if (axis == 1) nodes[i + 1].translation_m.y = sol[i];
+            else nodes[i + 1].translation_m.z = sol[i];
+        }
+    };
+
+    solve_axis(rhs_x, 0);
+    solve_axis(rhs_y, 1);
+    solve_axis(rhs_z, 2);
+}
+
 }  // namespace
 
 struct ASPoseGraph {
@@ -542,6 +670,17 @@ ASStatus as_pose_graph_optimize(ASPoseGraph *graph,
         bias_mps = ASVector3{0.0, 0.0, 0.0};
         current_cost = original_cost;
         current_rms = initial_rms;
+    }
+    if (node_count > 12) {
+        std::vector<ASPoseGraphNode> warm = state;
+        warm_start_translations(graph->edges, warm, use_bias, bias_mps);
+        double warm_rms = 0.0;
+        const double warm_cost = evaluate_cost(warm, bias_mps, warm_rms);
+        if (std::isfinite(warm_cost) && warm_cost < current_cost) {
+            state = std::move(warm);
+            current_cost = warm_cost;
+            current_rms = warm_rms;
+        }
     }
 
     auto set_param = [](ASPoseGraphNode &node, int idx, double val) noexcept {

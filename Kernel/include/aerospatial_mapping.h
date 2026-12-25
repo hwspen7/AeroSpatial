@@ -168,6 +168,24 @@ ASStatus as_register_rigid_3d(const double *local_xyz,
                               ASRigidRegistration *result_out,
                               uint8_t *inlier_mask_out);
 
+/* Bias-linearized midpoint SO(3) IMU preintegration with 9x6 bias Jacobian. */
+typedef struct {
+    double delta_position_m[3];
+    double delta_velocity_mps[3];
+    double delta_rotation_rad[3];
+    double jacobian_bias[54]; /* Row-major 9x6 Jacobian wrt [ba(3), bg(3)]. */
+    double duration_s;
+    uint32_t sample_count;
+} ASImuPreintegration;
+
+ASStatus as_imu_preintegrate(const int64_t *timestamps_ns,
+                             const double *imu_samples,
+                             size_t count,
+                             int64_t start_ns,
+                             int64_t end_ns,
+                             const double bias[6],
+                             ASImuPreintegration *out);
+
 #ifdef __cplusplus
 }
 #endif

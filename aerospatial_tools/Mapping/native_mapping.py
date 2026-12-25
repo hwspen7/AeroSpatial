@@ -130,6 +130,18 @@ class ASRigidRegistration(c.Structure):
     ]
 
 
+
+class ASImuPreintegration(c.Structure):
+    _fields_ = [
+        ("delta_position_m", c.c_double * 3),
+        ("delta_velocity_mps", c.c_double * 3),
+        ("delta_rotation_rad", c.c_double * 3),
+        ("jacobian_bias", c.c_double * 54),
+        ("duration_s", c.c_double),
+        ("sample_count", c.c_uint32),
+    ]
+
+
 class ASTriangulatedPoint(c.Structure):
     _fields_ = [
         ("xyz_m", ASVector3),
@@ -207,6 +219,17 @@ def _bind_symbols(lib):
         c.POINTER(c.c_uint8),
     ]
     lib.as_register_rigid_3d.restype = c.c_int
+
+    lib.as_imu_preintegrate.argtypes = [
+        c.POINTER(c.c_int64),
+        c.POINTER(c.c_double),
+        c.c_size_t,
+        c.c_int64,
+        c.c_int64,
+        c.POINTER(c.c_double),
+        c.POINTER(ASImuPreintegration),
+    ]
+    lib.as_imu_preintegrate.restype = c.c_int
     return lib
 
 
@@ -423,3 +446,34 @@ def register_rigid_3d_native(local_xyz, world_xyz, tolerance_m: float, *, seed: 
         dtype=np.float64,
     )
     return rot, trans, mask_buf.astype(bool), float(reg.rms_error_m)
+
+
+def imu_preintegrate_native(stamps, imu, start: int, end: int, bias, *, sdk=None):
+    import numpy as np
+
+    lib = sdk if sdk is not None else load_mapping_sdk()
+    if lib is None:
+        return None
+    ts = np.ascontiguousarray(stamps, dtype=np.int64)
+    samples = np.ascontiguousarray(imu, dtype=np.float64)
+    bias_arr = np.ascontiguousarray(bias, dtype=np.float64)
+    if ts.ndim != 1 or samples.ndim != 2 or samples.shape != (len(ts), 6) or bias_arr.shape != (6,):
+        raise ValueError("invalid inertial measurements")
+    out = ASImuPreintegration()
+    status = lib.as_imu_preintegrate(
+        ts.ctypes.data_as(c.POINTER(c.c_int64)),
+        samples.ctypes.data_as(c.POINTER(c.c_double)),
+        len(ts),
+        int(start),
+        int(end),
+        bias_arr.ctypes.data_as(c.POINTER(c.c_double)),
+        c.byref(out),
+    )
+    if status != AS_OK:
+        raise ValueError("missing or invalid inertial coverage")
+    base = np.array(
+        list(out.delta_position_m) + list(out.delta_velocity_mps) + list(out.delta_rotation_rad),
+        dtype=np.float64,
+    )
+    jac = np.array(list(out.jacobian_bias), dtype=np.float64).reshape(9, 6)
+    return base, jac, float(out.duration_s)
