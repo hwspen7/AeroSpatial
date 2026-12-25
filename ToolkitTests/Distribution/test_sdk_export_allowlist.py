@@ -20,6 +20,13 @@ class SDKExportAllowlist(unittest.TestCase):
             'as_imu_bracket_v1','as_graph_profile_v1','as_clock_quality_register',
             'as_graph_open_host_with_clock_domains_v1','as_graph_open_with_clock_domains_v1',
             'as_imu_bracket_with_clock_domains_v1',
+            'as_fit_rigid_3d','as_imu_preintegrate','as_pose_graph_accept_loop',
+            'as_pose_graph_add_edge','as_pose_graph_add_node','as_pose_graph_create',
+            'as_pose_graph_destroy','as_pose_graph_edge_count','as_pose_graph_get_node',
+            'as_pose_graph_node_count','as_pose_graph_optimize','as_register_rigid_3d',
+            'as_sparse_map_create','as_sparse_map_destroy','as_sparse_map_insert_keyframe',
+            'as_sparse_map_insert_landmark','as_sparse_map_nearby','as_sparse_map_stats',
+            'as_triangulate_observations','as_visual_spatial_support',
         })
         self.assertEqual(gate.require_exact_exports(modern,6),len(modern))
         for incorrect in (modern|{'as_private_implementation'},modern-{'as_graph_open_host_v1'}):

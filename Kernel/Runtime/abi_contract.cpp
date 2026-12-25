@@ -6,7 +6,7 @@ extern "C" int as_native_abi_info(ASNativeAbiInfo *out, size_t capacity) {
     ASNativeAbiInfo info{};
     info.struct_size = static_cast<uint32_t>(sizeof(ASNativeAbiInfo));
     info.major = 1;
-    info.minor = 7;
+    info.minor = 6;
     info.feature_bits = AS_NATIVE_FEATURE_RESOURCE_BUDGET |
                         AS_NATIVE_FEATURE_CLOCK_QUALITY |
                         AS_NATIVE_FEATURE_PIPELINE_METRICS |
