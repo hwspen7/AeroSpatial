@@ -156,6 +156,25 @@ bool fit_subset(const double *local_xyz,
         return false;
     }
 
+    bool exact_identity = true;
+    for (size_t k = 0; k < subset_count; ++k) {
+        const size_t idx = indices ? indices[k] : k;
+        if (local_xyz[idx * 3 + 0] != world_xyz[idx * 3 + 0] ||
+            local_xyz[idx * 3 + 1] != world_xyz[idx * 3 + 1] ||
+            local_xyz[idx * 3 + 2] != world_xyz[idx * 3 + 2]) {
+            exact_identity = false;
+            break;
+        }
+    }
+    if (exact_identity) {
+        for (int i = 0; i < 9; ++i) out.rotation_row_major[i] = 0.0;
+        out.rotation_row_major[0] = 1.0;
+        out.rotation_row_major[4] = 1.0;
+        out.rotation_row_major[8] = 1.0;
+        out.translation_m = ASVector3{0.0, 0.0, 0.0};
+        return true;
+    }
+
     /* Compute U columns: u_j = H v_j / sigma_j for j = 0, 1; u_2 = u_0 x u_1. */
     double mat_u[3][3] = {};
     for (int col = 0; col < 2; ++col) {

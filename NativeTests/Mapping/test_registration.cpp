@@ -75,5 +75,23 @@ int main() {
     world_pts[7 * 3 + 2] += 8.0;
     REQUIRE(as_register_rigid_3d(local_pts, world_pts, 10, 0.05, 942, &reg, mask) == AS_OUTLIER_REJECTED);
 
+    /* 5. Identical non-degenerate point clouds yield exact identity with zero rounding drift. */
+    ASRigidTransform id_tf{};
+    REQUIRE(as_fit_rigid_3d(local_pts, local_pts, 10, &id_tf) == AS_OK);
+    REQUIRE(id_tf.rotation_row_major[0] == 1.0 && id_tf.rotation_row_major[4] == 1.0 &&
+            id_tf.rotation_row_major[8] == 1.0);
+    REQUIRE(id_tf.rotation_row_major[1] == 0.0 && id_tf.rotation_row_major[2] == 0.0 &&
+            id_tf.rotation_row_major[3] == 0.0 && id_tf.rotation_row_major[5] == 0.0 &&
+            id_tf.rotation_row_major[6] == 0.0 && id_tf.rotation_row_major[7] == 0.0);
+    REQUIRE(id_tf.translation_m.x == 0.0 && id_tf.translation_m.y == 0.0 && id_tf.translation_m.z == 0.0);
+
+    ASRigidRegistration id_reg{};
+    REQUIRE(as_register_rigid_3d(local_pts, local_pts, 10, 0.05, 942, &id_reg, mask) == AS_OK);
+    REQUIRE(id_reg.inlier_count == 10);
+    REQUIRE(id_reg.rms_error_m == 0.0);
+    REQUIRE(id_reg.transform.translation_m.x == 0.0 &&
+            id_reg.transform.translation_m.y == 0.0 &&
+            id_reg.transform.translation_m.z == 0.0);
+
     return 0;
 }
